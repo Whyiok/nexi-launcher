@@ -24,6 +24,15 @@ function showProfileTip(card, name) {
 
 let menuSlug = "";
 
+/* Per-mod update state for the Mods pane: keyed by filename, refreshed after
+   the profile contents load. `signature` avoids rechecking the catalogue when
+   the installed files did not change. */
+const paneUpdates = { slug: "", signature: "", map: {}, checked: false,
+                      busy: false };
+/* Latest conflict report for the Mods pane, plus the profile it belongs to. */
+const conflictCheck = { slug: "", result: null, busy: false };
+const modPicker = { mod: null, open: false, busy: false };
+
 /* Switching builds is optimistic: the rail highlights the clicked card right
    away and the backend catches up in the background. Only the newest click
    may apply its state, and the select calls are serialised so the backend
@@ -364,6 +373,7 @@ function fillDetail(inst, options = {}) {
   $("#detail-playtime-text").textContent = formatPlaytime(inst.playtime);
 
   renderPaneAccount(inst);
+  renderPaneJavaArgs(inst);
   $("#pane-ram-value").textContent = `${S.ram} GB`;
   $("#pane-java").textContent = S.java ? S.java.split(/[\\/]/).pop() : "Automatic";
   $("#pane-java").title = S.java || "Downloaded automatically for each version";
@@ -426,6 +436,76 @@ function renderPaneAccount(inst) {
     : (active ? `Uses the active account: ${active.name}` : "");
 }
 
+/* The Java arguments field in Profile settings: per-build JVM arguments,
+   stored in instance.json and added to the launch command after -Xmx/-Xms. */
+function renderPaneJavaArgs(inst) {
+  const field = $("#pane-java-args");
+  if (!field) return;
+  const stored = Array.isArray(inst.java_args)
+    ? inst.java_args.join(" ") : "";
+  if (document.activeElement !== field) field.value = stored;
+  field.title = stored || "Extra JVM arguments for this build only.";
+  const backup = $("#pane-auto-backup");
+  if (backup) backup.checked = !!inst.auto_backup;
+}
+
+async function setPaneAutoBackup(enabled) {
+  if (!S.instance) return;
+  const result = await call("instance_set_auto_backup", !!enabled);
+  if (!result || !result.ok) {
+    setStatus((result && result.error) || "Could not save the backup option.",
+              true);
+    if (S.instance) renderPaneJavaArgs(S.instance);
+    return;
+  }
+  setStatus(result.message || "Backup option saved.");
+  if (result.state) applyState(result.state);
+  else await refreshState();
+}
+
+let paneJavaArgsTimer = 0;
+function queuePaneJavaArgs() {
+  if (!S.instance) return;
+  clearTimeout(paneJavaArgsTimer);
+  paneJavaArgsTimer = setTimeout(() => savePaneJavaArgs(), 800);
+}
+
+async function savePaneJavaArgs() {
+  if (!S.instance) return;
+  const field = $("#pane-java-args");
+  if (!field) return;
+  clearTimeout(paneJavaArgsTimer);
+  const result = await call("instance_set_java_args", field.value || "");
+  if (!result || !result.ok) {
+    setStatus((result && result.error) || "Could not save Java arguments.",
+              true);
+    return;
+  }
+  setStatus(result.message || "Java arguments saved.");
+  if (result.state) applyState(result.state);
+  else await refreshState();
+}
+
+function initPaneJavaArgs() {
+  const field = $("#pane-java-args");
+  if (!field) return;
+  field.addEventListener("input", queuePaneJavaArgs);
+  field.addEventListener("blur", () => {
+    clearTimeout(paneJavaArgsTimer);
+    savePaneJavaArgs();
+  });
+  field.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      field.blur();
+    }
+  });
+  const backup = $("#pane-auto-backup");
+  if (backup) {
+    backup.addEventListener("change", () => setPaneAutoBackup(backup.checked));
+  }
+}
+
 function syncDetailTabs() {
   $$("#detail-tabs .detail-tab").forEach((tab) => {
     tab.classList.toggle("on", tab.dataset.pane === detail.pane);
@@ -439,6 +519,11 @@ function syncDetailTabs() {
 function setDetailPane(name) {
   detail.pane = name;
   syncDetailTabs();
+  // Segmented controls inside the pane were hidden before this switch, so
+  // their fills have to be measured again now.
+  requestAnimationFrame(() => {
+    if (typeof updateAllSegFills === "function") updateAllSegFills(true);
+  });
   if (name === "settings" && typeof loadSharedCard === "function") {
     loadSharedCard();
   }
@@ -462,8 +547,15 @@ async function loadProfileContents(force = false) {
     return;
   }
   const slug = S.instance.slug;
+  if (paneUpdates.slug && paneUpdates.slug !== slug) {
+    paneUpdates.slug = "";
+    paneUpdates.signature = "";
+    paneUpdates.map = {};
+    paneUpdates.checked = false;
+  }
   if (!force && detail.contents && detail.slug === slug) {
     renderDetailPanes();
+    refreshModUpdates(slug);
     return;
   }
   detail.slug = slug;
@@ -471,17 +563,19 @@ async function loadProfileContents(force = false) {
   if (force) detail.contents = null;
   const seq = ++detail.request;
   renderDetailPanes();
-  const result = await call("profile_contents");
+  const result = await call("profile_contents", slug);
   if (seq !== detail.request || detail.slug !== slug) return;
   detail.loading = false;
   if (result && result.ok) {
     detail.contents = result;
     resolveModIcons(slug);
+    resolvePackIcons(slug);
   } else {
     detail.contents = null;
     if (result && result.error) setStatus(result.error, true);
   }
   renderDetailPanes();
+  refreshModUpdates(slug);
 }
 
 function paneEmpty(text) {
@@ -614,6 +708,25 @@ async function pollShots() {
   renderShots();
 }
 
+async function resolvePackIcons(slug) {
+  const result = await call("resolve_pack_icons", slug);
+  if (!result || !result.ok || detail.slug !== slug || !detail.contents) return;
+  const packs = result.packs || {};
+  let changed = false;
+  for (const key of ["resourcepacks", "shaderpacks"]) {
+    for (const entry of detail.contents[key] || []) {
+      const info = packs[entry.filename];
+      if (!info) continue;
+      if (info.title && info.title !== entry.title) entry.title = info.title;
+      if (info.icon_url && info.icon_url !== entry.icon_url) {
+        entry.icon_url = info.icon_url;
+      }
+      changed = true;
+    }
+  }
+  if (changed) renderDetailPanes();
+}
+
 /* Modrinth knows the names and icons of installed mods; ask once per profile. */
 async function resolveModIcons(slug) {
   if (!slug || iconsKey === slug) return;
@@ -642,6 +755,50 @@ function paneSub(count, label) {
   return `${count} ${label}${count === 1 ? "" : "s"} in this profile`;
 }
 
+/* One line of facts under a mod name; rebuilt when the mod is switched. */
+function modMetaText(mod, update) {
+  const filename = String(mod.filename || "").replace(/\.disabled$/i, "");
+  return [mod.version || filename,
+          mod.enabled === false ? "switched off" : "",
+          update && update.update_available
+            ? `update available${update.latest_version
+                ? ` (${update.latest_version})` : ""}` : "",
+          mod.tracked ? "" : "untracked",
+          fmtSize(mod.size)].filter(Boolean).join(" · ");
+}
+
+function syncModsSub() {
+  const node = $("#pane-mods-sub");
+  if (!node) return;
+  const list = (detail.contents && detail.contents.mods) || [];
+  if (!detail.contents) {
+    node.textContent = detail.loading ? "Loading…" : "—";
+    return;
+  }
+  const offCount = list.filter((mod) => mod.enabled === false).length;
+  node.textContent = paneSub(list.length, "mod")
+    + (offCount ? ` · ${offCount} off` : "");
+}
+
+/* Repaint a single mod row in place: the switch knob slides, the title and
+   icon fade, and the pane keeps its scroll position. */
+function paintModRow(mod) {
+  const off = mod.enabled === false;
+  if (mod._row) mod._row.classList.toggle("off", off);
+  if (mod._switch) {
+    const toggle = mod._switch;
+    toggle.classList.toggle("on", !off);
+    toggle.setAttribute("aria-checked", off ? "false" : "true");
+    toggle.title = off ? "Enable this mod" : "Disable this mod";
+    toggle.disabled = !!mods.busy;
+  }
+  if (mod._meta) {
+    const text = modMetaText(mod, paneUpdates.map[mod.filename]);
+    if (mod._meta.textContent !== text) mod._meta.textContent = text;
+  }
+  syncModsSub();
+}
+
 function renderDetailPanes() {
   const data = detail.contents;
   const counts = (data && data.counts) || {};
@@ -655,8 +812,8 @@ function renderDetailPanes() {
 
   const modsList = $("#pane-mods-list");
   modsList.replaceChildren();
-  $("#pane-mods-sub").textContent = data
-    ? paneSub(counts.mods || 0, "mod") : (loading ? "Loading…" : "—");
+  syncModsSub();
+  renderConflictReport();
   if (loading) {
     modsList.appendChild(paneEmpty("Reading the profile folder…"));
   } else if (!counts.mods) {
@@ -665,19 +822,51 @@ function renderDetailPanes() {
   } else {
     for (const mod of data.mods) {
       const row = elem("div", "pane-row");
+      if (mod.enabled === false) row.classList.add("off");
       row.appendChild(modAvatar(mod));
+      const update = paneUpdates.map[mod.filename];
       const text = elem("div", "pane-row-text");
       text.appendChild(elem("span", "pane-row-title", mod.title));
-      const meta = [mod.version || mod.filename,
-                    mod.tracked ? "" : "untracked",
-                    fmtSize(mod.size)].filter(Boolean).join(" · ");
-      text.appendChild(elem("span", "pane-row-meta", meta));
+      const metaLine = elem("span", "pane-row-meta",
+                            modMetaText(mod, update));
+      text.appendChild(metaLine);
       row.appendChild(text);
+      const actions = elem("div", "pane-row-actions");
+      if (update && update.update_available && mod.enabled !== false) {
+        const updateButton = elem("button", "btn primary sm pane-row-update",
+                                  "Update");
+        updateButton.type = "button";
+        updateButton.disabled = !!mods.busy;
+        updateButton.addEventListener("click", () => updatePaneMod(mod));
+        actions.appendChild(updateButton);
+      }
+      const change = elem("button", "btn ghost sm", "Change");
+      change.type = "button";
+      change.disabled = !!mods.busy;
+      change.addEventListener("click", () => openModVersions(mod));
+      actions.appendChild(change);
       const button = elem("button", "btn danger sm", "Uninstall");
       button.type = "button";
       button.disabled = !!mods.busy;
       button.addEventListener("click", () => uninstallPaneMod(mod));
-      row.appendChild(button);
+      actions.appendChild(button);
+      const toggle = elem("button",
+        "mod-switch" + (mod.enabled === false ? "" : " on"));
+      toggle.type = "button";
+      toggle.setAttribute("role", "switch");
+      toggle.setAttribute("aria-checked",
+                          mod.enabled === false ? "false" : "true");
+      toggle.title = mod.enabled === false
+        ? "Enable this mod" : "Disable this mod";
+      toggle.disabled = !!mods.busy;
+      toggle.addEventListener("click", () => togglePaneMod(mod));
+      actions.appendChild(toggle);
+      row.appendChild(actions);
+      // Keep live references so switching a mod off can repaint just this
+      // row — rebuilding the list would skip the switch animation entirely.
+      mod._row = row;
+      mod._switch = toggle;
+      mod._meta = metaLine;
       modsList.appendChild(row);
     }
   }
@@ -686,6 +875,8 @@ function renderDetailPanes() {
                  data, loading, "No resource packs installed.");
   renderPackPane("shaderpacks", "pane-shaders-list", "pane-shaders-sub",
                  data, loading, "No shader packs installed.");
+  renderPackPane("datapacks", "pane-datapacks-list", "pane-datapacks-sub",
+                 data, loading, "No datapacks installed.");
 
   const worldsList = $("#pane-worlds-list");
   worldsList.replaceChildren();
@@ -741,14 +932,37 @@ function renderPackPane(kind, listId, subId, data, loading, emptyText) {
   }
   for (const entry of entries) {
     const row = elem("div", "pane-row");
+    const title = entry.title || entry.name || "Pack";
+    row.appendChild(avatarNode(entry.icon_url || "", title, "pane-icon"));
     const text = elem("div", "pane-row-text");
-    text.appendChild(elem("span", "pane-row-title", entry.name));
+    text.appendChild(elem("span", "pane-row-title", title));
     text.appendChild(elem("span", "pane-row-meta",
-      [entry.kind === "folder" ? "folder" : "archive",
+      [entry.kind === "folder" ? "folder" : "pack",
        fmtSize(entry.size), entry.modified].filter(Boolean).join(" · ")));
     row.appendChild(text);
     list.appendChild(row);
   }
+}
+
+/* Drop one installed file from the cached profile contents and redraw only the
+   panes. Removing a mod must not clear the screen and read the whole folder
+   again — that looked like the page was refreshing and lost the scroll. */
+function dropProfileContent(kind, filename) {
+  const data = detail.contents;
+  if (!data || !filename) return false;
+  const key = kind === "resourcepack" || kind === "resourcepacks"
+    ? "resourcepacks"
+    : kind === "shader" || kind === "shaderpack" || kind === "shaderpacks"
+      ? "shaderpacks" : "mods";
+  const list = Array.isArray(data[key]) ? data[key] : null;
+  if (!list) return false;
+  const next = list.filter((item) => item.filename !== filename);
+  if (next.length === list.length) return false;
+  data[key] = next;
+  if (data.counts) data.counts[key] = next.length;
+  if (key === "mods") delete paneUpdates.map[filename];
+  renderDetailPanes();
+  return true;
 }
 
 async function uninstallPaneMod(mod) {
@@ -760,18 +974,472 @@ async function uninstallPaneMod(mod) {
     return;
   }
   setStatus(result.message || "Mod removed.");
+  // Keep the open pane exactly where it was: remove just this row locally
+  // instead of re-reading the folder (that reset the scroll and flashed the
+  // empty "reading the profile folder" placeholders).
+  const removed = dropProfileContent("mod", mod.filename);
+  await refreshState();
+  if (!removed) await loadProfileContents(true);
+}
+
+/* ------------------------------------------------- mod on/off & conflicts */
+
+async function togglePaneMod(mod) {
+  if (!S.instance || mods.busy || mod._toggling) return;
+  const slug = S.instance.slug || "";
+  const wasEnabled = mod.enabled !== false;
+  const enabled = !wasEnabled;
+  // Move the knob right away; the rename is a single cheap file operation,
+  // so this only rolls back if the disk says no.
+  mod._toggling = true;
+  mod.enabled = enabled;
+  paintModRow(mod);
+  setStatus(`${enabled ? "Enabling" : "Disabling"} `
+            + `${mod.title || mod.filename}…`);
+  let result;
+  try {
+    result = await call("mods_toggle", mod.filename, enabled, slug);
+  } finally {
+    mod._toggling = false;
+  }
+  if (!S.instance || (S.instance.slug || "") !== slug) return;
+  if (!result || !result.ok) {
+    mod.enabled = wasEnabled;
+    paintModRow(mod);
+    setStatus((result && result.error) || "Could not switch the mod.", true);
+    return;
+  }
+  const oldName = mod.filename;
+  mod.enabled = result.enabled !== false;
+  if (result.filename) mod.filename = result.filename;
+  if (mod.filename !== oldName && paneUpdates.map[oldName]) {
+    paneUpdates.map[mod.filename] = paneUpdates.map[oldName];
+    delete paneUpdates.map[oldName];
+  }
+  if (mod.filename !== oldName || mod.enabled !== enabled) paintModRow(mod);
+  setStatus(result.message || "Done.");
+}
+
+function conflictSlug() {
+  return S.instance ? String(S.instance.slug || "") : "";
+}
+
+function renderConflictReport() {
+  const box = $("#pane-conflicts");
+  if (!box) return;
+  const result = conflictCheck.result;
+  if (!result || conflictCheck.slug !== conflictSlug()) {
+    box.classList.add("hidden");
+    box.replaceChildren();
+    return;
+  }
+  box.classList.remove("hidden");
+  box.replaceChildren();
+  const problems = result.problems || [];
+  const checked = Number(result.checked) || 0;
+  const head = elem("div", "conflict-head " + (problems.length ? "bad" : "ok"));
+  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  icon.setAttribute("class", "icon");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", problems.length ? "#i-alert" : "#i-check");
+  icon.appendChild(use);
+  head.appendChild(icon);
+  head.appendChild(elem("span", "", problems.length
+    ? `${problems.length} conflict${problems.length === 1 ? "" : "s"} `
+      + `among ${checked} enabled mod${checked === 1 ? "" : "s"}`
+    : `No conflicts in ${checked} enabled mod${checked === 1 ? "" : "s"}`));
+  const headActions = elem("div", "pane-row-actions");
+  const fixable = problems.some((problem) =>
+    problem.disable && problem.disable.length
+    && ["duplicate", "loader", "version"].includes(problem.kind));
+  if (fixable) {
+    const fix = elem("button", "btn primary sm", "Fix duplicates & loaders");
+    fix.type = "button";
+    fix.disabled = conflictCheck.busy || !!mods.busy;
+    fix.addEventListener("click", () => fixAllConflicts());
+    headActions.appendChild(fix);
+  }
+  const close = elem("button", "btn ghost sm", "Hide");
+  close.type = "button";
+  close.addEventListener("click", () => {
+    conflictCheck.result = null;
+    renderDetailPanes();
+  });
+  headActions.appendChild(close);
+  head.appendChild(headActions);
+  box.appendChild(head);
+
+  for (const problem of problems) {
+    const card = elem("div", "conflict-card"
+      + (problem.severity === "warning" ? " warning" : ""));
+    const cardHead = elem("div", "conflict-card-head");
+    cardHead.appendChild(elem("span", "conflict-card-title", problem.title));
+    const cardActions = elem("div", "pane-row-actions");
+    const locked = conflictCheck.busy || !!mods.busy;
+    if (problem.kind === "dependency") {
+      const deps = elem("button", "btn primary sm", "Install dependencies");
+      deps.type = "button";
+      deps.disabled = locked;
+      deps.addEventListener("click", () => installProblemDeps(problem));
+      cardActions.appendChild(deps);
+    } else if (problem.kind === "loader" || problem.kind === "version") {
+      const change = elem("button", "btn primary sm", "Change version");
+      change.type = "button";
+      change.disabled = locked;
+      change.addEventListener("click", () => changeProblemVersion(problem));
+      cardActions.appendChild(change);
+    }
+    if (problem.disable && problem.disable.length) {
+      const label = problem.kind === "duplicate"
+        ? "Disable copies"
+        : problem.kind === "dependency" ? "Disable mod" : "Disable";
+      const button = elem("button", "btn ghost sm", label);
+      button.type = "button";
+      button.disabled = locked;
+      button.addEventListener("click", () => fixConflictProblem(problem));
+      cardActions.appendChild(button);
+    }
+    if (cardActions.childNodes.length) cardHead.appendChild(cardActions);
+    card.appendChild(cardHead);
+    card.appendChild(elem("div", "conflict-card-detail", problem.detail || ""));
+    const files = elem("div", "conflict-files");
+    for (const name of problem.files || []) {
+      files.appendChild(elem("span", "conflict-file"
+        + (name === problem.keep ? " keep" : ""), name));
+    }
+    if (files.childNodes.length) card.appendChild(files);
+    box.appendChild(card);
+  }
+}
+
+async function checkModConflicts() {
+  if (!S.instance || conflictCheck.busy) return;
+  const slug = conflictSlug();
+  conflictCheck.busy = true;
+  setStatus("Checking installed mods for conflicts…");
+  try {
+    const result = await call("mods_conflicts", slug);
+    if (!S.instance || conflictSlug() !== slug) return;
+    if (!result || !result.ok) {
+      conflictCheck.result = null;
+      conflictCheck.slug = slug;
+      renderDetailPanes();
+      setStatus((result && result.error) || "Could not check the mods.", true);
+      return;
+    }
+    conflictCheck.slug = slug;
+    conflictCheck.result = result;
+    renderDetailPanes();
+    const count = (result.problems || []).length;
+    setStatus(count
+      ? `Found ${count} conflict${count === 1 ? "" : "s"} in this profile.`
+      : "No mod conflicts found.");
+  } finally {
+    conflictCheck.busy = false;
+    if (S.instance && conflictSlug() === slug) renderDetailPanes();
+  }
+}
+
+async function fixAllConflicts() {
+  if (!S.instance || conflictCheck.busy) return;
+  const slug = conflictSlug();
+  conflictCheck.busy = true;
+  renderDetailPanes();
+  try {
+    const result = await call("mods_fix_conflicts",
+                              ["duplicate", "loader"], slug);
+    if (!S.instance || conflictSlug() !== slug) return;
+    setStatus(result.message || result.error || "Done.", !result.ok);
+  } finally {
+    conflictCheck.busy = false;
+  }
+  await loadProfileContents(true);
+  await checkModConflicts();
+}
+
+async function fixConflictProblem(problem) {
+  if (!S.instance || conflictCheck.busy) return;
+  const slug = conflictSlug();
+  const names = (problem.disable || []).slice();
+  if (!names.length) return;
+  conflictCheck.busy = true;
+  renderDetailPanes();
+  try {
+    let message = "";
+    for (const name of names) {
+      const result = await call("mods_toggle", name, false, slug);
+      if (!S.instance || conflictSlug() !== slug) return;
+      if (!result.ok) {
+        setStatus(result.error || "Could not switch the mod off.", true);
+        return;
+      }
+      message = result.message || message;
+    }
+    setStatus(message || "Done.");
+  } finally {
+    conflictCheck.busy = false;
+  }
+  await loadProfileContents(true);
+  await checkModConflicts();
+}
+
+function findModByFilename(filename) {
+  const list = (detail.contents && detail.contents.mods) || [];
+  return list.find((mod) => mod.filename === filename) || null;
+}
+
+async function installProblemDeps(problem) {
+  if (!S.instance || conflictCheck.busy) return;
+  const slug = conflictSlug();
+  const filename = (problem.files || [])[0];
+  if (!filename) return;
+  const mod = findModByFilename(filename);
+  conflictCheck.busy = true;
+  renderDetailPanes();
+  setStatus(`Installing dependencies for `
+            + `${(mod && mod.title) || filename}…`);
+  try {
+    const result = await call("mods_install_missing", filename,
+                              S.instance.loader || "any", slug);
+    if (!S.instance || conflictSlug() !== slug) return;
+    setStatus(result.message || result.error || "Done.", !result.ok);
+  } finally {
+    conflictCheck.busy = false;
+  }
   await refreshState();
   await loadProfileContents(true);
+  await checkModConflicts();
+}
+
+async function changeProblemVersion(problem) {
+  if (!S.instance || conflictCheck.busy) return;
+  const mod = findModByFilename((problem.files || [])[0]);
+  if (!mod) {
+    setStatus("This mod is no longer installed.", true);
+    return;
+  }
+  if (mod.project_id && mod.tracked) {
+    openModVersions(mod);
+    return;
+  }
+  setStatus("Looking this mod up in the catalogue…");
+  const result = await call("mods_find_source", mod.filename,
+                            S.instance.slug || "");
+  if (!result || !result.ok) {
+    setStatus((result && result.error)
+      || "Could not find this mod in the catalogue.", true);
+    return;
+  }
+  openModVersions({
+    ...mod,
+    project_id: result.project_id,
+    slug: result.slug || mod.slug || "",
+    source: result.source || "modrinth",
+    tracked: true,
+  });
 }
 
 async function updatePaneMods() {
   if (!S.instance || mods.busy) return;
   setStatus("Checking installed mods…");
-  const result = await call("mods_update_all", S.instance.loader);
+  const result = await call("mods_update_all", S.instance.loader,
+                            S.instance.slug || "");
   setStatus(result.message || result.error || "Done.", !result.ok);
   await refreshState();
   if (result.ok) await loadProfileContents(true);
 }
+
+/* ------------------------------------------------- per-mod update / version */
+
+function modsSignature(list) {
+  return (list || [])
+    .map((mod) => `${mod.filename}|${mod.version_id || ""}`)
+    .join("\n");
+}
+
+/* Ask the catalogue once per installed-file signature whether newer versions
+   exist. Tracked mods only: a hand-copied jar has no project to compare. */
+async function refreshModUpdates(slug) {
+  if (!S.instance || S.instance.slug !== slug || detail.slug !== slug) return;
+  if (!detail.contents) return;
+  const tracked = (detail.contents.mods || [])
+    .filter((mod) => mod.tracked && mod.project_id);
+  const signature = modsSignature(tracked);
+  if (paneUpdates.slug === slug && paneUpdates.signature === signature
+      && paneUpdates.checked) return;
+  if (paneUpdates.busy) return;
+  if (!tracked.length) {
+    paneUpdates.slug = slug;
+    paneUpdates.signature = signature;
+    paneUpdates.map = {};
+    paneUpdates.checked = true;
+    return;
+  }
+  paneUpdates.busy = true;
+  paneUpdates.slug = slug;
+  paneUpdates.signature = signature;
+  paneUpdates.map = {};
+  paneUpdates.checked = false;
+  renderDetailPanes();
+  try {
+    const result = await call("mods_check_updates",
+                              S.instance.loader || "any", slug);
+    if (detail.slug !== slug || !S.instance || S.instance.slug !== slug) return;
+    if (!result || !result.ok) return;
+    const map = {};
+    for (const row of result.mods || []) map[row.filename] = row;
+    paneUpdates.map = map;
+    paneUpdates.checked = true;
+  } finally {
+    paneUpdates.busy = false;
+    if (detail.slug === slug) renderDetailPanes();
+  }
+}
+
+async function updatePaneMod(mod) {
+  if (!S.instance || mods.busy) return;
+  setStatus(`Updating ${mod.title || mod.filename}…`);
+  const result = await call("mods_update", mod.project_id || "",
+                            S.instance.loader || "any", mod.slug || "",
+                            S.instance.version || "",
+                            mod.source || "modrinth",
+                            S.instance.slug || "");
+  setStatus(result.message || result.error || "Done.", !result.ok);
+  if (!result.ok) return;
+  await refreshState();
+  await loadProfileContents(true);
+  await refreshModUpdates(S.instance.slug || "");
+}
+
+function versionLabel(version) {
+  return version.version_number || version.name || version.filename
+    || version.version_id || "Version";
+}
+
+function openModVersionModal() {
+  $("#mod-version-modal").classList.remove("hidden");
+  document.body.classList.add("mod-version-open");
+}
+
+function closeModVersions() {
+  modPicker.open = false;
+  modPicker.mod = null;
+  $("#mod-version-modal").classList.add("hidden");
+  document.body.classList.remove("mod-version-open");
+}
+
+function modVersionStatus(text, error = false) {
+  const node = $("#mod-version-status");
+  node.textContent = text || "";
+  node.classList.toggle("hidden", !text);
+  node.classList.toggle("error", !!error);
+}
+
+async function openModVersions(mod) {
+  if (!S.instance) return;
+  modPicker.mod = mod;
+  modPicker.open = true;
+  $("#mod-version-title").textContent = mod.title || "Mod version";
+  const list = $("#mod-version-list");
+  const text = $("#mod-version-text");
+  list.replaceChildren();
+  modVersionStatus("");
+  openModVersionModal();
+  if (!mod.project_id || !mod.tracked) {
+    text.textContent = "This file is not linked to Modrinth or CurseForge, "
+      + "so the launcher cannot list its versions. Install the mod from "
+      + "Browse mods first, then its versions can be switched here.";
+    list.appendChild(paneEmpty("No versions to show."));
+    return;
+  }
+  text.textContent = "Pick another version. Only versions compatible with "
+    + `${S.instance.version || "this Minecraft version"} and the profile's `
+    + "mod loader are listed.";
+  list.appendChild(paneEmpty("Loading versions…"));
+  const result = await call("mods_versions_available", mod.project_id,
+                            S.instance.loader || "any",
+                            mod.source || "modrinth",
+                            S.instance.slug || "");
+  if (!modPicker.open || modPicker.mod !== mod) return;
+  if (!result || !result.ok) {
+    list.replaceChildren();
+    modVersionStatus((result && result.error)
+      || "Could not read the version list.", true);
+    list.appendChild(paneEmpty("No versions to show."));
+    return;
+  }
+  const versions = result.versions || [];
+  list.replaceChildren();
+  if (!versions.length) {
+    modVersionStatus("No compatible versions were found.", true);
+    list.appendChild(paneEmpty("No versions to show."));
+    return;
+  }
+  for (const version of versions) {
+    const row = elem("button",
+                     `mod-version-row${version.installed ? " on" : ""}`);
+    row.type = "button";
+    const main = elem("div", "mod-version-row-main");
+    main.appendChild(elem("span", "mod-version-row-name",
+                          versionLabel(version)));
+    const meta = [version.date_published
+                    ? String(version.date_published).slice(0, 10) : "",
+                  version.filename, version.size
+                    ? fmtSize(version.size) : ""].filter(Boolean).join(" · ");
+    main.appendChild(elem("span", "mod-version-row-meta", meta));
+    row.appendChild(main);
+    row.appendChild(elem("span", "mod-version-row-tag",
+                         version.installed ? "installed"
+                           : (version.version_type || "")));
+    if (!version.installed) {
+      row.addEventListener("click", () => applyModVersion(mod, version));
+    }
+    list.appendChild(row);
+  }
+}
+
+async function applyModVersion(mod, version) {
+  if (!S.instance || modPicker.busy) return;
+  modPicker.busy = true;
+  modVersionStatus(`Switching to ${versionLabel(version)}…`);
+  try {
+    const result = await call("mods_change_version", mod.project_id || "",
+                              version.version_id || "",
+                              S.instance.loader || "any", mod.slug || "",
+                              mod.source || "modrinth",
+                              S.instance.slug || "",
+                              String(mod.filename || "")
+                                .replace(/\.disabled$/i, ""));
+    if (!result.ok) {
+      modVersionStatus(result.error || "Could not change the version.", true);
+      return;
+    }
+    modVersionStatus(result.message || "Version changed.");
+    setStatus(result.message || "Mod version changed.");
+    closeModVersions();
+    await refreshState();
+    await loadProfileContents(true);
+    if (conflictCheck.result && conflictCheck.slug === conflictSlug()) {
+      await checkModConflicts();
+    }
+  } finally {
+    modPicker.busy = false;
+  }
+}
+
+function initModVersionModal() {
+  if (!$("#mod-version-modal")) return;
+  $("#btn-mod-version-close").addEventListener("click", closeModVersions);
+  $("#mod-version-modal").addEventListener("click", (event) => {
+    if (event.target.hasAttribute("data-mod-version-close")) closeModVersions();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && modPicker.open) closeModVersions();
+  });
+}
+
+initModVersionModal();
+initPaneJavaArgs();
 
 async function changePaneRam(delta) {
   if (!S.instance) return;

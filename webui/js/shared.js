@@ -150,6 +150,7 @@ function renderSharedMembers(info, visible) {
 }
 
 async function loadSharedCard() {
+  if (typeof siteModuleEnabled === "function" && !siteModuleEnabled()) return;
   if (!S.instance) return;
   const slug = S.instance.slug;
   const seq = ++sharedState.cardSeq;
@@ -213,6 +214,7 @@ function renderSharedAvailable(data) {
 }
 
 async function loadSharedAvailable() {
+  if (typeof siteModuleEnabled === "function" && !siteModuleEnabled()) return;
   if (typeof nexiAccountEntry === "function" && !nexiAccountEntry()) {
     renderSharedAvailable({ signed_in: false, builds: [] });
     return;
@@ -375,6 +377,7 @@ function syncSharedAccount() {
 }
 
 async function sharedAutoTick() {
+  if (typeof siteModuleEnabled === "function" && !siteModuleEnabled()) return;
   if (document.hidden || sharedState.autoBusy) return;
   if (typeof nexiAccountEntry === "function" && !nexiAccountEntry()) return;
   const linked = (S.instances || []).some(
@@ -394,6 +397,7 @@ async function sharedAutoTick() {
 }
 
 function bindShared() {
+  if (typeof siteModuleEnabled === "function" && !siteModuleEnabled()) return;
   const block = $("#shared-settings");
   if (!block) return;
   $("#btn-shared-publish").addEventListener("click", sharedPublish);

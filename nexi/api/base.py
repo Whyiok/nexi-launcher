@@ -7,6 +7,7 @@ import queue
 import threading
 import time
 import uuid
+from functools import wraps
 from pathlib import Path
 
 from .. import config, curseforge
@@ -16,13 +17,44 @@ from ..game_options import normalize_defaults
 from ..logging_setup import log
 from ..net import (MIRROR_MODES, normalize_proxy, set_dns, set_mirror_mode,
                    set_mirror_notifier, set_proxy)
+from ..secret_store import (encrypt_secret, protect_account,
+                            store_needs_encryption, unprotect_store)
 from ..util import _read_json, open_in_system, pick_file
 
 
 class BaseApi:
     RAM_MIN = 1
     RAM_MAX = 16
+    EXCLUSIVE_API_TASKS = {
+        "create": "create", "update_instance": "create",
+        "duplicate_profile": "duplicate", "verify_files": "verify",
+        "backup_worlds": "backup", "loader_install": "loaders",
+        "_import_launcher_instance_folder": "import",
+        "pick_modrinth_instance": "import", "pick_prism_instance": "import",
+        "import_launcher_instance": "import",
+        "import_modpack": "import", "update_install": "update",
+        "zapret_apply": "zapret", "zapret_stop": "zapret",
+        "shared_publish": "shared", "shared_join": "shared",
+        "shared_sync": "shared", "shared_auto_sync": "shared",
+        "modpack_install": "modpack",
+    }
     THEMES = ("mint", "orange", "indigo")
+
+    @property
+    def busy(self):
+        lock = getattr(self, "_lock", None)
+        if lock is None:
+            return getattr(self, "_busy_value", "")
+        with lock:
+            if self._exclusive_task_token:
+                return self._exclusive_task_name
+            if self._content_tasks:
+                return list(self._content_tasks.values())[-1]
+            return self._busy_value
+
+    @busy.setter
+    def busy(self, value):
+        self._busy_value = str(value or "")
     DESIGNS = ("classic", "material")
     PETS = ("axi", "clawd")
 
@@ -83,6 +115,8 @@ class BaseApi:
         # Home background: {"file", "name", "kind"} or {} for the panorama.
         background = self._saved("background", {})
         self._background = background if isinstance(background, dict) else {}
+        history = self._saved("background_history", [])
+        self._background_history = history if isinstance(history, list) else []
         # DPI bypass: only the folder and preset name, never any credentials.
         zapret = self._saved("zapret", {})
         if not isinstance(zapret, dict):
@@ -108,7 +142,8 @@ class BaseApi:
             ms = {}
         self._ms_client_id = str(ms.get("client_id", "") or "").strip()
         # Account tokens and the Ely.by client secret live in accounts.json,
-        # never in settings.json — that file is safe to copy or share.
+        # never in settings.json — and only as encrypted blobs (secret_store),
+        # so that file is safe to copy or share.
         stored = self._read_accounts_file()
         self._accounts = self._load_accounts(ms, stored)
         stored_cf = (stored or {}).get("curseforge")
@@ -149,6 +184,13 @@ class BaseApi:
         self.busy = ""
         self._cancel_event = None
         self._lock = threading.RLock()
+        self._content_tasks = {}
+        self._content_task_keys = {}
+        self._task_queue = []
+        self._task_sequence = 0
+        self._exclusive_task_token = ""
+        self._exclusive_task_name = ""
+        self._exclusive_task_owner = None
         self._launching = set()
         self._game_processes = {}
         self._game_stop_requested = set()
@@ -157,9 +199,11 @@ class BaseApi:
         self._log_pos = 0
         self._game_log_path = None
         self._game_log_pos = 0
-        if stored is None or self._settings_has_secrets():
-            # First run of this layout, or an older settings.json still holds
-            # tokens: write them to accounts.json and scrub the settings file.
+        if (stored is None or self._settings_has_secrets()
+                or getattr(self, "_accounts_store_needs_rewrite", False)):
+            # First run of this layout, an older settings.json still holds
+            # tokens, or the token store was written before encryption:
+            # write it back to accounts.json and scrub the settings file.
             self._save_accounts()
             self._save()
             self._scrub_legacy_settings()
@@ -180,6 +224,26 @@ class BaseApi:
             daemon=True)
         self._nexi_presence_thread.start()
 
+    @staticmethod
+    def _queued_exclusive(task):
+        """Serialize an API operation against every folder reservation."""
+        def decorate(func):
+            @wraps(func)
+            def wrapped(self, *args, **kwargs):
+                with self._lock:
+                    nested = (bool(self._exclusive_task_token)
+                              and self._exclusive_task_owner
+                              == threading.get_ident())
+                if nested:
+                    return func(self, *args, **kwargs)
+                token = self._exclusive_task_start(task)
+                try:
+                    return func(self, *args, **kwargs)
+                finally:
+                    self._exclusive_task_finish(token)
+            return wrapped
+        return decorate
+
     def _install_trace(self):
         """Log every bridged call: if the UI hangs, the log shows the culprit."""
         for name, func in inspect.getmembers(type(self), inspect.isfunction):
@@ -197,6 +261,9 @@ class BaseApi:
                 # their own entries (the log panel tails the file, so it would
                 # scroll non-stop).
                 continue
+            task = self.EXCLUSIVE_API_TASKS.get(name)
+            if task:
+                func = self._queued_exclusive(task)(func)
             setattr(self, name, self._make_traced(name, func))
 
     def _make_traced(self, name, func):
@@ -232,6 +299,109 @@ class BaseApi:
         """Ask the page to offer a permanent mirror-or-bypass choice."""
         self._event("mirror", host=str(host), mirror=str(mirror))
 
+    def _busy_event_locked(self, task=""):
+        """Publish the active-task snapshot while the scheduler lock is held."""
+        active = list(dict.fromkeys(self._content_tasks.values()))
+        current = (self._exclusive_task_name if self._exclusive_task_token
+                   else (active[-1] if active else ""))
+        self.busy = current
+        visible = active + ([current] if current and current not in active else [])
+        self._event("busy", task=current or task, on=bool(current),
+                    active=visible)
+
+    def _dispatch_task_queue_locked(self):
+        """Admit folder-independent content until the next exclusive ticket."""
+        if self._exclusive_task_token:
+            return
+        index = 0
+        while index < len(self._task_queue):
+            entry = self._task_queue[index]
+            if entry["mode"] == "exclusive":
+                # An exclusive operation cannot overlap any content write.
+                # Content requests submitted after this ticket must not pass it.
+                if self._content_tasks:
+                    return
+                self._task_queue.pop(index)
+                self._exclusive_task_token = entry["token"]
+                self._exclusive_task_name = entry["task"]
+                self._exclusive_task_owner = entry["owner"]
+                self._busy_event_locked(entry["task"])
+                entry["ready"].set()
+                return
+            key = entry["key"]
+            if key in self._content_task_keys.values():
+                # A same-folder task waits, but another folder before the next
+                # exclusive ticket may be admitted without blocking it.
+                index += 1
+                continue
+            self._task_queue.pop(index)
+            self._content_tasks[entry["token"]] = entry["task"]
+            self._content_task_keys[entry["token"]] = key
+            self._busy_event_locked(entry["task"])
+            entry["ready"].set()
+
+    def _wait_for_idle(self):
+        """Wait for current work to finish; new work should use task_start."""
+        while True:
+            with self._lock:
+                if (not self.busy and not self._content_tasks
+                        and not self._exclusive_task_token):
+                    return
+            time.sleep(0.05)
+
+    def _exclusive_task_start(self, task):
+        """Queue exclusive work behind earlier tickets and content tasks."""
+        ready = threading.Event()
+        token = uuid.uuid4().hex
+        with self._lock:
+            self._task_sequence += 1
+            self._task_queue.append({
+                "ticket": self._task_sequence, "mode": "exclusive",
+                "token": token, "task": str(task), "ready": ready,
+                "owner": threading.get_ident(),
+            })
+            self._dispatch_task_queue_locked()
+        ready.wait()
+        return token
+
+    def _exclusive_task_finish(self, token, task=""):
+        if not token:
+            return
+        with self._lock:
+            if self._exclusive_task_token == token:
+                self._exclusive_task_token = ""
+                self._exclusive_task_name = ""
+                self._exclusive_task_owner = None
+                self._busy_event_locked(task)
+                self._dispatch_task_queue_locked()
+
+    def _content_task_start(self, task, root, kind):
+        """Run distinct content folders together; queue same-folder writes."""
+        key = (str(Path(root).resolve()), str(kind))
+        ready = threading.Event()
+        token = uuid.uuid4().hex
+        with self._lock:
+            self._task_sequence += 1
+            self._task_queue.append({
+                "ticket": self._task_sequence, "mode": "content",
+                "token": token, "task": str(task), "key": key,
+                "ready": ready,
+            })
+            self._dispatch_task_queue_locked()
+        ready.wait()
+        return token, key
+
+    def _content_task_finish(self, reservation):
+        """Release a folder reservation and schedule the next waiting task."""
+        if not reservation:
+            return
+        token, _key = reservation
+        with self._lock:
+            self._content_tasks.pop(token, None)
+            self._content_task_keys.pop(token, None)
+            self._busy_event_locked()
+            self._dispatch_task_queue_locked()
+
     def _status(self, screen, text, error=False):
         self._event("status", screen=screen, text=str(text), error=bool(error))
 
@@ -263,20 +433,28 @@ class BaseApi:
         return DATA_DIR / "accounts.json"
 
     def _read_accounts_file(self):
-        """The token store: accounts and the Ely.by client secret."""
+        """The token store: accounts and the Ely.by client secret.
+
+        Secrets are decrypted on the way in; if the file still holds plaintext
+        values (an older build, or a store written before encryption was
+        available) the migration flag makes the caller rewrite it.
+        """
         data = _read_json(self._accounts_path())
-        return data if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            return None
+        self._accounts_store_needs_rewrite = store_needs_encryption(data)
+        return unprotect_store(data)
 
     def _save_accounts(self):
         """Write tokens to accounts.json, away from settings.json."""
         data = {
             "accounts": [
-                {key: value for key, value in account.items()
+                {key: value for key, value in protect_account(account).items()
                  if not key.startswith("_")}
                 for account in self._accounts],
             "active_account": self._active_account_id,
-            "ely": {"client_secret": self._ely_oauth_secret},
-            "curseforge": {"api_key": self._curseforge_key},
+            "ely": {"client_secret": encrypt_secret(self._ely_oauth_secret)},
+            "curseforge": {"api_key": encrypt_secret(self._curseforge_key)},
         }
         try:
             path = Path(self._accounts_path())
@@ -505,7 +683,7 @@ class BaseApi:
 
     def _save(self):
         # settings.json keeps preferences only; account tokens and the Ely.by
-        # client secret go to accounts.json (_save_accounts).
+        # client secret go to accounts.json (_save_accounts), encrypted.
         data = {"player": self.player, "ram": int(self.ram),
                 "default_ram": int(self.default_ram),
                 "theme": self.theme,
@@ -518,6 +696,7 @@ class BaseApi:
                 "instance": self.selected_slug,
                 "instance_order": self.instance_order,
                 "background": self._background,
+                "background_history": self._background_history,
                 "mirror": self.mirror,
                 "proxy": self.proxy,
                 "dns": self.dns,

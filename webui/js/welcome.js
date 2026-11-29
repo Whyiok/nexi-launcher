@@ -41,6 +41,12 @@ function showWelcome() {
   welcomeStep = 0;
   root.classList.remove("hidden");
   renderWelcome();
+  // The theme/language switches were hidden a moment ago, so their sliding
+  // fills have to be measured again now that the dialog is visible.
+  requestAnimationFrame(() => {
+    updateSegFill($("#welcome-mode"), true);
+    updateSegFill($("#welcome-design"), true);
+  });
 }
 
 function hideWelcome() {
@@ -202,6 +208,8 @@ const WELCOME_GAME_FIELDS = {
   fov: "#welcome-fov",
   render_distance: "#welcome-distance",
   brightness: "#welcome-brightness",
+  mouse_sensitivity: "#welcome-sensitivity",
+  language: "#welcome-language",
 };
 
 function welcomeSetupHint(text, error = false) {
@@ -222,6 +230,7 @@ function welcomeRenderSetupValues() {
     ["#welcome-distance", "#welcome-distance-value", ""],
     ["#welcome-fov", "#welcome-fov-value", "°"],
     ["#welcome-brightness", "#welcome-brightness-value", "%"],
+    ["#welcome-sensitivity", "#welcome-sensitivity-value", "%"],
   ];
   for (const [selector, labelSelector, suffix] of ranges) {
     const input = $(selector);
@@ -248,6 +257,7 @@ function welcomeReadSetup() {
     const input = $(selector);
     return input ? Number(input.value) : fallback;
   };
+  const languageInput = $("#welcome-language");
   return {
     ram: read("#welcome-ram", 4),
     game: normalizeGameDefaults({
@@ -257,6 +267,8 @@ function welcomeReadSetup() {
       fov: read("#welcome-fov", 70),
       render_distance: read("#welcome-distance", 12),
       brightness: read("#welcome-brightness", 50),
+      mouse_sensitivity: read("#welcome-sensitivity", 100),
+      language: languageInput ? languageInput.value : "en_us",
     }),
   };
 }
@@ -666,7 +678,8 @@ function bindWelcome() {
   });
 
   for (const selector of ["#welcome-ram", "#welcome-distance",
-                          "#welcome-fov", "#welcome-brightness"]) {
+                          "#welcome-fov", "#welcome-brightness",
+                          "#welcome-sensitivity"]) {
     const input = $(selector);
     if (input) input.addEventListener("input", welcomeRenderSetupValues);
   }

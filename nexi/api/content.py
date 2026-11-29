@@ -9,7 +9,8 @@ from ..curseforge import (
 )
 from ..instances import (
     PACK_DIRS, PACK_LABELS, installed_mod_entry, installed_pack_entry,
-    instance_pack_dir, mod_state_entry, read_packs_state, write_packs_state,
+    instance_pack_dir, mod_state_entry, read_packs_state,
+    sync_datapacks_to_worlds, write_packs_state,
 )
 from ..modrinth import (
     mod_versions, modrinth_get, primary_file, search_modrinth,
@@ -22,7 +23,7 @@ class ContentApi:
     @staticmethod
     def _content_kind(kind):
         kind = str(kind or "mod")
-        return kind if kind in ("mod", "resourcepack", "shader",
+        return kind if kind in ("mod", "resourcepack", "shader", "datapack",
                                 "modpack") else "mod"
 
     @staticmethod
@@ -98,9 +99,10 @@ class ContentApi:
             "total": total, "offset": offset, "error": "",
         }
 
-    def content_status(self, kind, project_id, loader="any", slug=None):
+    def content_status(self, kind, project_id, loader="any", slug=None,
+                       instance_slug=None):
         kind = self._content_kind(kind)
-        instance = self.active_instance()
+        instance, _game, _loader = self._instance_game(instance_slug)
         if instance is None:
             return {"installed": False}
         root = instance["_root"]
@@ -119,53 +121,55 @@ class ContentApi:
         }
 
     def content_install(self, kind, project_id, loader="any", slug=None,
-                        game_version=None, source="modrinth"):
+                        game_version=None, source="modrinth",
+                        instance_slug=None, title="", icon_url=""):
         kind = self._content_kind(kind)
         source = self._content_source(source)
         if kind == "mod":
             return self.mods_install(project_id, loader, slug, game_version,
-                                     source)
+                                     source, instance_slug)
         if kind == "modpack":
             return self.modpack_install(project_id, slug, source)
         return self.pack_install(kind, project_id, loader, slug, game_version,
-                                 source)
+                                 source, instance_slug, title, icon_url)
 
-    def content_uninstall(self, kind, project_id, filename=None):
+    def content_uninstall(self, kind, project_id, filename=None,
+                          instance_slug=None):
         kind = self._content_kind(kind)
         if kind == "mod":
-            return self.mods_uninstall(project_id, filename)
+            return self.mods_uninstall(project_id, filename, instance_slug)
         if kind in PACK_DIRS:
-            return self.pack_uninstall(kind, project_id, filename)
+            return self.pack_uninstall(kind, project_id, filename,
+                                       instance_slug)
         return {"ok": False,
                 "error": "Modpacks are profiles — remove the profile instead."}
 
     def content_update(self, kind, project_id, loader="any", slug=None,
-                       game_version=None, source="modrinth"):
+                       game_version=None, source="modrinth",
+                       instance_slug=None):
         kind = self._content_kind(kind)
         source = self._content_source(source)
         if kind == "mod":
             return self.mods_update(project_id, loader, slug, game_version,
-                                    source)
+                                    source, instance_slug)
         if kind in PACK_DIRS:
             return self.pack_update(kind, project_id, loader, slug,
-                                    game_version, source)
+                                    game_version, source, instance_slug)
         return {"ok": False, "error": "Modpacks are installed as profiles."}
 
     def pack_install(self, kind, project_id, loader="any", slug=None,
-                     game_version=None, source="modrinth"):
+                     game_version=None, source="modrinth", instance_slug=None,
+                     title="", icon_url=""):
         source = self._content_source(source)
-        instance, profile_game, _detected = self._instance_game()
+        instance, profile_game, _detected = self._instance_game(instance_slug)
         if instance is None:
             return {"ok": False, "error": "No profile selected."}
         if kind not in PACK_DIRS:
             return {"ok": False, "error": "Unknown pack type."}
-        if self.busy:
-            return {"ok": False, "error": "Another task is already running."}
-        self.busy = "packs"
-        self._event("busy", task="packs", on=True)
         loader = str(loader or "any")
         game = str(game_version or "") or profile_game
         root = instance["_root"]
+        reservation = self._content_task_start("packs", root, kind)
         folder = instance_pack_dir(root, kind)
         project = str(project_id or "")
         label = PACK_LABELS.get(kind, "pack")
@@ -191,15 +195,19 @@ class ContentApi:
                 folder.mkdir(parents=True, exist_ok=True)
                 download_file(file["url"], target)
                 message = f"Installed {target.name}."
-            state = read_packs_state(root)
-            bucket = state.get(kind)
-            if not isinstance(bucket, dict):
-                bucket = {}
-            bucket[project] = mod_state_entry(
-                version, file, project, slug=str(slug or ""),
-                source=source)
-            state[kind] = bucket
-            write_packs_state(root, state)
+            with self._lock:
+                state = read_packs_state(root)
+                bucket = state.get(kind)
+                if not isinstance(bucket, dict):
+                    bucket = {}
+                bucket[project] = mod_state_entry(
+                    version, file, project, slug=str(slug or ""),
+                    title=str(title or version.get("name") or ""),
+                    source=source, icon_url=icon_url)
+                state[kind] = bucket
+                write_packs_state(root, state)
+            if kind == "datapack":
+                sync_datapacks_to_worlds(root)
             self._status("mods", message)
             return {"ok": True, "message": message}
         except Exception as exc:
@@ -207,68 +215,77 @@ class ContentApi:
             self._status("mods", message, error=True)
             return {"ok": False, "error": message}
         finally:
-            self.busy = ""
-            self._event("busy", task="packs", on=False)
+            self._content_task_finish(reservation)
 
-    def pack_uninstall(self, kind, project_id, filename=None):
-        instance = self.active_instance()
+    def pack_uninstall(self, kind, project_id, filename=None,
+                       instance_slug=None):
+        instance, _game, _loader = self._instance_game(instance_slug)
         if instance is None:
             return {"ok": False, "error": "No profile selected."}
         if kind not in PACK_DIRS:
             return {"ok": False, "error": "Unknown pack type."}
-        if self.busy:
-            return {"ok": False, "error": "Another task is already running."}
         root = instance["_root"]
-        folder = instance_pack_dir(root, kind)
-        state = read_packs_state(root)
-        bucket = state.get(kind)
-        bucket = bucket if isinstance(bucket, dict) else {}
-        project = str(project_id or "")
-        entry = bucket.get(project)
-        entry = entry if isinstance(entry, dict) else {}
-        target_name = str(entry.get("filename") or filename or "")
-        target = folder / safe_filename(target_name) if target_name else None
-        if target is None:
-            return {"ok": False,
-                    "error": "This pack is not installed in this profile."}
+        reservation = self._content_task_start("packs", root, kind)
         try:
-            if target.is_file():
-                target.unlink()
-        except OSError as exc:
-            message = f"Could not delete {target.name}: {exc}"
-            self._status("mods", message, error=True)
-            return {"ok": False, "error": message}
-        for pid, value in list(bucket.items()):
-            if (pid == project or (isinstance(value, dict)
-                                   and value.get("filename") == target.name)):
-                bucket.pop(pid, None)
-        state[kind] = bucket
-        write_packs_state(root, state)
-        message = f"Removed {target.name}."
-        self._status("mods", message)
-        return {"ok": True, "message": message}
+            folder = instance_pack_dir(root, kind)
+            project = str(project_id or "")
+            with self._lock:
+                state = read_packs_state(root)
+                bucket = state.get(kind)
+                bucket = bucket if isinstance(bucket, dict) else {}
+                entry = bucket.get(project)
+                entry = entry if isinstance(entry, dict) else {}
+                target_name = str(entry.get("filename") or filename or "")
+            target = folder / safe_filename(target_name) if target_name else None
+            if target is None:
+                return {"ok": False,
+                        "error": "This pack is not installed in this profile."}
+            try:
+                if target.is_file():
+                    target.unlink()
+            except OSError as exc:
+                message = f"Could not delete {target.name}: {exc}"
+                self._status("mods", message, error=True)
+                return {"ok": False, "error": message}
+            with self._lock:
+                state = read_packs_state(root)
+                bucket = state.get(kind)
+                bucket = bucket if isinstance(bucket, dict) else {}
+                for pid, value in list(bucket.items()):
+                    if (pid == project or (isinstance(value, dict)
+                                           and value.get("filename")
+                                           == target.name)):
+                        bucket.pop(pid, None)
+                state[kind] = bucket
+                write_packs_state(root, state)
+            if kind == "datapack":
+                sync_datapacks_to_worlds(root)
+            message = f"Removed {target.name}."
+            self._status("mods", message)
+            return {"ok": True, "message": message}
+        finally:
+            self._content_task_finish(reservation)
 
     def pack_update(self, kind, project_id, loader="any", slug=None,
-                    game_version=None, source="modrinth"):
+                    game_version=None, source="modrinth", instance_slug=None):
         source = self._content_source(source)
-        instance, profile_game, _detected = self._instance_game()
+        instance, profile_game, _detected = self._instance_game(instance_slug)
         if instance is None:
             return {"ok": False, "error": "No profile selected."}
         if kind not in PACK_DIRS:
             return {"ok": False, "error": "Unknown pack type."}
-        if self.busy:
-            return {"ok": False, "error": "Another task is already running."}
-        self.busy = "packs"
-        self._event("busy", task="packs", on=True)
         loader = str(loader or "any")
         game = str(game_version or "") or profile_game
         root = instance["_root"]
+        reservation = self._content_task_start("packs", root, kind)
         folder = instance_pack_dir(root, kind)
         project = str(project_id or "")
         label = PACK_LABELS.get(kind, "pack")
         where = f"Minecraft {game}" if game else "this version"
         try:
-            entry = installed_pack_entry(root, kind, project, str(slug or ""))
+            with self._lock:
+                entry = installed_pack_entry(root, kind, project,
+                                             str(slug or ""), world)
             if not entry:
                 return {"ok": False,
                         "error": f"This {label} is not installed in this profile."}
@@ -301,16 +318,20 @@ class ContentApi:
                     (folder / old_name).unlink()
                 except OSError:
                     pass
-            state = read_packs_state(root)
-            bucket = state.get(kind)
-            if not isinstance(bucket, dict):
-                bucket = {}
-            bucket[project] = mod_state_entry(
-                latest, file, project,
-                slug=str(slug or entry.get("slug") or ""),
-                title=str(entry.get("title") or ""), source=source)
-            state[kind] = bucket
-            write_packs_state(root, state)
+            with self._lock:
+                state = read_packs_state(root)
+                bucket = state.get(kind)
+                if not isinstance(bucket, dict):
+                    bucket = {}
+                bucket[project] = mod_state_entry(
+                    latest, file, project,
+                    slug=str(slug or entry.get("slug") or ""),
+                    title=str(entry.get("title") or ""), source=source,
+                    icon_url=str(entry.get("icon_url") or ""))
+                state[kind] = bucket
+                write_packs_state(root, state)
+            if kind == "datapack":
+                sync_datapacks_to_worlds(root)
             version = (latest.get("version_number")
                        or latest.get("name") or target.name)
             message = f"Updated to {version}."
@@ -321,15 +342,10 @@ class ContentApi:
             self._status("mods", message, error=True)
             return {"ok": False, "error": message}
         finally:
-            self.busy = ""
-            self._event("busy", task="packs", on=False)
+            self._content_task_finish(reservation)
 
     def modpack_install(self, project_id, slug=None, source="modrinth"):
         source = self._content_source(source)
-        if self.busy:
-            return {"ok": False, "error": "Another task is already running."}
-        self.busy = "modpack"
-        self._event("busy", task="modpack", on=True)
         project = str(project_id or "")
         try:
             versions = self._versions(source, project, "", "", "modpack")
@@ -370,13 +386,8 @@ class ContentApi:
             with tempfile.TemporaryDirectory(prefix="launcher-pack-") as tmp:
                 target = Path(tmp) / name
                 download_file(file["url"], target)
-                self.busy = ""
-                self._event("busy", task="modpack", on=False)
                 return self.import_modpack(str(target), icon_url=icon_url)
         except Exception as exc:
             message = f"Could not install the modpack: {exc}"
             self._status("mods", message, error=True)
             return {"ok": False, "error": message}
-        finally:
-            self.busy = ""
-            self._event("busy", task="modpack", on=False)

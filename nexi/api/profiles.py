@@ -10,15 +10,17 @@ from pathlib import Path
 from ..config import ELY_SKIN_SITE, INSTANCES_DIR, LOG_DIR, LOG_FILE, MC
 from ..ely_auth import ELY_OAUTH_CLIENT_ID_DEFAULT
 from .. import media
+from ..curseforge import curseforge_icon
 from ..game_options import normalize_defaults, write_game_options
 from ..logging_setup import log
 from ..instances import (
     BANNER_SUFFIXES, BANNER_VIDEO_SUFFIXES, ICON_MAX_BYTES, ICON_SUFFIXES,
     IMAGE_SUFFIXES, _file_sha1, delete_instance, instance_contents,
     instance_game_dir, instance_log_file, instance_mods_dir, list_instances,
-    profile_banner_path, profile_icon_data_url, profile_loader_version,
-    read_instance, read_modrinth_cache, screenshot_entries, write_instance,
-    write_modrinth_cache,
+    parse_java_args, profile_banner_path, profile_icon_data_url,
+    profile_loader_version, read_instance, read_modrinth_cache,
+    read_packs_state, screenshot_entries,
+    write_instance, write_modrinth_cache, write_packs_state,
 )
 from ..modpacks import _zip_member_target
 from ..modrinth import modrinth_get
@@ -48,6 +50,14 @@ class ProfilesApi:
             if instance["_slug"] == self.selected_slug:
                 return instance
         return None
+
+    def _java_args_of(self, instance):
+        stored = instance.get("java_args")
+        if isinstance(stored, (list, tuple)):
+            return [str(item) for item in stored]
+        if isinstance(stored, str):
+            return stored.replace("\n", " ").split()
+        return []
 
     def _summary(self, instance):
         version = str(instance.get("version", ""))
@@ -92,6 +102,10 @@ class ProfilesApi:
                              "neoforge": "NeoForge", "quilt": "Quilt"}
             .get(loader, "Fabric"),
             "ram": ram,
+            # Extra JVM arguments this build adds after the memory flags.
+            "java_args": self._java_args_of(instance),
+            # Back up this profile's worlds before each launch.
+            "auto_backup": bool(instance.get("auto_backup")),
             # Game options written into options.txt before each launch.
             "defaults": normalize_defaults(instance.get("game_defaults")),
             "defaults_set": isinstance(instance.get("game_defaults"), dict),
@@ -294,6 +308,49 @@ class ProfilesApi:
                 "message": "Game defaults written to options.txt.",
                 "state": self.state()}
 
+    def instance_set_java_args(self, text):
+        """Store the JVM arguments this profile adds on top of -Xmx/-Xms."""
+        try:
+            args = parse_java_args(text)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc), "state": self.state()}
+        with self._lock:
+            instance = self.active_instance()
+            if instance is None:
+                return {"ok": False, "error": "Select a profile first.",
+                        "state": self.state()}
+            if args:
+                instance["java_args"] = args
+            else:
+                instance.pop("java_args", None)
+            write_instance(instance["_root"], instance)
+            name = instance.get("name", "This profile")
+        log.info("Profile Java args set: slug=%r count=%d",
+                 instance.get("_slug", ""), len(args))
+        message = (f'Java arguments for "{name}" cleared.' if not args
+                   else f'Java arguments for "{name}" saved.')
+        return {"ok": True, "message": message, "state": self.state()}
+
+    def instance_set_auto_backup(self, enabled):
+        """Back up this profile's worlds before every launch."""
+        with self._lock:
+            instance = self.active_instance()
+            if instance is None:
+                return {"ok": False, "error": "Select a profile first.",
+                        "state": self.state()}
+            if enabled:
+                instance["auto_backup"] = True
+            else:
+                instance.pop("auto_backup", None)
+            write_instance(instance["_root"], instance)
+            name = instance.get("name", "This profile")
+            slug = instance.get("_slug", "")
+        log.info("Profile auto-backup set: slug=%r enabled=%s", slug, bool(enabled))
+        message = (f'Worlds of "{name}" are backed up before each launch.'
+                   if enabled else
+                   f'Automatic backups for "{name}" are off.')
+        return {"ok": True, "message": message, "state": self.state()}
+
     def instance_set_account(self, account_id):
         """Pick the account this profile launches with ("" = the active one)."""
         account_id = str(account_id or "")
@@ -410,9 +467,11 @@ class ProfilesApi:
         open_in_system(target)
         return {"ok": True, "path": str(target)}
 
-    def profile_contents(self):
+    def profile_contents(self, instance_slug=None):
         """List installed mods, packs, worlds and screenshots of the profile."""
-        instance = self.active_instance()
+        instance = (next((item for item in self.instances
+                          if item.get("_slug") == str(instance_slug)), None)
+                    if instance_slug else self.active_instance())
         if instance is None:
             return {"ok": False, "error": "Select a profile first."}
         try:
@@ -420,8 +479,101 @@ class ProfilesApi:
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
         _attach_shot_urls(data.get("screenshots", []))
+        packs_state = read_packs_state(instance["_root"])
+        for kind, key in (("resourcepack", "resourcepacks"),
+                          ("shader", "shaderpacks")):
+            bucket = packs_state.get(kind)
+            bucket = bucket if isinstance(bucket, dict) else {}
+            entries_by_name = {
+                str(entry.get("filename") or ""): (project_id, entry)
+                for project_id, entry in bucket.items()
+                if isinstance(entry, dict)
+            }
+            for item in data.get(key, []):
+                if item.get("kind") != "file":
+                    continue
+                tracked = entries_by_name.get(item.get("filename") or "")
+                if tracked:
+                    project_id, entry = tracked
+                    item["project_id"] = str(project_id)
+                    item["slug"] = str(entry.get("slug") or "")
+                    item["source"] = str(entry.get("source") or "modrinth")
+                    item["title"] = str(entry.get("title") or item.get("title") or "")
+                    item["icon_url"] = str(entry.get("icon_url") or "")
+                else:
+                    item.setdefault("title", Path(
+                        item.get("filename") or "pack").stem)
+                    item.setdefault("icon_url", "")
         data["ok"] = True
         return data
+
+    def resolve_pack_icons(self, instance_slug=None):
+        """Fill missing pack titles and artwork from their source projects."""
+        instance = (next((item for item in self.instances
+                          if item.get("_slug") == str(instance_slug)), None)
+                    if instance_slug else self.active_instance())
+        if instance is None:
+            return {"ok": False, "error": "Select a profile first."}
+        root = instance["_root"]
+        with self._lock:
+            state = read_packs_state(root)
+        resolved = {}
+        updates = {}
+        changed = False
+        deadline = time.monotonic() + 20
+        for kind in ("resourcepack", "shader"):
+            bucket = state.get(kind)
+            if not isinstance(bucket, dict):
+                continue
+            folder = instance_game_dir(root) / (
+                "resourcepacks" if kind == "resourcepack" else "shaderpacks")
+            for project_id, entry in bucket.items():
+                if not isinstance(entry, dict):
+                    continue
+                filename = str(entry.get("filename") or "")
+                if not filename or not (folder / filename).is_file():
+                    continue
+                icon_url = str(entry.get("icon_url") or "")
+                title = str(entry.get("title") or "")
+                source = str(entry.get("source") or "modrinth")
+                if not icon_url and project_id and time.monotonic() < deadline:
+                    try:
+                        if source == "curseforge":
+                            icon_url = curseforge_icon(project_id)
+                        else:
+                            project = modrinth_get(
+                                f"/project/{project_id}", timeout=8)
+                            icon_url = str(project.get("icon_url") or "")
+                            title = str(project.get("title") or title)
+                    except Exception as exc:
+                        log.debug("pack artwork lookup failed for %s: %s",
+                                  project_id, exc)
+                if title and entry.get("title") != title:
+                    changed = True
+                if icon_url and entry.get("icon_url") != icon_url:
+                    changed = True
+                updates[(kind, str(project_id))] = {
+                    "filename": filename, "title": title,
+                    "icon_url": icon_url,
+                }
+                resolved[filename] = {"title": title, "icon_url": icon_url}
+        if changed:
+            with self._lock:
+                latest = read_packs_state(root)
+                for (kind, project_id), info in updates.items():
+                    bucket = latest.get(kind)
+                    if not isinstance(bucket, dict):
+                        continue
+                    entry = bucket.get(project_id)
+                    if (not isinstance(entry, dict)
+                            or entry.get("filename") != info["filename"]):
+                        continue
+                    if info["title"]:
+                        entry["title"] = info["title"]
+                    if info["icon_url"]:
+                        entry["icon_url"] = info["icon_url"]
+                write_packs_state(root, latest)
+        return {"ok": True, "packs": resolved}
 
     def screenshot_list(self):
         """Cheap screenshot poll with preview URLs (the pane refreshes often)."""

@@ -453,14 +453,39 @@ _network_log_lock = threading.Lock()
 _network_seq = [0]
 
 
-def network_event(level: str, message: str) -> None:
-    """Record one network event for the Settings → Network panel."""
+def _sanitize_url_for_log(url: str) -> str:
+    """Remove query parameters and fragments from URL to prevent token leakage."""
     try:
+        parsed = urllib.parse.urlparse(url)
+        if parsed.query or parsed.fragment:
+            # Keep only scheme, netloc, and path
+            return f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+        return url
+    except Exception:
+        return "[invalid URL]"
+
+
+def network_event(level: str, message: str) -> None:
+    """Record one network event for the Settings → Network panel.
+
+    URLs are sanitized to prevent leaking tokens/credentials in query strings.
+    """
+    try:
+        # Sanitize message if it looks like it contains a URL
+        sanitized = str(message)
+        if "://" in sanitized:
+            # Try to find and sanitize URLs in the message
+            words = sanitized.split()
+            sanitized = " ".join(
+                _sanitize_url_for_log(word) if "://" in word else word
+                for word in words
+            )
+
         with _network_log_lock:
             _network_seq[0] += 1
             entry = {"seq": _network_seq[0],
                      "time": datetime.now().strftime("%H:%M:%S"),
-                     "level": level, "message": str(message)}
+                     "level": level, "message": sanitized}
             NETWORK_LOG.append(entry)
     except Exception:  # diagnostics must never break a download
         return
@@ -756,6 +781,22 @@ def network_check() -> dict:
 
 def download_file(url: str, target: Path, size=None, cancel=None, timeout=180,
                   on_progress=None):
+    """Download a file from URL to target path with security validation.
+
+    Protected against SSRF: only allows http/https to public hosts.
+    Validates zip/jar integrity to prevent HTML error pages being saved as mods.
+    """
+    # SECURITY: Validate URL scheme and host before downloading
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"Download URL scheme not allowed: {parsed.scheme}")
+    if _host_is_private(parsed.hostname or ""):
+        raise ValueError(f"Download from private/local host not allowed: {parsed.hostname}")
+    # AWS metadata endpoint and common internal services
+    BLOCKED_HOSTS = {"169.254.169.254", "metadata.google.internal"}
+    if (parsed.hostname or "").lower() in BLOCKED_HOSTS:
+        raise ValueError(f"Download from blocked host: {parsed.hostname}")
+
     if cancel is not None and cancel.is_set():
         raise InstallCancelled()
     if size:

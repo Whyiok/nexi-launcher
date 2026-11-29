@@ -19,8 +19,6 @@ class LoadersApi:
         instance = self.active_instance()
         if instance is None:
             return {"ok": False, "error": "Select a profile first."}
-        if self.busy:
-            return {"ok": False, "error": "Another task is already running."}
         loader_key = str(loader_key or "")
         if loader_key not in LOADER_LABELS:
             return {"ok": False, "error": "Pick a loader first."}

@@ -95,7 +95,7 @@ function applyState(next) {
   renderTabs();
   updateScreenHeads();
   fillSettings();
-  if (screen === "settings" && settingsTab === "account") loadSkin();
+  if (screen === "account" && typeof loadSkin === "function") loadSkin();
   if (typeof syncSharedAccount === "function") syncSharedAccount();
   if (screen === "home") {
     renderHome();
@@ -185,7 +185,7 @@ function setScreen(name) {
   if (name !== "settings") stopLogsTimer();
   if (name !== "profiles") stopGameLogsTimer();
   if (name !== "profiles") stopShotsTimer();
-  if (name !== "settings") stopSkinView();
+  if (name !== "account") stopSkinView();
   if (name !== "home") stopHomePanorama();
 
   if (name === "home") {
@@ -203,11 +203,13 @@ function setScreen(name) {
   } else if (name === "loaders") {
     initLoaders();
     if (lb.key !== instanceKey()) loadLoaderBuilds();
+  } else if (name === "account") {
+    fillAccount();
+    loadSkin();
   } else if (name === "settings") {
     fillSettings();
     openLogs();
     openNetwork();
-    if (settingsTab === "account") loadSkin();
     if (openBypass) {
       setSettingsTab("bypass", true);
       openZapret();
@@ -229,6 +231,29 @@ function renderTabs() {
   const siteTab = $("#btn-site-profile");
   if (siteTab) siteTab.classList.toggle("active", screen === "site");
   updateSegFill($("#tabs"));
+}
+
+/* Warm every tab once so the first visit never pays for layout and
+   segmented-control measuring while the blur transition is running. The
+   screens stay mounted; this only fills and measures their local content. */
+function preloadScreens() {
+  if (typeof fillSettings === "function") fillSettings();
+  if (typeof renderProfiles === "function") renderProfiles();
+  if (typeof renderHome === "function") renderHome();
+  // Settings panes are display:none until selected, so measure each one once
+  // while the screen is still hidden and then restore the current tab.
+  const bar = $("#settings-tabs");
+  if (bar && typeof setSettingsTab === "function") {
+    const names = [...bar.querySelectorAll(":scope > [data-settings-tab]")]
+      .map((tab) => tab.dataset.settingsTab);
+    const restore = typeof settingsTab === "undefined" ? "" : settingsTab;
+    for (const name of names) setSettingsTab(name, true);
+    if (restore) setSettingsTab(restore, true);
+  }
+  requestAnimationFrame(() => {
+    updateAllSegFills(true);
+    if (typeof updateAllSegHovers === "function") updateAllSegHovers();
+  });
 }
 
 function updateScreenHeads() {

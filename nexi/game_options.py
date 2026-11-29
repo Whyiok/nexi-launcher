@@ -1,9 +1,9 @@
 """Per-profile Minecraft options.txt defaults.
 
 The launcher keeps a small set of presentation/gameplay values per profile
-and writes them into the profile's ``minecraft/options.txt`` before every
-launch. Only the keys listed below are touched — anything else the player
-changed inside the game (controls, sound, packs, …) is left exactly as it is.
+and can write them into the profile's ``minecraft/options.txt`` before launch.
+Only the keys listed below are touched — anything else the player changed
+inside the game (controls, sound, packs, …) is left exactly as it is.
 """
 
 from pathlib import Path
@@ -17,7 +17,12 @@ DEFAULTS = {
     "brightness": 50,      # percent 0–100
     "particles": 0,        # 0 = all, 1 = decreased, 2 = minimal
     "fps_limit": 260,      # 260 = unlimited
+    "mouse_sensitivity": 100,  # percent; Minecraft stores 0.0–1.0
+    "language": "en_us",    # Minecraft's default English locale
+    "apply_on_launch": True, # preserve existing launch behaviour by default
 }
+
+LANGUAGES = ("en_us", "ru_ru")
 
 LIMITS = {
     "gui_scale": (0, 4),
@@ -26,6 +31,7 @@ LIMITS = {
     "brightness": (0, 100),
     "particles": (0, 2),
     "fps_limit": (1, 260),
+    "mouse_sensitivity": (0, 200),
 }
 
 
@@ -33,6 +39,9 @@ def normalize_defaults(values) -> dict:
     """Known keys only, integers clamped to the UI ranges."""
     data = dict(DEFAULTS)
     if isinstance(values, dict):
+        data["apply_on_launch"] = values.get("apply_on_launch") is not False
+        language = str(values.get("language", data["language"]) or "en_us").lower()
+        data["language"] = language if language in LANGUAGES else "en_us"
         for key, (low, high) in LIMITS.items():
             try:
                 number = int(float(values.get(key, data[key])))
@@ -45,7 +54,7 @@ def normalize_defaults(values) -> dict:
 def options_for(values) -> dict:
     """options.txt entries that represent the launcher defaults."""
     data = normalize_defaults(values)
-    return {
+    options = {
         "guiScale": str(data["gui_scale"]),
         # options.txt stores FOV as (degrees - 70) / 40.
         "fov": f"{(data['fov'] - 70) / 40:.2f}",
@@ -53,7 +62,11 @@ def options_for(values) -> dict:
         "gamma": f"{data['brightness'] / 100:.2f}",
         "particles": str(data["particles"]),
         "maxFps": str(data["fps_limit"]),
+        # Minecraft maps the 0–200% slider to its stored 0.0–1.0 range.
+        "mouseSensitivity": f"{data['mouse_sensitivity'] / 200:.3f}",
     }
+    options["lang"] = data["language"]
+    return options
 
 
 def write_game_options(game_dir, values) -> dict:

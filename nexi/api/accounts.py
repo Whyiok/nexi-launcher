@@ -22,6 +22,44 @@ from ..ms_auth import (
 )
 from ..util import open_in_system
 
+# Rate limiting for login attempts (protection against brute-force)
+_login_attempts = {}  # {username: [(timestamp, success), ...]}
+_login_attempts_lock = threading.Lock()
+LOGIN_RATE_LIMIT = 5  # max attempts per minute
+LOGIN_RATE_WINDOW = 60  # seconds
+
+
+def _check_rate_limit(username: str) -> tuple[bool, str]:
+    """Check if login attempts for username are within rate limit.
+
+    Returns (allowed, error_message). If not allowed, error_message explains why.
+    """
+    with _login_attempts_lock:
+        now = time.time()
+        attempts = _login_attempts.get(username, [])
+        # Clean old attempts outside the time window
+        recent = [(t, success) for t, success in attempts if now - t < LOGIN_RATE_WINDOW]
+        _login_attempts[username] = recent
+
+        if len(recent) >= LOGIN_RATE_LIMIT:
+            # Check if any recent attempts succeeded
+            if any(success for _, success in recent):
+                # Allow one more attempt after a successful one
+                return True, ""
+            return False, f"Too many login attempts. Please wait {LOGIN_RATE_WINDOW} seconds."
+        return True, ""
+
+
+def _record_login_attempt(username: str, success: bool):
+    """Record a login attempt for rate limiting."""
+    with _login_attempts_lock:
+        now = time.time()
+        attempts = _login_attempts.get(username, [])
+        attempts.append((now, success))
+        # Keep only recent attempts
+        _login_attempts[username] = [(t, s) for t, s in attempts
+                                     if now - t < LOGIN_RATE_WINDOW]
+
 
 class AccountsApi:
     def account_select(self, account_id):
@@ -38,7 +76,12 @@ class AccountsApi:
         return {"ok": True, "state": self.state()}
 
     def account_add_offline(self, name=""):
-        name = str(name or "").strip()[:16] or "Player"
+        """Add or select an offline account with sanitized username.
+
+        Sanitizes the name to prevent command injection in older MC versions.
+        """
+        # Sanitize: only alphanumeric, spaces, underscores, hyphens
+        name = re.sub(r'[^\w\s-]', '', str(name or "").strip())[:16] or "Player"
         with self._lock:
             account = next(
                 (item for item in self._accounts
@@ -300,13 +343,22 @@ class AccountsApi:
         return mc_token
 
     def ely_login(self, username, password, totp=""):
-        """Sign in to Ely.by. The password is used once and never stored."""
+        """Sign in to Ely.by. The password is used once and never stored.
+
+        Rate-limited to prevent brute-force attacks.
+        """
         username = str(username or "").strip()
         password = str(password or "")
         totp = str(totp or "").strip()
         if not username or not password:
             return {"ok": False,
                     "error": "Enter your Ely.by e-mail/username and password."}
+
+        # Rate limiting check
+        allowed, error_msg = _check_rate_limit(username.lower())
+        if not allowed:
+            return {"ok": False, "error": error_msg}
+
         self._ely_oauth_stop.set()
         self._ms_device_stop.set()
         with self._lock:
@@ -316,6 +368,7 @@ class AccountsApi:
             data = ely_authenticate(username, secret, client_token)
         except ElyAuthError as exc:
             log.warning("Ely.by sign-in failed: %s", exc)
+            _record_login_attempt(username.lower(), False)
             if exc.two_factor:
                 return {"ok": False, "two_factor": True,
                         "error": "This account uses two-factor "
@@ -328,6 +381,7 @@ class AccountsApi:
                            "Invalid password or two-factor code.")
             return {"ok": False, "error": message}
         except (urllib.error.URLError, OSError, TimeoutError) as exc:
+            _record_login_attempt(username.lower(), False)
             return {"ok": False,
                     "error": f"Could not reach Ely.by: {exc}"}
         access = str(data.get("accessToken", ""))
@@ -335,8 +389,11 @@ class AccountsApi:
         name = str(profile.get("name", "") or "")
         profile_id = str(profile.get("id", "") or "")
         if not access or not profile_id or not name:
+            _record_login_attempt(username.lower(), False)
             return {"ok": False,
                     "error": "Ely.by returned an incomplete profile."}
+
+        _record_login_attempt(username.lower(), True)
         with self._lock:
             account = {
                 "type": "ely",

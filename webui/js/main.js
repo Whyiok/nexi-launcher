@@ -57,21 +57,6 @@ async function toggleWindowMaximize() {
   if (result && result.ok) syncWindowMaximized(!!result.maximized);
 }
 
-async function openSiteProfile() {
-  const result = await call("site_profile_url");
-  if (!result || !result.ok) {
-    setStatus((result && result.error) || "Could not open the site profile.", true);
-    return;
-  }
-  const frame = $("#site-frame");
-  if (frame.dataset.url !== result.url) {
-    frame.src = result.url;
-    frame.dataset.url = result.url;
-  }
-  if (editSlug) resetCreateMode();
-  setScreen("site");
-}
-
 /* Maximizing through Win+Up or by dragging to the top of the screen never
    goes through our button, so the glyph is refreshed from the real window
    state whenever the window changes size. */
@@ -106,7 +91,6 @@ function bind() {
   $("#btn-win-min").addEventListener("click", () => call("window_minimize"));
   $("#btn-win-max").addEventListener("click", toggleWindowMaximize);
   $("#btn-win-close").addEventListener("click", () => call("window_close"));
-  $("#btn-site-profile").addEventListener("click", openSiteProfile);
   const dragRegion = $(".titlebar-drag");
   if (dragRegion) dragRegion.addEventListener("dblclick", toggleWindowMaximize);
   $$("[data-window-resize]").forEach((node) => {
@@ -214,6 +198,23 @@ function bind() {
   });
   $("#btn-pick-background").addEventListener("click", pickBackground);
   $("#btn-clear-background").addEventListener("click", clearBackground);
+  $("#background-history").addEventListener("click", (event) => {
+    const option = event.target.closest("[data-background-file]");
+    if (option) useBackground(option.dataset.backgroundFile, "history");
+  });
+  $("#background-history").addEventListener("contextmenu", (event) => {
+    const option = event.target.closest("[data-background-file]");
+    if (!option) return;
+    event.preventDefault();
+    removeBackground(option.dataset.backgroundFile);
+  });
+  $("#background-defaults").addEventListener("click", (event) => {
+    const option = event.target.closest("[data-background-file]");
+    if (option) useBackground(option.dataset.backgroundFile, "default");
+  });
+  $("#btn-open-background-folder").addEventListener("click",
+    openBackgroundDefaultsFolder);
+  $("#btn-refresh-backgrounds").addEventListener("click", refreshBackgrounds);
   $("#btn-pane-banner").addEventListener("click", setProfileBanner);
   $("#btn-pane-clear-banner").addEventListener("click", clearProfileBanner);
   $("#btn-play").addEventListener("click", play);
@@ -257,17 +258,22 @@ function bind() {
     if (tab) setDetailPane(tab.dataset.pane);
   });
   $("#btn-pane-update-all").addEventListener("click", updatePaneMods);
+  $("#btn-pane-conflicts").addEventListener("click", checkModConflicts);
   $("#btn-pane-browse-mods").addEventListener("click", () => openBrowser("mod"));
   $("#btn-pane-browse-rp").addEventListener("click",
     () => openBrowser("resourcepack"));
   $("#btn-pane-browse-shaders").addEventListener("click",
     () => openBrowser("shader"));
+  $("#btn-pane-browse-datapacks").addEventListener("click",
+    () => openBrowser("datapack"));
   $("#btn-pane-open-mods").addEventListener("click", () =>
     call("open_instance", "mods"));
   $("#btn-pane-open-rp").addEventListener("click", () =>
     call("open_instance", "resourcepacks"));
   $("#btn-pane-open-shaders").addEventListener("click", () =>
     call("open_instance", "shaderpacks"));
+  $("#btn-pane-open-datapacks").addEventListener("click", () =>
+    call("open_instance", "datapacks"));
   $("#btn-pane-backup").addEventListener("click", backupWorlds);
   $("#btn-pane-open-worlds").addEventListener("click", () =>
     call("open_instance", "worlds"));
@@ -319,11 +325,12 @@ function bind() {
     if (event.key === "Enter") applyJavaPath();
   });
   $("#java-path").addEventListener("change", applyJavaPath);
-  for (const id of ["default-gui-scale", "default-particles", "default-fps"]) {
+  for (const id of ["default-gui-scale", "default-particles", "default-fps",
+                    "default-language", "default-apply-on-launch"]) {
     $("#" + id).addEventListener("change", queueGameDefaultsSave);
   }
   for (const id of ["default-fov", "default-distance",
-                    "default-brightness"]) {
+                    "default-brightness", "default-sensitivity"]) {
     const input = $("#" + id);
     input.addEventListener("input", renderDefaultsValues);
     input.addEventListener("change", queueGameDefaultsSave);
@@ -337,34 +344,9 @@ function bind() {
     const button = event.target.closest("button[data-method]");
     if (button) setAccountMethod(button.dataset.method);
   });
-  $("#btn-nexi-login").addEventListener("click", nexiLogin);
-  $("#btn-nexi-browser").addEventListener("click", nexiBrowserLogin);
-  $("#btn-nexi-verify").addEventListener("click", nexiVerify);
-  $("#btn-nexi-cancel").addEventListener("click", nexiCancel);
-  $("#btn-nexi-logout").addEventListener("click", nexiLogout);
-  $("#btn-nexi-refresh").addEventListener("click", nexiRefresh);
-  $("#btn-nexi-link-mc").addEventListener("click", nexiLinkMc);
-  $("#btn-nexi-unlink-mc").addEventListener("click", nexiUnlinkMc);
-  $("#btn-save-nexi-url").addEventListener("click", saveNexiBaseUrl);
-  $("#btn-nexi-link-close").addEventListener("click", closeNexiLinkPrompt);
-  $("#btn-nexi-link-cancel").addEventListener("click", closeNexiLinkPrompt);
-  $("#btn-nexi-link-confirm").addEventListener("click", nexiLinkConfirm);
-  $$("[data-nexi-link-close]").forEach((node) => {
-    node.addEventListener("click", closeNexiLinkPrompt);
-  });
-  for (const id of ["nexi-login", "nexi-password"]) {
-    $("#" + id).addEventListener("keydown", (event) => {
-      if (event.key === "Enter") nexiLogin();
-    });
-  }
-  $("#nexi-code").addEventListener("keydown", (event) => {
-    if (event.key === "Enter") nexiVerify();
-  });
-  $("#nexi-base-url").addEventListener("keydown", (event) => {
-    if (event.key === "Enter") saveNexiBaseUrl();
-  });
-  bindFriends();
-  bindShared();
+  // Sign-in with the Nexi site, the site profile, friends and shared builds
+  // are wired by the site module; the flag there turns all of it on or off.
+  initSiteModule();
   $("#btn-ely-login").addEventListener("click", elyLogin);
   $("#btn-ely-browser").addEventListener("click", elyBrowserLogin);
   $("#btn-ely-cancel").addEventListener("click", elyCancel);
@@ -422,7 +404,13 @@ function bind() {
   });
   $("#mods-seg").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-loader]");
-    if (!button || mods.busy) return;
+    if (!button || mods.loader === button.dataset.loader) return;
+    mods.viewSeq += 1;
+    mods.searchSeq += 1;
+    mods.busy = false;
+    mods.searchActive = false;
+    mods.pendingSearch = null;
+    mods.loadingMore = false;
     mods.loader = button.dataset.loader;
     setSeg("#mods-seg", mods.loader);
     updateScreenHeads();
@@ -430,8 +418,15 @@ function bind() {
     searchMods();
   });
   $("#mods-version").addEventListener("change", () => {
-    if (mods.busy) return;
-    mods.game = $("#mods-version").value || "";
+    const game = $("#mods-version").value || "";
+    if (mods.game === game) return;
+    mods.viewSeq += 1;
+    mods.searchSeq += 1;
+    mods.busy = false;
+    mods.searchActive = false;
+    mods.pendingSearch = null;
+    mods.loadingMore = false;
+    mods.game = game;
     updateScreenHeads();
     mods.searchedKey = "";
     searchMods();
@@ -689,6 +684,7 @@ async function boot() {
   setLogsTab(logsTab, true);
   initSegHover();
   await refreshState();
+  preloadScreens();
   queueMaximizedSync();
   setScreen("home");
   if (typeof maybeShowWelcome === "function") maybeShowWelcome();

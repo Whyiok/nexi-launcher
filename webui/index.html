@@ -181,6 +181,10 @@
       <button class="tab" data-screen="settings" type="button">
         <svg class="icon"><use href="#i-gear"/></svg><span>Settings</span>
       </button>
+      <button class="tab skin-tab" data-screen="account" type="button"
+              title="Account and skin" aria-label="Account and skin">
+        <span class="skin-tab-head" id="skin-tab-head">?</span>
+      </button>
       <button class="tab site-profile" id="btn-site-profile" type="button"
               title="Open your profile on the Nexi site"
               aria-label="Open your profile on the Nexi site">
@@ -413,6 +417,11 @@
                 <span class="detail-tab-label">Shader packs</span>
                 <span class="tab-count" id="count-shaderpacks">0</span>
               </button>
+              <button class="detail-tab" data-pane="datapacks" type="button">
+                <svg class="icon"><use href="#i-archive"/></svg>
+                <span class="detail-tab-label">Datapacks</span>
+                <span class="tab-count" id="count-datapacks">0</span>
+              </button>
               <button class="detail-tab" data-pane="worlds" type="button">
                 <svg class="icon"><use href="#i-folder"/></svg>
                 <span class="detail-tab-label">Worlds</span>
@@ -444,6 +453,9 @@
                     <button class="btn ghost" id="btn-pane-update-all" type="button">
                       <svg class="icon"><use href="#i-refresh"/></svg>Update all
                     </button>
+                    <button class="btn ghost" id="btn-pane-conflicts" type="button">
+                      <svg class="icon"><use href="#i-alert"/></svg>Check conflicts
+                    </button>
                     <button class="btn ghost" id="btn-pane-browse-mods" type="button">
                       <svg class="icon"><use href="#i-mods"/></svg>Browse mods
                     </button>
@@ -452,6 +464,7 @@
                     </button>
                   </div>
                 </div>
+                <div class="conflict-report hidden" id="pane-conflicts"></div>
                 <div class="pane-scroll" id="pane-mods-list"></div>
               </section>
 
@@ -489,6 +502,24 @@
                   </div>
                 </div>
                 <div class="pane-scroll" id="pane-shaders-list"></div>
+              </section>
+
+              <section class="detail-pane" data-pane="datapacks">
+                <div class="pane-head">
+                  <div class="pane-heading">
+                    <div class="pane-title">Datapacks</div>
+                    <div class="pane-sub" id="pane-datapacks-sub">—</div>
+                  </div>
+                  <div class="pane-actions">
+                    <button class="btn ghost" id="btn-pane-browse-datapacks" type="button">
+                      <svg class="icon"><use href="#i-archive"/></svg>Browse datapacks
+                    </button>
+                    <button class="btn ghost" id="btn-pane-open-datapacks" type="button">
+                      <svg class="icon"><use href="#i-folder"/></svg>Open folder
+                    </button>
+                  </div>
+                </div>
+                <div class="pane-scroll" id="pane-datapacks-list"></div>
               </section>
 
               <section class="detail-pane" data-pane="worlds">
@@ -569,6 +600,20 @@
                         <span class="step-value" id="pane-ram-value">2 GB</span>
                         <button class="step" id="pane-ram-up" type="button">+</button>
                       </div>
+                    </div>
+                    <div class="setting-block" id="pane-java-args-block">
+                      <div class="setting-text">
+                        <span class="setting-name">Java arguments</span>
+                        <span class="hint">Extra JVM arguments for this build, added after the memory flags. For example -XX:+UseG1GC -XX:+UnlockExperimentalVMOptions</span>
+                      </div>
+                      <textarea class="input java-args" id="pane-java-args"
+                                rows="2" spellcheck="false" autocomplete="off"
+                                placeholder="-XX:+UseG1GC"
+                                aria-label="Java arguments"></textarea>
+                      <label class="zapret-check">
+                        <input type="checkbox" id="pane-auto-backup">
+                        Back up worlds before each launch
+                      </label>
                     </div>
                     <div class="setting-row">
                       <div class="setting-text">
@@ -830,6 +875,7 @@
           <button data-kind="mod" class="on" type="button">Mods</button>
           <button data-kind="resourcepack" type="button">Resource packs</button>
           <button data-kind="shader" type="button">Shaders</button>
+          <button data-kind="datapack" type="button">Datapacks</button>
         </div>
         <div class="seg" id="mods-seg">
           <button data-loader="any" class="on" type="button">Any</button>
@@ -930,55 +976,83 @@
       </div>
     </section>
 
-    <!-- Settings -------------------------------------------------------- -->
-    <section class="screen" id="screen-settings">
+    <!-- Account & skin -------------------------------------------------- -->
+    <section class="screen" id="screen-account">
       <div class="screen-head">
         <div>
-          <h1 class="screen-title">Settings</h1>
-          <p class="screen-sub">Account and Minecraft launch options. Changes
-             are saved automatically.</p>
+          <h1 class="screen-title">Account</h1>
+          <p class="screen-sub">Sign in, pick the account this launcher
+             plays with, and change your skin. Changes are saved
+             automatically.</p>
         </div>
-        <button class="btn ghost" id="btn-open-shared" type="button">
-          <svg class="icon"><use href="#i-folder"/></svg>Shared folder
-        </button>
       </div>
+      <div class="account-layout">
+        <section class="card settings-card" id="skin-card">
+          <div class="card-head">
+            <span class="eyebrow">SKIN</span>
+            <div class="pane-actions">
+              <span class="count" id="skin-sub">Sign in to manage your
+                 skin.</span>
+              <button class="btn ghost" id="btn-skin-choose" type="button">
+                Choose PNG…
+              </button>
+              <button class="btn primary" id="btn-skin-apply" type="button">
+                Apply to account
+              </button>
+            </div>
+          </div>
 
-      <div class="settings-layout">
-      <div class="seg settings-tabs" id="settings-tabs" role="tablist"
-           aria-label="Settings sections">
-        <button class="on" type="button" role="tab" aria-selected="true"
-                data-settings-tab="account">
-          <svg class="icon"><use href="#i-profile"/></svg><span>Accounts</span>
-        </button>
-        <button type="button" role="tab" aria-selected="false" tabindex="-1"
-                data-settings-tab="game">
-          <svg class="icon"><use href="#i-play"/></svg><span>Game</span>
-        </button>
-        <button type="button" role="tab" aria-selected="false" tabindex="-1"
-                data-settings-tab="appearance">
-          <svg class="icon"><use href="#i-palette"/></svg><span>Appearance</span>
-        </button>
-        <button type="button" role="tab" aria-selected="false" tabindex="-1"
-                data-settings-tab="network">
-          <svg class="icon"><use href="#i-network"/></svg><span>Network</span>
-        </button>
-        <button type="button" role="tab" aria-selected="false" tabindex="-1"
-                data-settings-tab="bypass">
-          <svg class="icon"><use href="#i-world"/></svg><span>Bypass</span>
-        </button>
-        <button type="button" role="tab" aria-selected="false" tabindex="-1"
-                data-settings-tab="logs">
-          <svg class="icon"><use href="#i-logs"/></svg><span>Logs</span>
-        </button>
-        <button type="button" role="tab" aria-selected="false" tabindex="-1"
-                data-settings-tab="launcher">
-          <svg class="icon"><use href="#i-gear"/></svg><span>Launcher</span>
-        </button>
-      </div>
+          <div class="skin-screen">
+            <div class="skin-preview">
+              <canvas id="skin-canvas" width="260" height="340"
+                      aria-label="3D skin preview"></canvas>
+              <p class="hint skin-hint">The head follows the cursor; drag the
+                model sideways to spin it.</p>
+            </div>
+            <div class="skin-side">
+              <div>
+                <span class="field-label">ACCOUNT</span>
+                <select class="input" id="skin-account-select"
+                        aria-label="Account whose skin is shown"></select>
+              </div>
+              <div>
+                <span class="field-label">MODEL</span>
+                <div class="seg" id="skin-seg">
+                  <button type="button" data-skin-variant="classic">Classic</button>
+                  <button type="button" data-skin-variant="slim">Slim</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-name" id="skin-account-name">—</span>
+                  <span class="hint" id="skin-account-hint">—</span>
+                </div>
+              </div>
+              <p class="hint" id="skin-note">A skin is a 64×64 or 64×32 PNG. The
+                 file is stored by the launcher and never sent anywhere except the
+                 account you apply it to.</p>
+              <div class="path" id="skin-path" title=""></div>
+              <a class="skin-ely-link hidden" id="skin-ely-link"
+                 href="https://ely.by/skins" target="_blank" rel="noreferrer">
+                Change skin on ely.by →
+              </a>
+              <div class="skin-history hidden" id="skin-history">
+                <div class="skin-history-head">
+                  <span class="field-label">SKIN HISTORY</span>
+                  <button class="link skin-history-clear"
+                          id="btn-skin-history-clear" type="button">
+                    Clear
+                  </button>
+                </div>
+                <div class="skin-history-grid" id="skin-history-grid"></div>
+                <p class="hint skin-history-empty hidden" id="skin-history-empty">
+                  Skins you pick are kept here so you can switch back.
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
 
-      <div class="settings-content">
-      <div class="settings-pane active" data-settings-pane="account"
-           role="tabpanel">
         <section class="card settings-card">
           <div class="card-head">
             <span class="eyebrow">ACCOUNT</span>
@@ -1306,74 +1380,52 @@
             </div>
           </div>
         </section>
+      </div>
+    </section>
 
-        <section class="card settings-card wide" id="skin-card">
-          <div class="card-head">
-            <span class="eyebrow">SKIN</span>
-            <div class="pane-actions">
-              <span class="count" id="skin-sub">Sign in to manage your
-                 skin.</span>
-              <button class="btn ghost" id="btn-skin-choose" type="button">
-                Choose PNG…
-              </button>
-              <button class="btn primary" id="btn-skin-apply" type="button">
-                Apply to account
-              </button>
-            </div>
-          </div>
-
-          <div class="skin-screen">
-            <div class="skin-preview">
-              <canvas id="skin-canvas" width="260" height="340"
-                      aria-label="3D skin preview"></canvas>
-              <p class="hint skin-hint">The head follows the cursor; drag the
-                model sideways to spin it.</p>
-            </div>
-            <div class="skin-side">
-              <div>
-                <span class="field-label">ACCOUNT</span>
-                <select class="input" id="skin-account-select"
-                        aria-label="Account whose skin is shown"></select>
-              </div>
-              <div>
-                <span class="field-label">MODEL</span>
-                <div class="seg" id="skin-seg">
-                  <button type="button" data-skin-variant="classic">Classic</button>
-                  <button type="button" data-skin-variant="slim">Slim</button>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-text">
-                  <span class="setting-name" id="skin-account-name">—</span>
-                  <span class="hint" id="skin-account-hint">—</span>
-                </div>
-              </div>
-              <p class="hint" id="skin-note">A skin is a 64×64 or 64×32 PNG. The
-                 file is stored by the launcher and never sent anywhere except the
-                 account you apply it to.</p>
-              <div class="path" id="skin-path" title=""></div>
-              <a class="skin-ely-link hidden" id="skin-ely-link"
-                 href="https://ely.by/skins" target="_blank" rel="noreferrer">
-                Change skin on ely.by →
-              </a>
-              <div class="skin-history hidden" id="skin-history">
-                <div class="skin-history-head">
-                  <span class="field-label">SKIN HISTORY</span>
-                  <button class="link skin-history-clear"
-                          id="btn-skin-history-clear" type="button">
-                    Clear
-                  </button>
-                </div>
-                <div class="skin-history-grid" id="skin-history-grid"></div>
-                <p class="hint skin-history-empty hidden" id="skin-history-empty">
-                  Skins you pick are kept here so you can switch back.
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
+    <!-- Settings -------------------------------------------------------- -->
+    <section class="screen" id="screen-settings">
+      <div class="screen-head">
+        <div>
+          <h1 class="screen-title">Settings</h1>
+          <p class="screen-sub">Minecraft launch options, appearance and the
+             launcher itself. Changes are saved automatically.</p>
+        </div>
+        <button class="btn ghost" id="btn-open-shared" type="button">
+          <svg class="icon"><use href="#i-folder"/></svg>Shared folder
+        </button>
       </div>
 
+      <div class="settings-layout">
+      <div class="seg settings-tabs" id="settings-tabs" role="tablist"
+           aria-label="Settings sections">
+        <button class="on" type="button" role="tab" aria-selected="true"
+                data-settings-tab="game">
+          <svg class="icon"><use href="#i-play"/></svg><span>Game</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" tabindex="-1"
+                data-settings-tab="appearance">
+          <svg class="icon"><use href="#i-palette"/></svg><span>Appearance</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" tabindex="-1"
+                data-settings-tab="network">
+          <svg class="icon"><use href="#i-network"/></svg><span>Network</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" tabindex="-1"
+                data-settings-tab="bypass">
+          <svg class="icon"><use href="#i-world"/></svg><span>Bypass</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" tabindex="-1"
+                data-settings-tab="logs">
+          <svg class="icon"><use href="#i-logs"/></svg><span>Logs</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" tabindex="-1"
+                data-settings-tab="launcher">
+          <svg class="icon"><use href="#i-gear"/></svg><span>Launcher</span>
+        </button>
+      </div>
+
+      <div class="settings-content">
       <div class="settings-pane" data-settings-pane="game" role="tabpanel">
         <section class="card settings-card">
           <div class="card-head">
@@ -1405,8 +1457,8 @@
             <span class="eyebrow">GAME DEFAULTS</span>
             <span class="count" id="defaults-profile">No profile selected</span>
           </div>
-          <p class="hint">Written to the selected profile's options.txt every
-             time it starts. Pick a profile in the rail on the left.</p>
+          <p class="hint">Saved for the selected build. Choose whether to
+             apply these values automatically when it launches.</p>
 
           <div class="defaults-grid">
             <label class="mini-field">
@@ -1455,11 +1507,31 @@
               <input type="range" id="default-brightness" min="0" max="100"
                      step="1" aria-label="Brightness">
             </div>
+            <div class="mini-field range-field">
+              <span class="field-label">MOUSE SENSITIVITY
+                <span class="range-value" id="default-sensitivity-value">100%</span></span>
+              <input type="range" id="default-sensitivity" min="0" max="200"
+                     step="1" aria-label="Mouse sensitivity">
+            </div>
+            <label class="mini-field">
+              <span class="field-label">GAME LANGUAGE</span>
+              <select class="input" id="default-language">
+                <option value="en_us">English</option>
+                <option value="ru_ru">Русский</option>
+              </select>
+            </label>
           </div>
+          <label class="defaults-apply-option">
+            <input type="checkbox" id="default-apply-on-launch" checked>
+            <span class="defaults-apply-copy">
+              <span class="setting-name">Apply these settings when this build launches</span>
+              <span class="hint">Off: keep the options already set inside Minecraft.</span>
+            </span>
+          </label>
 
           <div class="row-head tight">
-            <p class="hint">Values changed inside the game are replaced by
-               these on the next launch.</p>
+            <p class="hint">“Apply now” writes these values immediately, even
+               when automatic application is off.</p>
             <div class="pane-actions">
               <button class="btn ghost" id="btn-apply-defaults" type="button">
                 <svg class="icon"><use href="#i-check"/></svg>Apply now
@@ -1592,6 +1664,27 @@
                           type="button">Use panorama</button>
                 </div>
               </div>
+            </div>
+            <div class="background-library">
+              <div class="background-library-head">
+                <span class="setting-name">Recently used</span>
+              </div>
+              <div class="background-gallery" id="background-history"></div>
+              <div class="background-library-head background-defaults-head">
+                <div class="setting-text">
+                  <span class="setting-name">Default wallpapers</span>
+                  <p class="hint">Add your images to the folder, then refresh.</p>
+                </div>
+                <div class="background-buttons">
+                  <button class="btn ghost" id="btn-open-background-folder"
+                          type="button">
+                    <svg class="icon"><use href="#i-folder"/></svg>Open folder
+                  </button>
+                  <button class="btn ghost" id="btn-refresh-backgrounds"
+                          type="button">Refresh</button>
+                </div>
+              </div>
+              <div class="background-gallery" id="background-defaults"></div>
             </div>
 
             <div class="setting-row">
@@ -2047,6 +2140,26 @@
   </div>
 </div>
 
+<!-- Version picker for an installed catalogue mod: the Change button in the
+     Mods pane lists every compatible version of that mod here. -->
+<div class="mirror-modal hidden" id="mod-version-modal" role="dialog"
+     aria-modal="true" aria-labelledby="mod-version-title">
+  <div class="mirror-backdrop" data-mod-version-close></div>
+  <div class="mirror-card mod-version-card">
+    <div class="mirror-head">
+      <span class="eyebrow">MOD VERSION</span>
+      <button class="btn ghost mirror-close" id="btn-mod-version-close"
+              type="button" aria-label="Close">
+        <svg class="icon"><use href="#i-x"/></svg>
+      </button>
+    </div>
+    <h2 class="mirror-title" id="mod-version-title">Change mod version</h2>
+    <p class="mirror-text" id="mod-version-text"></p>
+    <div class="mod-version-list" id="mod-version-list"></div>
+    <p class="hint mirror-action hidden" id="mod-version-status"></p>
+  </div>
+</div>
+
 <!-- Shown when the site asks to link a Minecraft account (the browser opens
      nexi://link?token=...). Only accounts signed in here are offered. -->
 <div class="mirror-modal hidden" id="nexi-link-modal" role="dialog"
@@ -2292,6 +2405,20 @@
               <input type="range" id="welcome-brightness" min="0" max="100"
                      step="1" aria-label="Brightness">
             </div>
+            <div class="mini-field range-field">
+              <span class="field-label">MOUSE SENSITIVITY
+                <span class="range-value" id="welcome-sensitivity-value">100%</span>
+              </span>
+              <input type="range" id="welcome-sensitivity" min="0" max="200"
+                     step="1" aria-label="Mouse sensitivity">
+            </div>
+            <label class="mini-field">
+              <span class="field-label">GAME LANGUAGE</span>
+              <select class="input" id="welcome-language">
+                <option value="en_us">English</option>
+                <option value="ru_ru">Русский</option>
+              </select>
+            </label>
             <label class="mini-field">
               <span class="field-label">GUI SCALE</span>
               <select class="input" id="welcome-gui-scale">
@@ -2411,6 +2538,7 @@
 <script src="js/settings.js"></script>
 <script src="js/friends.js"></script>
 <script src="js/shared.js"></script>
+<script src="js/site-module.js"></script>
 <script src="js/create.js"></script>
 <script src="js/mods.js"></script>
 <script src="js/loaders.js"></script>

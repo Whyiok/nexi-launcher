@@ -6,6 +6,50 @@ function browserSourceLabel() {
   return SOURCE_LABELS[mods.source] || "Modrinth";
 }
 
+function captureInstallContext() {
+  const instance = S.instance;
+  const instanceSlug = instance ? String(instance.slug || "") : "";
+  return {
+    kind: mods.kind,
+    loader: mods.loader,
+    game: mods.game,
+    source: mods.source,
+    instanceSlug,
+    instanceKey: instanceKey(),
+    browserKey: browserKey(),
+    viewSeq: mods.viewSeq,
+    operationKey: JSON.stringify([
+      mods.kind, mods.source, instanceKey(), mods.loader, mods.game,
+    ]),
+  };
+}
+
+function setInstallBusy(context, busy) {
+  const key = context.operationKey;
+  const count = mods.installing.get(key) || 0;
+  if (busy) mods.installing.set(key, count + 1);
+  else if (count <= 1) mods.installing.delete(key);
+  else mods.installing.set(key, count - 1);
+  syncMods();
+}
+
+function installContextIsCurrent(context) {
+  return browserKey() === context.browserKey
+    && instanceKey() === context.instanceKey
+    && String(S.instance ? S.instance.slug || "" : "")
+      === context.instanceSlug
+    && mods.kind === context.kind && mods.source === context.source
+    && mods.loader === context.loader && mods.game === context.game
+    && mods.viewSeq === context.viewSeq;
+}
+
+function installContent(context, hit) {
+  return call("content_install", context.kind, hit.project_id,
+    context.loader, hit.slug || "", context.game,
+    hit.source || context.source, context.instanceSlug,
+    hit.title || "", hit.icon_url || "");
+}
+
 function browserEmptyText() {
   const meta = CONTENT_KINDS[mods.kind] || CONTENT_KINDS.mod;
   if (mods.source === "curseforge" && !S.curseforge_key_set) {
@@ -40,7 +84,9 @@ function syncKindUi() {
     mods.kind === "modpack");
   $("#btn-open-folder-label").textContent = mods.kind === "resourcepack"
     ? "Open resource packs"
-    : mods.kind === "shader" ? "Open shaders" : "Open mods folder";
+    : mods.kind === "shader" ? "Open shaders"
+    : mods.kind === "datapack" ? "Open datapacks"
+    : "Open mods folder";
   $("#btn-mod-install").textContent = meta.install;
   syncBatch();
 }
@@ -57,6 +103,7 @@ function resetBrowser() {
   mods.installed = null;
   mods.searchedKey = "";
   mods.statusSeq += 1;
+  mods.viewSeq = (mods.viewSeq || 0) + 1;
   mods.statusLoading = false;
   mods.checked.clear();
   mods.checkedHits.clear();
@@ -176,7 +223,13 @@ function initMods(forceKind) {
 }
 
 function setBrowserSource(source) {
-  if (!SOURCE_LABELS[source] || mods.source === source || mods.busy) return;
+  if (!SOURCE_LABELS[source] || mods.source === source) return;
+  mods.viewSeq += 1;
+  mods.searchSeq += 1;
+  mods.busy = false;
+  mods.searchActive = false;
+  mods.pendingSearch = null;
+  mods.loadingMore = false;
   mods.source = source;
   mods.key = browserKey();
   mods.searchedKey = "";
@@ -242,7 +295,13 @@ function fillModsVersionFilter() {
 }
 
 function setBrowserKind(kind) {
-  if (!CONTENT_KINDS[kind] || mods.kind === kind || mods.busy) return;
+  if (!CONTENT_KINDS[kind] || mods.kind === kind) return;
+  mods.viewSeq += 1;
+  mods.searchSeq += 1;
+  mods.busy = false;
+  mods.searchActive = false;
+  mods.pendingSearch = null;
+  mods.loadingMore = false;
   if (kind === "mod" && !modsAllowed()) {
     setStatus("This profile is vanilla — install Fabric, Forge or NeoForge "
       + "to use mods.", true);
@@ -398,8 +457,9 @@ function syncBatch() {
   if (!button) return;
   // Modpacks install as separate profiles, so they are never batched.
   const count = mods.kind === "modpack" ? 0 : mods.checked.size;
+  const context = captureInstallContext();
   button.classList.toggle("hidden", count === 0);
-  button.disabled = !!mods.busy
+  button.disabled = !!mods.busy || mods.installing.has(context.operationKey)
     || (mods.kind === "mod" && !modsAllowed());
   button.textContent = `Install selected (${count})`;
 }
@@ -523,8 +583,9 @@ async function refreshModStatus() {
   }
   mods.statusLoading = true;
   syncMods();
-  const result = await call("content_status", mods.kind, hit.project_id,
-                            mods.loader, hit.slug || "");
+  const context = captureInstallContext();
+  const result = await call("content_status", context.kind, hit.project_id,
+    context.loader, hit.slug || "", context.instanceSlug);
   if (seq !== mods.statusSeq) return;
   mods.statusLoading = false;
   mods.installed = result && result.installed ? {
@@ -536,7 +597,9 @@ async function refreshModStatus() {
 }
 
 function syncMods() {
-  const busy = mods.busy || mods.statusLoading;
+  const context = captureInstallContext();
+  const busy = mods.busy || mods.statusLoading
+    || mods.installing.has(context.operationKey);
   const hasHit = mods.selected >= 0 && !!mods.hits[mods.selected];
   const installed = hasHit && !!mods.installed && mods.kind !== "modpack";
   const needsProfile = mods.kind !== "modpack";
@@ -559,85 +622,117 @@ function syncMods() {
 }
 
 async function installMod() {
-  if (mods.busy) return;
-  if (!S.instance && mods.kind !== "modpack") return;
+  const context = captureInstallContext();
+  if (mods.busy || mods.installing.has(context.operationKey)) return;
+  if (!context.instanceSlug && context.kind !== "modpack") return;
   const hit = mods.hits[mods.selected];
   if (!hit) return;
-  mods.busy = true;
-  screenStatus("mods", mods.kind === "modpack"
-    ? `Preparing ${hit.title} — this can take a while…`
-    : `Preparing ${hit.title}…`);
-  syncMods();
-  const result = await call("content_install", mods.kind, hit.project_id,
-                            mods.loader, hit.slug || "", mods.game,
-                            hit.source || mods.source);
-  mods.busy = false;
-  syncMods();
-  if (mods.kind === "modpack" && result.ok) {
+  setInstallBusy(context, true);
+  if (installContextIsCurrent(context)) {
+    screenStatus("mods", context.kind === "modpack"
+      ? `Preparing ${hit.title} — this can take a while…`
+      : `Preparing ${hit.title}…`);
+    syncMods();
+  }
+  let result;
+  try {
+    result = await installContent(context, hit);
+  } finally {
+    setInstallBusy(context, false);
+    if (installContextIsCurrent(context)) syncMods();
+  }
+  if (context.kind === "modpack" && result.ok) {
     setStatus(result.message || "Modpack installed.");
     await refreshState();
-    setScreen("profiles");
+    if (installContextIsCurrent(context)) setScreen("profiles");
     return;
   }
+  if (!installContextIsCurrent(context)) return;
   screenStatus("mods", result.message || result.error || "Done.", !result.ok);
   if (result.ok) {
     await refreshModStatus();
-    await loadProfileContents(true);
+    if (installContextIsCurrent(context)) await loadProfileContents(true);
   }
 }
 
 async function installSelected() {
-  if (mods.busy || !S.instance || mods.kind === "modpack") return;
-  if (mods.kind === "mod" && !modsAllowed()) return;
+  const context = captureInstallContext();
+  if (mods.busy || mods.installing.has(context.operationKey)
+      || !context.instanceSlug || context.kind === "modpack") return;
+  if (context.kind === "mod" && !modsAllowed()) return;
   const hits = Array.from(mods.checkedHits.values());
   if (!hits.length) return;
-  mods.busy = true;
-  syncMods();
-  syncBatch();
+  setInstallBusy(context, true);
+  if (installContextIsCurrent(context)) {
+    syncMods();
+    syncBatch();
+  }
   const errors = [];
   let done = 0;
-  for (let index = 0; index < hits.length; index += 1) {
-    const hit = hits[index];
-    screenStatus("mods",
-      `Downloading ${hit.title} (${index + 1}/${hits.length})…`);
-    const result = await call("content_install", mods.kind, hit.project_id,
-                              mods.loader, hit.slug || "", mods.game,
-                              hit.source || mods.source);
-    if (result.ok) {
-      done += 1;
-      mods.checked.delete(hit.project_id);
-      mods.checkedHits.delete(hit.project_id);
-    } else {
-      errors.push(`${hit.title}: ${result.error || result.message || "failed"}`);
+  try {
+    for (let index = 0; index < hits.length; index += 1) {
+      const hit = hits[index];
+      if (installContextIsCurrent(context)) {
+        screenStatus("mods",
+          `Downloading ${hit.title} (${index + 1}/${hits.length})…`);
+      }
+      const result = await installContent(context, hit);
+      if (result.ok) {
+        done += 1;
+        if (installContextIsCurrent(context)) {
+          mods.checked.delete(hit.project_id);
+          mods.checkedHits.delete(hit.project_id);
+        }
+      } else {
+        errors.push(`${hit.title}: ${result.error || result.message || "failed"}`);
+      }
+      if (installContextIsCurrent(context)) updateHitRows();
     }
-    updateHitRows();
+  } finally {
+    setInstallBusy(context, false);
+    if (installContextIsCurrent(context)) {
+      syncMods();
+      renderHits();
+    }
   }
-  mods.busy = false;
-  syncMods();
-  renderHits();
+  if (!installContextIsCurrent(context)) return;
   screenStatus("mods", errors.length
     ? `Installed ${done} of ${hits.length} — ${errors[0]}`
     : `Installed ${done} ${done === 1 ? "item" : "items"}.`, !!errors.length);
   if (done) {
     await refreshModStatus();
-    await loadProfileContents(true);
+    if (installContextIsCurrent(context)) await loadProfileContents(true);
   }
 }
 
 async function uninstallMod() {
-  if (!S.instance || mods.busy) return;
+  const context = captureInstallContext();
+  if (!context.instanceSlug || mods.busy
+      || mods.installing.has(context.operationKey)) return;
   const hit = mods.hits[mods.selected];
   if (!hit) return;
-  mods.busy = true;
-  screenStatus("mods", `Removing ${hit.title}…`);
-  syncMods();
-  const result = await call("content_uninstall", mods.kind, hit.project_id,
-                            mods.installed ? mods.installed.filename : "");
-  mods.busy = false;
-  syncMods();
+  const filename = mods.installed ? mods.installed.filename : "";
+  setInstallBusy(context, true);
+  if (installContextIsCurrent(context)) {
+    screenStatus("mods", `Removing ${hit.title}…`);
+    syncMods();
+  }
+  let result;
+  try {
+    result = await call("content_uninstall", context.kind, hit.project_id,
+      filename, context.instanceSlug);
+  } finally {
+    setInstallBusy(context, false);
+    if (installContextIsCurrent(context)) syncMods();
+  }
+  if (!installContextIsCurrent(context)) return;
   screenStatus("mods", result.message || result.error || "Done.", !result.ok);
   if (result.ok) {
     await refreshModStatus();
-    await loadProfileContents(true);
+    // Update the cached profile pane in place; no full reload.
+    if (detail.slug !== context.instanceSlug
+        || !dropProfileContent(context.kind, filename)) {
+      if (installContextIsCurrent(context)) await loadProfileContents(true);
+    }
   }
 }

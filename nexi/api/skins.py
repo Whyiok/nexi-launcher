@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 import urllib.parse
 from pathlib import Path
@@ -22,6 +23,9 @@ SKIN_HISTORY_LIMIT = 24
 SITE_SKIN_MAX_BYTES = 1024 * 1024
 HISTORY_DIR = SKINS_DIR / "history"
 _HISTORY_HASH = re.compile(r"^[0-9a-f]{16}$")
+
+# Lock for skin history operations to prevent race conditions
+_history_lock = threading.Lock()
 
 
 class SkinsApi:
@@ -131,30 +135,34 @@ class SkinsApi:
             log.warning("Could not write the skin history index: %s", exc)
 
     def _history_add(self, data, variant, source):
-        """Keep ``data`` in the history; returns its id or an empty string."""
+        """Keep ``data`` in the history; returns its id or an empty string.
+
+        Thread-safe: uses lock to prevent race conditions during concurrent adds.
+        """
         digest = hashlib.sha256(data).hexdigest()[:16]
-        items = [item for item in self._history_index()
-                 if item["hash"] != digest]
-        try:
-            HISTORY_DIR.mkdir(parents=True, exist_ok=True)
-            (HISTORY_DIR / f"{digest}.png").write_bytes(data)
-        except OSError as exc:
-            log.warning("Could not keep the skin in history: %s", exc)
-            return ""
-        items.insert(0, {
-            "hash": digest,
-            "variant": "slim" if variant == "slim" else "classic",
-            "source": str(source or ""),
-            "added": int(time.time()),
-        })
-        for extra in items[SKIN_HISTORY_LIMIT:]:
+        with _history_lock:
+            items = [item for item in self._history_index()
+                     if item["hash"] != digest]
             try:
-                (HISTORY_DIR / f"{extra['hash']}.png").unlink()
-            except OSError:
-                pass
-        del items[SKIN_HISTORY_LIMIT:]
-        self._history_write(items)
-        return digest
+                HISTORY_DIR.mkdir(parents=True, exist_ok=True)
+                (HISTORY_DIR / f"{digest}.png").write_bytes(data)
+            except OSError as exc:
+                log.warning("Could not keep the skin in history: %s", exc)
+                return ""
+            items.insert(0, {
+                "hash": digest,
+                "variant": "slim" if variant == "slim" else "classic",
+                "source": str(source or ""),
+                "added": int(time.time()),
+            })
+            for extra in items[SKIN_HISTORY_LIMIT:]:
+                try:
+                    (HISTORY_DIR / f"{extra['hash']}.png").unlink()
+                except OSError:
+                    pass
+            del items[SKIN_HISTORY_LIMIT:]
+            self._history_write(items)
+            return digest
 
     def _history_seed(self):
         """One-time import of skins picked before the history existed."""
@@ -371,22 +379,32 @@ class SkinsApi:
     def _skin_source_allowed(self, parsed):
         """Whether a ``nexi://skin`` download may come from *parsed*'s host.
 
-        Local and LAN addresses are accepted because that is how the site is
-        normally opened; everything else must match the site address saved in
-        the launcher settings.
+        SECURITY: Only accepts the configured Nexi site URL, not arbitrary
+        local/private hosts (防止 SSRF к локальным роутерам/сервисам).
         """
         host = (parsed.hostname or "").strip().rstrip(".").lower()
         if not host:
             return False
-        if _host_is_private(host):
-            return True
+
+        # Only allow the explicitly configured Nexi site URL
         base = str(getattr(self, "nexi_base_url", "") or "").strip()
         try:
             site = urllib.parse.urlparse(base)
         except ValueError:
             return False
         site_host = (site.hostname or "").strip().rstrip(".").lower()
-        return bool(site_host) and host == site_host
+
+        # Accept only exact match with configured site, or localhost variants
+        # when site is explicitly set to localhost
+        if site_host and host == site_host:
+            return True
+
+        # Allow localhost/127.0.0.1 only if site is also localhost
+        if host in ("localhost", "127.0.0.1", "::1") and \
+           site_host in ("localhost", "127.0.0.1", "::1"):
+            return True
+
+        return False
 
     def skin_from_site(self, url="", variant="", name="", account_id=""):
         """Save a skin handed over by the Nexi site."""

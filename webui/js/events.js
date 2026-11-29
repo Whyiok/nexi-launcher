@@ -23,7 +23,8 @@ function handleEvent(ev) {
       else setProgress(ev.value, ev.total);
       break;
     case "busy":
-      S.busy = ev.on ? ev.task : "";
+      S.busy = Array.isArray(ev.active) ? (ev.active.at(-1) || "")
+        : (ev.on ? ev.task : "");
       movingProgress("#loader-progress", S.busy === "loaders");
       movingProgress("#create-progress",
         !!S.busy && S.busy !== "loaders" && S.busy !== "zapret"
@@ -86,6 +87,7 @@ function handleEvent(ev) {
       }
       break;
     case "nexi_link":
+      if (typeof siteModuleEnabled === "function" && !siteModuleEnabled()) break;
       if (ev.ok) {
         if (typeof showNexiLinkPrompt === "function") showNexiLinkPrompt(ev);
       } else {
@@ -94,6 +96,7 @@ function handleEvent(ev) {
       }
       break;
     case "nexi_skin":
+      if (typeof siteModuleEnabled === "function" && !siteModuleEnabled()) break;
       if (ev.ok) {
         if (typeof openSkinFromSite === "function") openSkinFromSite(ev);
       } else {

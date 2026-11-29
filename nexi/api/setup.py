@@ -68,7 +68,7 @@ class SetupApi:
                     write_instance(instance["_root"], instance)
                     root = instance["_root"]
             self._save()
-        if root is not None:
+        if root is not None and data["apply_on_launch"]:
             try:
                 write_game_options(instance_game_dir(root), data)
             except OSError as exc:

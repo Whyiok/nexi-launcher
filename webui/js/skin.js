@@ -265,11 +265,10 @@ function skinLoop() {
   }
 }
 
-/* The skin editor lives inside the Accounts settings tab now, so it is
-   visible (and animates) only while that pane is on screen. */
+/* The skin editor lives on the Account screen, so it is visible (and
+   animates) only while that screen is on. */
 function skinVisible() {
-  return screen === "settings"
-    && typeof settingsTab !== "undefined" && settingsTab === "account";
+  return screen === "account";
 }
 
 function kickSkinView() {
@@ -597,8 +596,7 @@ async function applySkin() {
 async function openSkinFromSite(ev) {
   if (ev && ev.account) skin.account = ev.account;
   await refreshState();
-  setSettingsTab("account", true);
-  setScreen("settings");
+  setScreen("account");
   await loadSkin();
   const variant = ev && ev.variant === "slim" ? "Slim" : "Classic";
   const name = (ev && ev.name) || "Skin";

@@ -2,7 +2,7 @@
 
 /* ------------------------------------------------------ settings sections */
 
-let settingsTab = "account";
+let settingsTab = "game";
 /* The Logs section keeps its own small rail for each log source. */
 let logsTab = "launcher";
 
@@ -11,7 +11,7 @@ function setSettingsTab(name, instant = false) {
   if (!bar) return;
   const tabs = [...bar.querySelectorAll(":scope > [data-settings-tab]")];
   const names = tabs.map((tab) => tab.dataset.settingsTab);
-  const target = names.includes(name) ? name : (names[0] || "account");
+  const target = names.includes(name) ? name : (names[0] || "game");
   settingsTab = target;
   for (const tab of tabs) {
     const on = tab.dataset.settingsTab === target;
@@ -23,6 +23,11 @@ function setSettingsTab(name, instant = false) {
     pane.classList.toggle("active", pane.dataset.settingsPane === target);
   });
   updateSegFill(bar, instant);
+  // Fills inside the pane could not be measured while it was hidden, so
+  // re-measure every segmented control once the new pane is on screen.
+  requestAnimationFrame(() => {
+    if (typeof updateAllSegFills === "function") updateAllSegFills(true);
+  });
   // Logs only tail while their own section is on screen.
   if (typeof stopLogsTimer === "function" && target !== "logs") {
     stopLogsTimer();
@@ -30,16 +35,6 @@ function setSettingsTab(name, instant = false) {
   if (screen === "settings" && target === "logs"
       && typeof openLogs === "function") {
     openLogs();
-  }
-  // The skin editor lives in the Accounts pane: it only animates and loads
-  // while that pane is actually visible.
-  if (typeof stopSkinView === "function"
-      && (screen !== "settings" || target !== "account")) {
-    stopSkinView();
-  }
-  if (screen === "settings" && target === "account"
-      && typeof loadSkin === "function") {
-    loadSkin();
   }
   // The DPI bypass card lives in its own Bypass tab; load its status the first
   // time that tab is opened.
@@ -152,7 +147,7 @@ function fillSettings() {
 }
 
 function fillBackground() {
-  const bg = S.background;
+  const bg = S.background || {};
   const active = !!(bg && bg.active);
   const name = $("#background-name");
   if (name) name.textContent = active
@@ -161,6 +156,41 @@ function fillBackground() {
   if (clear) clear.disabled = !active;
   const pick = $("#btn-pick-background");
   if (pick) pick.disabled = false;
+  renderBackgroundGallery("#background-history", bg.history || [], "history",
+    "No recent backgrounds yet. Choose an image or video to start a history.",
+    bg.file || "");
+  renderBackgroundGallery("#background-defaults", bg.defaults || [], "default",
+    "No default wallpapers yet. Add images to the folder above, then refresh.",
+    "");
+}
+
+function renderBackgroundGallery(selector, items, source, emptyText, activeFile) {
+  const gallery = $(selector);
+  if (!gallery) return;
+  gallery.replaceChildren();
+  if (!items.length) {
+    gallery.appendChild(elem("p", "background-gallery-empty", emptyText));
+    return;
+  }
+  for (const item of items) {
+    if (!item || !item.file || !item.url) continue;
+    const button = elem("button", "background-option");
+    button.type = "button";
+    button.dataset.backgroundFile = item.file;
+    button.dataset.backgroundSource = source;
+    const selected = source === "history" && item.file === activeFile;
+    button.classList.toggle("on", selected);
+    button.setAttribute("aria-pressed", selected ? "true" : "false");
+    button.title = item.name || "Background";
+    const image = elem("img", "background-option-image");
+    image.src = item.url;
+    image.alt = "";
+    image.loading = "lazy";
+    button.appendChild(image);
+    button.appendChild(elem("span", "background-option-name",
+      item.name || "Background"));
+    gallery.appendChild(button);
+  }
 }
 
 function fillTheme() {
@@ -239,59 +269,15 @@ function accountAvatar(account) {
   return avatar;
 }
 
-function siteSkinNode(type, name, uuid) {
-  const holder = document.createElement("span");
-  holder.className = "site-skin";
-  const initial = (name || "?").slice(0, 1).toUpperCase();
-  holder.textContent = initial;
-  if (type === "microsoft" && /^[0-9a-f]{32}$/i.test(uuid || "")) {
-    const img = document.createElement("img");
-    img.alt = "";
-    img.referrerPolicy = "no-referrer";
-    img.src = `https://mc-heads.net/avatar/${uuid}/64`;
-    img.addEventListener("error", () => {
-      img.remove();
-      holder.textContent = initial;
-    });
-    holder.replaceChildren(img);
-  } else if (type === "ely" && name) {
-    const url = "https://skinsystem.ely.by/skins/"
-      + encodeURIComponent(name) + ".png";
-    const probe = new Image();
-    probe.addEventListener("load", () => {
-      if (!holder.isConnected) return;
-      const head = document.createElement("div");
-      head.className = "skin-head";
-      head.style.backgroundImage = `url("${url}")`;
-      holder.replaceChildren(head);
-    });
-    probe.src = url;
+function renderSkinTab(account) {
+  const holder = $("#skin-tab-head");
+  if (!holder) return;
+  holder.replaceChildren();
+  if (!account) {
+    holder.textContent = "?";
+    return;
   }
-  return holder;
-}
-
-function renderSiteButton() {
-  const button = $("#btn-site-profile");
-  if (!button) return;
-  const accounts = S.accounts || [];
-  const nexi = accounts.find((account) => account.type === "nexi") || null;
-  const active = accounts.find((account) => account.active)
-    || accounts.find((account) => account.id === S.active_account) || null;
-  const linked = (nexi && nexi.mc) || {};
-  const linkedSkin = (linked.type === "microsoft"
-    && /^[0-9a-f]{32}$/i.test(linked.uuid || ""))
-    || (linked.type === "ely" && !!linked.name);
-  const source = linkedSkin ? linked : (active || {});
-  const type = source.type || "offline";
-  const uuid = source.uuid || "";
-  let name = source.name || "";
-  if (!name && nexi) name = nexi.name;
-  button.replaceChildren(siteSkinNode(type, name, uuid));
-  const title = nexi
-    ? "Open your profile on the Nexi site"
-    : "Sign in with Nexi to open your site profile";
-  button.title = title;
-  button.setAttribute("aria-label", title);
+  holder.appendChild(accountAvatar(account));
 }
 
 function renderAccountList(accounts) {
@@ -358,6 +344,16 @@ function renderAccountList(accounts) {
   }
 }
 
+function setAccountMethod(method) {
+  if (!["microsoft", "ely", "offline"].includes(method)) return;
+  accountMethod = method;
+  fillAccount();
+  if (method === "ely") {
+    const field = $("#ely-username");
+    if (field) field.focus();
+  }
+}
+
 function fillAccount() {
   const ms = S.ms || {};
   const ely = S.ely || {};
@@ -378,25 +374,10 @@ function fillAccount() {
       : provider === "ely" ? "ely.by" : "offline";
 
   renderAccountList(accounts);
+  renderSkinTab(activeAccount);
 
-  const nexiAccount = accounts.find((account) => account.type === "nexi")
-    || null;
-  const nexiStatus = $("#nexi-status");
-  if (nexiStatus) {
-    nexiStatus.textContent = nexiAccount ? "signed in" : "not signed in";
-  }
-  const showNexiProfile = !!nexiAccount && !nexiFlow.active;
-  $("#nexi-signed-out").classList.toggle(
-    "hidden", !!nexiAccount || nexiFlow.active);
-  $("#nexi-signin").classList.toggle(
-    "hidden", !!nexiAccount || nexiFlow.active);
-  $("#nexi-code-box").classList.toggle("hidden", !nexiFlow.active);
-  $("#nexi-profile").classList.toggle("hidden", !showNexiProfile);
-  if (showNexiProfile) fillNexiProfile(nexiAccount);
-  const baseUrl = $("#nexi-base-url");
-  if (baseUrl && !m3FieldActive(baseUrl)) {
-    baseUrl.value = (S.nexi && S.nexi.base_url) || "";
-  }
+  // The Nexi card and the site profile button belong to the site module.
+  if (typeof fillNexiAccount === "function") fillNexiAccount(accounts);
 
   $("#account-signed-out").classList.toggle("hidden", msFlow.active);
   $("#ms-code").classList.toggle("hidden", !msFlow.active);
@@ -445,291 +426,7 @@ function fillAccount() {
       + "application” (PKCE, no secret). A “Website” app also works — then "
       + "paste its Client Secret too. Enter them here once; everyone using "
       + "this copy of the launcher can then sign in with the button above.";
-  renderSiteButton();
-  if (typeof renderFriendsGate === "function") renderFriendsGate();
   updateSegFill($("#account-methods"));
-}
-
-function fillNexiProfile(account) {
-  const mc = account.mc || {};
-  $("#nexi-avatar").textContent =
-    (account.name || "?").slice(0, 1).toUpperCase();
-  $("#nexi-name").textContent = account.name || "Nexi account";
-  const handle = [];
-  if (account.handle) handle.push(account.handle);
-  if (account.nexi_id) handle.push(`Nexi ID: ${account.nexi_id}`);
-  $("#nexi-handle").textContent = handle.join(" · ") || "—";
-
-  $("#nexi-mc-name").textContent = mc.name || "—";
-  const mcHint = [mc.label || "Offline", mc.custom ? "linked" : "default"];
-  if (mc.uuid) mcHint.push(mc.uuid);
-  $("#nexi-mc-hint").textContent = mcHint.join(" · ");
-
-  const linkBtn = $("#btn-nexi-link-mc");
-  const unlinkBtn = $("#btn-nexi-unlink-mc");
-  const linked = !!mc.custom;
-  linkBtn.textContent = linked ? "Change linked account" : "Link account";
-  unlinkBtn.classList.toggle("hidden", !linked);
-}
-
-function setAccountMethod(method) {
-  if (!["microsoft", "ely", "offline"].includes(method)) return;
-  accountMethod = method;
-  fillAccount();
-  if (method === "ely") $("#ely-username").focus();
-}
-
-async function nexiLogin() {
-  const login = $("#nexi-login").value.trim();
-  const password = $("#nexi-password").value;
-  if (!login || !password) {
-    setStatus("Enter your Nexi ID and password.", true);
-    return;
-  }
-  const button = $("#btn-nexi-login");
-  button.disabled = true;
-  setStatus("Sending the sign-in code…");
-  const result = await call("nexi_login", login, password);
-  button.disabled = false;
-  if (!result || !result.ok) {
-    setStatus((result && result.error) || "Nexi sign-in failed.", true);
-    return;
-  }
-  nexiFlow.active = true;
-  nexiFlow.login = login;
-  nexiFlow.email = result.email || "";
-  $("#nexi-password").value = "";
-  $("#nexi-code").value = "";
-  $("#nexi-code-hint").textContent = nexiFlow.email
-    ? `We sent a 6-digit code to ${nexiFlow.email}. It is valid for 15 minutes.`
-    : "We sent a 6-digit code to the e-mail on the account.";
-  fillAccount();
-  $("#nexi-code").focus();
-  setStatus("Enter the code from the e-mail.");
-}
-
-async function nexiBrowserLogin() {
-  const button = $("#btn-nexi-browser");
-  if (button) button.disabled = true;
-  setStatus("Waiting for Nexi sign-in in the browser…");
-  const result = await call("nexi_browser_login");
-  if (!result || !result.ok) {
-    if (button) button.disabled = false;
-    setStatus((result && result.error) || "Could not start browser sign-in.",
-      true);
-  }
-}
-
-async function nexiVerify() {
-  const code = $("#nexi-code").value.trim();
-  if (!code) {
-    setStatus("Enter the 6-digit code from the e-mail.", true);
-    return;
-  }
-  const button = $("#btn-nexi-verify");
-  button.disabled = true;
-  const result = await call("nexi_verify", code, nexiFlow.login || "");
-  button.disabled = false;
-  if (!result || !result.ok) {
-    setStatus((result && result.error) || "Could not confirm the code.", true);
-    return;
-  }
-  nexiFlow.active = false;
-  nexiFlow.login = "";
-  nexiFlow.email = "";
-  $("#nexi-code").value = "";
-  if (result.state) applyState(result.state);
-  else fillAccount();
-  setStatus(`Signed in as ${result.name || "your Nexi account"}.`);
-}
-
-async function nexiCancel() {
-  await call("nexi_cancel_login");
-  nexiFlow.active = false;
-  nexiFlow.login = "";
-  nexiFlow.email = "";
-  $("#nexi-code").value = "";
-  fillAccount();
-  setStatus("Nexi sign-in cancelled.");
-}
-
-async function nexiLogout() {
-  const result = await call("nexi_logout");
-  if (!result || !result.ok) {
-    setStatus((result && result.error) || "Could not sign out of Nexi.", true);
-    return;
-  }
-  nexiFlow.active = false;
-  nexiFlow.login = "";
-  nexiFlow.email = "";
-  if (result.state) applyState(result.state);
-  setStatus("Signed out of Nexi.");
-}
-
-async function nexiRefresh() {
-  const result = await call("nexi_profile");
-  if (!result || !result.ok) {
-    setStatus((result && result.error)
-      || "Could not refresh the Nexi profile.", true);
-    if (result && result.state) applyState(result.state);
-    return;
-  }
-  if (result.state) applyState(result.state);
-  setStatus("Nexi profile refreshed.");
-}
-
-async function nexiLinkMc() {
-  const result = await call("nexi_link_start");
-  if (!result || !result.ok) {
-    setStatus((result && result.error)
-      || "Could not start linking the Minecraft account.", true);
-    if (result && result.state) applyState(result.state);
-    return;
-  }
-  if (result.state) applyState(result.state);
-  setStatus("Choose an account in the launcher window.");
-}
-
-/* The site opened nexi://link?token=... or the launcher asked the site for a
-   link: offer the accounts that are actually signed in here. */
-const nexiLink = { token: "", busy: false, selected: "" };
-
-function nexiLinkStatus(text, error = false) {
-  const node = $("#nexi-link-status");
-  if (!node) return;
-  node.textContent = text || "";
-  node.classList.toggle("hidden", !text);
-  node.classList.toggle("error", !!error);
-}
-
-function nexiLinkAccountType(account) {
-  return account.type === "microsoft" ? "Microsoft" : "Ely.by";
-}
-
-function syncNexiLinkButtons() {
-  const confirm = $("#btn-nexi-link-confirm");
-  if (!confirm) return;
-  const rows = $$("#nexi-link-accounts .nexi-link-account").length;
-  confirm.disabled = nexiLink.busy;
-  gateControl(confirm, !rows ? "No accounts to link here."
-    : (!nexiLink.selected ? "Select an account to link." : ""));
-}
-
-function renderNexiLinkAccounts(accounts) {
-  const box = $("#nexi-link-accounts");
-  if (!box) return;
-  box.replaceChildren();
-  if (!accounts.length) {
-    const empty = document.createElement("p");
-    empty.className = "nexi-link-empty";
-    empty.textContent = "No Microsoft or Ely.by account is signed in here. "
-      + "Sign in under Settings → Accounts, then start the link again.";
-    box.appendChild(empty);
-    return;
-  }
-  for (const account of accounts) {
-    const row = document.createElement("button");
-    row.type = "button";
-    row.className = "nexi-link-account"
-      + (account.id === nexiLink.selected ? " on" : "");
-    row.dataset.accountId = account.id;
-    row.appendChild(accountAvatar(account));
-    const main = document.createElement("span");
-    main.className = "nexi-link-account-main";
-    const name = document.createElement("span");
-    name.className = "nexi-link-account-name";
-    name.textContent = account.name || "Player";
-    const type = document.createElement("span");
-    type.className = "nexi-link-account-type";
-    type.textContent = nexiLinkAccountType(account);
-    main.append(name, type);
-    row.appendChild(main);
-    row.addEventListener("click", () => {
-      nexiLink.selected = account.id;
-      renderNexiLinkAccounts(accounts);
-      nexiLinkStatus("");
-      syncNexiLinkButtons();
-    });
-    box.appendChild(row);
-  }
-}
-
-function showNexiLinkPrompt(ev) {
-  const modal = $("#nexi-link-modal");
-  if (!modal) return;
-  const accounts = Array.isArray(ev.accounts) ? ev.accounts : [];
-  nexiLink.token = String(ev.token || "");
-  nexiLink.busy = false;
-  nexiLink.selected = (accounts.find((account) => account.active)
-    || accounts[0] || {}).id || "";
-  const text = $("#nexi-link-text");
-  if (text) {
-    const who = String(ev.display_name || "Nexi ID");
-    const handle = ev.handle ? ` (${ev.handle})` : "";
-    text.textContent = `Link a Minecraft account to Nexi ID ${who}${handle}? `
-      + "Choose the account you are signed in with — it will be saved on "
-      + "the site.";
-  }
-  renderNexiLinkAccounts(accounts);
-  nexiLinkStatus("");
-  syncNexiLinkButtons();
-  document.body.classList.add("mirror-open");
-  modal.classList.remove("hidden");
-  const confirm = $("#btn-nexi-link-confirm");
-  if (confirm && !confirm.disabled) confirm.focus();
-}
-
-function closeNexiLinkPrompt() {
-  const modal = $("#nexi-link-modal");
-  if (modal) modal.classList.add("hidden");
-  document.body.classList.remove("mirror-open");
-  nexiLink.token = "";
-  nexiLink.selected = "";
-  nexiLink.busy = false;
-  nexiLinkStatus("");
-}
-
-async function nexiLinkConfirm() {
-  if (nexiLink.busy || !nexiLink.token || !nexiLink.selected) return;
-  nexiLink.busy = true;
-  syncNexiLinkButtons();
-  nexiLinkStatus("Linking…");
-  const result = await call("nexi_link_account", nexiLink.token,
-    nexiLink.selected);
-  nexiLink.busy = false;
-  if (!result || !result.ok) {
-    nexiLinkStatus((result && result.error)
-      || "Could not link the Minecraft account.", true);
-    syncNexiLinkButtons();
-    if (result && result.state) applyState(result.state);
-    return;
-  }
-  if (result.state) applyState(result.state);
-  closeNexiLinkPrompt();
-  setStatus(result.message || "Minecraft account linked.");
-}
-
-async function nexiUnlinkMc() {
-  const result = await call("nexi_unlink_minecraft");
-  if (!result || !result.ok) {
-    setStatus((result && result.error)
-      || "Could not unlink the Minecraft account.", true);
-    return;
-  }
-  if (result.state) applyState(result.state);
-  setStatus(result.message || "Minecraft link removed.");
-}
-
-async function saveNexiBaseUrl() {
-  const value = $("#nexi-base-url").value.trim();
-  const result = await call("set_nexi_base_url", value);
-  if (!result || !result.ok) {
-    setStatus((result && result.error)
-      || "Could not save the Nexi site address.", true);
-    return;
-  }
-  if (result.state) applyState(result.state);
-  setStatus("Nexi site address saved.");
 }
 
 async function elyLogin() {
@@ -1023,6 +720,44 @@ async function pickBackground() {
   setStatus("Home background saved.");
 }
 
+async function useBackground(file, source) {
+  const result = await call("background_use", file, source);
+  if (!result || !result.ok) {
+    setStatus((result && result.error)
+      || "Could not set the background.", true);
+    return;
+  }
+  if (result.state) applyState(result.state);
+  fillBackground();
+  setStatus("Home background saved.");
+}
+
+async function removeBackground(file) {
+  const result = await call("background_remove", file);
+  if (!result || !result.ok) {
+    if (result && result.state) applyState(result.state);
+    setStatus((result && result.error)
+      || "Could not remove the background.", true);
+    return;
+  }
+  if (result.state) applyState(result.state);
+  fillBackground();
+  setStatus("Background removed from history.");
+}
+
+async function refreshBackgrounds() {
+  await refreshState();
+  fillBackground();
+}
+
+async function openBackgroundDefaultsFolder() {
+  const result = await call("background_open_defaults");
+  if (!result || !result.ok) {
+    setStatus((result && result.error)
+      || "Could not open the default backgrounds folder.", true);
+  }
+}
+
 async function clearBackground() {
   const result = await call("background_clear");
   if (!result || !result.ok) {
@@ -1051,7 +786,8 @@ async function removeAccount(accountId) {
     nexiFlow.login = "";
     nexiFlow.email = "";
   }
-  if (nexiLink.token && nexiLink.selected === accountId) {
+  if (typeof nexiLink !== "undefined" && nexiLink.token
+      && nexiLink.selected === accountId) {
     closeNexiLinkPrompt();
   }
   if (result.state) applyState(result.state);
@@ -1130,15 +866,27 @@ async function msCancel() {
 const GAME_DEFAULTS = {
   gui_scale: 0, fov: 70, render_distance: 12,
   brightness: 50, particles: 0, fps_limit: 260,
+  mouse_sensitivity: 100, language: "en_us", apply_on_launch: true,
+};
+const GAME_DEFAULT_LIMITS = {
+  gui_scale: [0, 4], fov: [30, 110], render_distance: [2, 32],
+  brightness: [0, 100], particles: [0, 2], fps_limit: [1, 260],
+  mouse_sensitivity: [0, 200],
 };
 
 function normalizeGameDefaults(values) {
   const data = { ...GAME_DEFAULTS };
   if (values && typeof values === "object") {
-    for (const key of Object.keys(GAME_DEFAULTS)) {
+    for (const [key, [low, high]] of Object.entries(GAME_DEFAULT_LIMITS)) {
       const value = Number(values[key]);
-      if (Number.isFinite(value)) data[key] = Math.round(value);
+      if (Number.isFinite(value)) {
+        data[key] = Math.max(low, Math.min(high, Math.round(value)));
+      }
     }
+    const language = String(values.language || data.language).toLowerCase();
+    data.language = ["en_us", "ru_ru"].includes(language)
+      ? language : "en_us";
+    data.apply_on_launch = values.apply_on_launch !== false;
   }
   return data;
 }
@@ -1156,11 +904,17 @@ function renderDefaultsValues() {
   const fov = $("#default-fov");
   const distance = $("#default-distance");
   const brightness = $("#default-brightness");
-  for (const input of [fov, distance, brightness]) updateRangeFill(input);
+  const sensitivity = $("#default-sensitivity");
+  for (const input of [fov, distance, brightness, sensitivity]) {
+    updateRangeFill(input);
+  }
   if (fov) $("#default-fov-value").textContent = `${fov.value}°`;
   if (distance) $("#default-distance-value").textContent = distance.value;
   if (brightness) {
     $("#default-brightness-value").textContent = `${brightness.value}%`;
+  }
+  if (sensitivity) {
+    $("#default-sensitivity-value").textContent = `${sensitivity.value}%`;
   }
 }
 
@@ -1174,6 +928,8 @@ function fillGameDefaults() {
     "#default-fov": values.fov,
     "#default-distance": values.render_distance,
     "#default-brightness": values.brightness,
+    "#default-sensitivity": values.mouse_sensitivity,
+    "#default-language": values.language,
   };
   for (const [selector, value] of Object.entries(fields)) {
     const input = $(selector);
@@ -1181,6 +937,11 @@ function fillGameDefaults() {
     // Never fight the pointer while a slider is being dragged.
     if (!m3FieldActive(input)) input.value = String(value);
     input.disabled = !hasProfile;
+  }
+  const autoApply = $("#default-apply-on-launch");
+  if (autoApply) {
+    autoApply.checked = values.apply_on_launch;
+    autoApply.disabled = !hasProfile;
   }
   const label = $("#defaults-profile");
   if (label) {
@@ -1206,6 +967,9 @@ function readGameDefaults() {
     fov: value("#default-fov", 70),
     render_distance: value("#default-distance", 12),
     brightness: value("#default-brightness", 50),
+    mouse_sensitivity: value("#default-sensitivity", 100),
+    language: value("#default-language", "en_us"),
+    apply_on_launch: $("#default-apply-on-launch")?.checked !== false,
   });
 }
 

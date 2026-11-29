@@ -172,6 +172,8 @@ function friendStatusError(message) {
 }
 
 async function loadFriends() {
+  // Site feature: friends only exist while the site module is switched on.
+  if (typeof siteModuleEnabled === "function" && !siteModuleEnabled()) return;
   if (friendsState.loading) return;
   if (!nexiAccountEntry()) {
     friendsState.loaded = false;
@@ -227,6 +229,7 @@ async function friendsRequestAction(action, id) {
 }
 
 function bindFriends() {
+  if (typeof siteModuleEnabled === "function" && !siteModuleEnabled()) return;
   const signIn = $("#btn-friends-signin");
   if (!signIn) return;
   $$("[data-home-view]").forEach((button) => {

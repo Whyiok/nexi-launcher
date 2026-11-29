@@ -18,6 +18,54 @@ from .util import safe_filename
 from .versions import game_version_of, version_meta
 
 
+# A profile's own JVM arguments, stored as a list in instance.json. Anything
+# that could break the command line or smuggle a shell metacharacter is
+# rejected; the rest is passed to Java as separate arguments.
+JAVA_ARG_MAX = 40
+JAVA_ARG_LEN = 300
+
+
+def parse_java_args(text) -> list:
+    """Turn a free-form argument string (or a stored list) into JVM arguments.
+
+    Validates against shell injection and dangerous JVM flags that could
+    execute arbitrary commands (e.g., -XX:OnOutOfMemoryError).
+    """
+    if isinstance(text, (list, tuple)):
+        raw = " ".join(str(item) for item in text)
+    else:
+        raw = str(text or "")
+    raw = raw.replace("\r", " ").replace("\n", " ")
+    tokens = raw.split()
+    if len(tokens) > JAVA_ARG_MAX:
+        raise ValueError(
+            f"Too many Java arguments — {JAVA_ARG_MAX} at most.")
+
+    # Dangerous JVM arguments that can execute arbitrary commands
+    DANGEROUS_JVM_PREFIXES = {
+        "-XX:OnOutOfMemoryError=", "-XX:OnError=",
+        "-XX:OnOutOfMemoryError:", "-XX:OnError:",
+        "-javaagent:", "-agentpath:", "-agentlib:",
+    }
+
+    cleaned = []
+    for token in tokens:
+        if len(token) > JAVA_ARG_LEN:
+            raise ValueError(
+                f"A Java argument is longer than {JAVA_ARG_LEN} characters.")
+        # Block shell metacharacters and variable expansion
+        if any(char in token for char in '"\'|&;<>`$\\\n\r\t%'):
+            raise ValueError(
+                f"Java argument {token!r} contains a character that is not "
+                "allowed.")
+        # Block dangerous JVM flags that execute commands
+        if any(token.startswith(prefix) for prefix in DANGEROUS_JVM_PREFIXES):
+            raise ValueError(
+                f"Java argument {token!r} is not allowed for security reasons.")
+        cleaned.append(token)
+    return cleaned
+
+
 def _instance_slug(name: str, taken) -> str:
     base = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-._") or "instance"
     slug = base
@@ -35,6 +83,28 @@ def instance_game_dir(root: Path) -> Path:
 
 def instance_mods_dir(root: Path) -> Path:
     return instance_game_dir(root) / "mods"
+
+
+def resolve_mod_file(mods_dir: Path, filename: str):
+    """The real on-disk path of a mod, including a disabled copy.
+
+    Disabled mods are stored as ``<name>.jar.disabled``; callers pass the
+    filename they know from the pane or the install state.
+    """
+    name = safe_filename(str(filename or ""))
+    if not name:
+        return None
+    folder = Path(mods_dir)
+    candidates = [name]
+    if name.lower().endswith(".jar.disabled"):
+        candidates.append(name[:-len(".disabled")])
+    elif name.lower().endswith(".jar"):
+        candidates.append(name + ".disabled")
+    for candidate in candidates:
+        path = folder / candidate
+        if path.is_file():
+            return path
+    return None
 
 
 MODS_STATE_FILE = "installed_mods.json"
@@ -98,9 +168,22 @@ def _icon_data_url(data: bytes, name: str) -> str:
     return f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
 
 
+# Dependency ids that every profile already satisfies, so they never count as
+# a missing mod dependency.
+JAR_IMPLICIT_DEPENDS = {
+    "minecraft", "java", "fabricloader", "fabric-loader", "fabric",
+    "forge", "neoforge", "quilt_loader", "quiltloader", "quilt_base",
+}
+
+
 def jar_mod_meta(path: Path) -> dict:
-    """Name, id, version and icon embedded in a mod jar (works offline)."""
-    info = {"id": "", "name": "", "version": "", "icon": ""}
+    """Name, id, version, dependencies and icon embedded in a mod jar.
+
+    Everything is read from the archive itself, so the conflict check works
+    offline.
+    """
+    info = {"id": "", "name": "", "version": "", "icon": "",
+            "loader": "", "minecraft": [], "depends": [], "provides": []}
     try:
         with zipfile.ZipFile(path) as archive:
             names = set(archive.namelist())
@@ -118,9 +201,28 @@ def jar_mod_meta(path: Path) -> dict:
                 except (ValueError, UnicodeDecodeError):
                     data = {}
                 if isinstance(data, dict):
+                    info["loader"] = "fabric"
                     info["id"] = str(data.get("id") or "")
                     info["name"] = str(data.get("name") or "")
                     info["version"] = str(data.get("version") or "")
+                    depends = data.get("depends")
+                    if isinstance(depends, dict):
+                        ranges = depends.get("minecraft")
+                        if isinstance(ranges, str):
+                            info["minecraft"] = [ranges]
+                        elif isinstance(ranges, list):
+                            info["minecraft"] = [str(item) for item in ranges
+                                                 if item]
+                        info["depends"] = [
+                            str(key).lower() for key in depends
+                            if str(key).lower() not in JAR_IMPLICIT_DEPENDS]
+                        provided = data.get("provides")
+                        if isinstance(provided, str):
+                            provided = [provided]
+                        if isinstance(provided, list):
+                            info["provides"] = [
+                                str(item).strip().lower() for item in provided
+                                if str(item).strip()]
                     icon = data.get("icon")
                     if isinstance(icon, dict):
                         # {"128": "icon_128.png"}: take the largest entry.
@@ -144,14 +246,43 @@ def jar_mod_meta(path: Path) -> dict:
                         data = {}
                     blocks = data.get("mods") if isinstance(data, dict) else None
                     block = blocks[0] if isinstance(blocks, list) and blocks else {}
+                    if isinstance(blocks, list):
+                        info["provides"] = sorted({
+                            str(item.get("modId")).strip().lower()
+                            for item in blocks
+                            if isinstance(item, dict)
+                            and str(item.get("modId") or "").strip()})
                     if isinstance(block, dict):
                         info["id"] = info["id"] or str(block.get("modId") or "")
                         info["name"] = str(block.get("displayName") or "")
                         info["version"] = str(block.get("version") or "")
+                        info["loader"] = ("neoforge" if "neoforge" in member
+                                          else "forge")
                         logo = str(block.get("logoFile") or "").lstrip("/")
                         if logo and logo in names:
                             info["icon"] = info["icon"] or _icon_data_url(
                                 read_bytes(logo), logo)
+                    ranges = []
+                    required = []
+                    deps = data.get("dependencies") if isinstance(data, dict) else None
+                    for group in (deps.values() if isinstance(deps, dict) else []):
+                        for dep in (group if isinstance(group, list) else []):
+                            if not isinstance(dep, dict):
+                                continue
+                            mod_id = str(dep.get("modId") or "").strip().lower()
+                            if mod_id == "minecraft":
+                                value = str(dep.get("versionRange") or "").strip()
+                                if value:
+                                    ranges.append(value)
+                                continue
+                            mandatory = dep.get("mandatory")
+                            if isinstance(mandatory, str):
+                                mandatory = mandatory.strip().lower() == "true"
+                            if (mandatory and mod_id
+                                    and mod_id not in JAR_IMPLICIT_DEPENDS):
+                                required.append(mod_id)
+                    info["minecraft"] = ranges
+                    info["depends"] = sorted(set(required))
 
             if not info["name"]:
                 manifest = read_bytes("META-INF/MANIFEST.MF").decode(
@@ -171,7 +302,7 @@ def _jar_meta_cached(path: Path, jars: dict) -> dict:
         stat = path.stat()
     except OSError:
         return {}
-    signature = f"icon2:{stat.st_size}:{stat.st_mtime_ns}"
+    signature = f"icon4:{stat.st_size}:{stat.st_mtime_ns}"
     entry = jars.get(path.name)
     if isinstance(entry, dict) and entry.get("signature") == signature:
         return entry
@@ -302,23 +433,46 @@ def _mtime_label(path: Path) -> str:
         return ""
 
 
-def _pack_entries(folder: Path) -> list:
+def _mtime_value(path: Path) -> int:
+    try:
+        return int(path.stat().st_mtime)
+    except OSError:
+        return 0
+
+
+def _pack_entries(folder: Path, tracked=None) -> list:
     items = []
     if not folder.is_dir():
         return items
+    tracked = tracked if isinstance(tracked, dict) else {}
+    by_filename = {}
+    for entry in tracked.values():
+        if isinstance(entry, dict) and entry.get("filename"):
+            by_filename[safe_filename(str(entry["filename"]))] = entry
     try:
         children = sorted(folder.iterdir(), key=lambda item: item.name.lower())
     except OSError:
         return items
     for path in children:
+        entry = by_filename.get(path.name, {})
         if path.is_dir():
-            items.append({"name": path.name, "kind": "folder",
+            items.append({"name": path.name, "title": path.name,
+                          "kind": "folder", "filename": path.name,
                           "size": _dir_size(path),
-                          "modified": _mtime_label(path)})
+                          "modified": _mtime_label(path), "icon_url": "",
+                          "project_id": "", "slug": "", "source": ""})
         elif path.is_file() and path.suffix.lower() in (".zip", ".jar"):
-            items.append({"name": path.name, "kind": "file",
-                          "size": _file_size(path),
-                          "modified": _mtime_label(path)})
+            items.append({
+                "name": str(entry.get("title") or path.stem),
+                "title": str(entry.get("title") or path.stem),
+                "kind": "file", "filename": path.name,
+                "size": _file_size(path),
+                "modified": _mtime_label(path),
+                "icon_url": str(entry.get("icon_url") or ""),
+                "project_id": str(entry.get("project_id") or ""),
+                "slug": str(entry.get("slug") or ""),
+                "source": str(entry.get("source") or "modrinth"),
+            })
     return items
 
 
@@ -356,7 +510,10 @@ def instance_contents(root: Path) -> dict:
     tracked = {}
     for pid, entry in state.items():
         if isinstance(entry, dict) and entry.get("filename"):
-            tracked[safe_filename(str(entry["filename"]))] = (str(pid), entry)
+            name = safe_filename(str(entry["filename"]))
+            tracked[name] = (str(pid), entry)
+            # A disabled mod is the same jar with ".disabled" appended.
+            tracked[name + ".disabled"] = (str(pid), entry)
 
     cache = read_modrinth_cache(root)
     projects = cache["projects"]
@@ -372,8 +529,12 @@ def instance_contents(root: Path) -> dict:
         except OSError:
             jars = []
         for path in jars:
-            if not path.is_file() or path.suffix.lower() != ".jar":
+            lowered = path.name.lower()
+            if not path.is_file() or not (
+                    lowered.endswith(".jar")
+                    or lowered.endswith(".jar.disabled")):
                 continue
+            enabled = lowered.endswith(".jar")
             pid, entry = tracked.get(path.name, ("", {}))
             meta = _jar_meta_cached(path, jar_cache)
             if not pid:
@@ -389,8 +550,17 @@ def instance_contents(root: Path) -> dict:
                 "slug": str(entry.get("slug") or project.get("slug") or ""),
                 "title": title,
                 "version": str(entry.get("version_number", "")),
+                "version_id": str(entry.get("version_id", "")),
+                "source": str(entry.get("source") or "modrinth"),
                 "tracked": bool(entry),
+                "enabled": enabled,
+                "mod_id": str(meta.get("id") or ""),
+                "loader": str(meta.get("loader") or ""),
+                "minecraft": list(meta.get("minecraft") or []),
+                "depends": list(meta.get("depends") or []),
+                "provides": list(meta.get("provides") or []),
                 "size": _file_size(path),
+                "mtime": _mtime_value(path),
                 "modified": _mtime_label(path),
                 "icon": str(meta.get("icon") or ""),
                 "icon_url": str(project.get("icon_url") or ""),
@@ -403,6 +573,7 @@ def instance_contents(root: Path) -> dict:
     if (len(projects), len(file_projects), jar_cache) != cache_before:
         write_modrinth_cache(root, cache)
 
+    pack_state = read_packs_state(root)
     worlds = []
     saves = game / "saves"
     if saves.is_dir():
@@ -424,8 +595,13 @@ def instance_contents(root: Path) -> dict:
 
     data = {
         "mods": mods,
-        "resourcepacks": _pack_entries(game / "resourcepacks"),
-        "shaderpacks": _pack_entries(game / "shaderpacks"),
+        "resourcepacks": _pack_entries(
+            game / "resourcepacks",
+            pack_state.get("resourcepack", {})),
+        "shaderpacks": _pack_entries(
+            game / "shaderpacks", pack_state.get("shader", {})),
+        "datapacks": _pack_entries(
+            game / "datapacks", pack_state.get("datapack", {})),
         "worlds": worlds,
         "screenshots": screenshots,
     }
@@ -439,7 +615,7 @@ def installed_mod_entry(root: Path, project_id: str, slug: str = "") -> dict:
     mods_dir = instance_mods_dir(root)
     entry = read_mods_state(root).get(str(project_id))
     if isinstance(entry, dict) and entry.get("filename"):
-        if (mods_dir / safe_filename(entry["filename"])).is_file():
+        if resolve_mod_file(mods_dir, str(entry["filename"])) is not None:
             return entry
     slug = str(slug or "").strip().lower()
     if slug and mods_dir.is_dir():
@@ -455,7 +631,7 @@ def installed_mod_entry(root: Path, project_id: str, slug: str = "") -> dict:
 
 
 def mod_state_entry(version: dict, file: dict, project: str, slug="",
-                    title="", source="modrinth") -> dict:
+                    title="", source="modrinth", icon_url="") -> dict:
     return {
         "filename": safe_filename(file.get("filename", "mod.jar")),
         "version_id": str(version.get("id") or ""),
@@ -465,16 +641,20 @@ def mod_state_entry(version: dict, file: dict, project: str, slug="",
         "slug": str(slug or ""),
         "title": str(title or version.get("name") or ""),
         "source": str(source or "modrinth"),
+        "icon_url": str(icon_url or ""),
     }
 
 
 PACK_STATE_FILE = "installed_packs.json"
+WORLD_DATAPACKS_STATE_FILE = ".nexi-datapacks.json"
 
 
-PACK_DIRS = {"resourcepack": "resourcepacks", "shader": "shaderpacks"}
+PACK_DIRS = {"resourcepack": "resourcepacks", "shader": "shaderpacks",
+             "datapack": "datapacks"}
 
 
-PACK_LABELS = {"resourcepack": "resource pack", "shader": "shader pack"}
+PACK_LABELS = {"resourcepack": "resource pack", "shader": "shader pack",
+               "datapack": "datapack"}
 
 
 def read_packs_state(root: Path) -> dict:
@@ -493,6 +673,90 @@ def write_packs_state(root: Path, data: dict):
             json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     except OSError:
         pass
+
+
+def sync_datapacks_to_worlds(root: Path):
+    """Sync profile datapacks to every world without deleting user files.
+
+    A per-world manifest tracks only files copied by the launcher. Removed
+    profile packs are removed from worlds only while their filenames are still
+    launcher-managed; unrelated datapacks are left untouched.
+    """
+    root = Path(root)
+    game = instance_game_dir(root)
+    source = game / "datapacks"
+    saves = game / "saves"
+    if not saves.is_dir():
+        return
+    source_packs = {}
+    if source.is_dir():
+        try:
+            source_packs = {
+                path.name: path for path in source.iterdir()
+                if path.is_file() and not path.is_symlink()
+                and path.suffix.lower() in (".zip", ".jar")
+                and safe_filename(path.name) == path.name
+            }
+        except OSError:
+            return
+    try:
+        worlds = [p for p in saves.iterdir() if p.is_dir()]
+    except OSError:
+        return
+    for world in worlds:
+        try:
+            world.resolve().relative_to(saves.resolve())
+        except (OSError, ValueError):
+            continue
+        dest = world / "datapacks"
+        try:
+            dest.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            continue
+        manifest = dest / WORLD_DATAPACKS_STATE_FILE
+        previous = set()
+        try:
+            old_data = json.loads(manifest.read_text(encoding="utf-8"))
+            old_files = old_data.get("files", []) if isinstance(old_data, dict) else []
+            if isinstance(old_files, list):
+                previous = {safe_filename(str(name)) for name in old_files
+                            if safe_filename(str(name))}
+        except (OSError, ValueError):
+            pass
+
+        current = set(source_packs)
+        for filename in previous - current:
+            target = dest / filename
+            try:
+                if target.is_file() and not target.is_symlink():
+                    target.unlink()
+            except OSError:
+                pass
+
+        managed = set()
+        for filename, pack in source_packs.items():
+            target = dest / filename
+            try:
+                # Never overwrite a datapack that wasn't copied by this
+                # launcher; a world may have its own pack with this name.
+                if target.exists() and filename not in previous:
+                    continue
+                if target.is_symlink():
+                    continue
+                shutil.copy2(pack, target)
+                managed.add(filename)
+            except OSError:
+                continue
+        try:
+            temp = manifest.with_name(manifest.name + ".tmp")
+            temp.write_text(json.dumps({"files": sorted(managed)}, indent=2),
+                            encoding="utf-8")
+            temp.replace(manifest)
+        except OSError:
+            try:
+                manifest.with_name(manifest.name + ".tmp").unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def instance_pack_dir(root: Path, kind: str) -> Path:

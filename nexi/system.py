@@ -72,6 +72,7 @@ def recommend_setup(total_gb, ram_min=1, ram_max=16) -> dict:
     else:
         tier = "quality"
         game = {"render_distance": 12, "particles": 0, "fps_limit": 260}
-    game.update({"gui_scale": 0, "fov": 70, "brightness": 50})
+    game.update({"gui_scale": 0, "fov": 70, "brightness": 50,
+                 "mouse_sensitivity": 100, "language": "en_us"})
     return {"ram": ram, "game": game, "total_ram": int(round(total)),
             "tier": tier}

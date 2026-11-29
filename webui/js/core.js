@@ -60,6 +60,11 @@ const CONTENT_KINDS = {
     placeholder: "Search modpacks by name",
     install: "Add profile", select: "Select a modpack",
   },
+  datapack: {
+    title: "Datapacks", plural: "datapacks", unit: "datapack",
+    placeholder: "Search datapacks by name",
+    install: "Install", select: "Select a datapack",
+  },
 };
 
 let S = {
@@ -97,6 +102,7 @@ const vedit = { key: "", mc: "", loader: "any", build: "", origMc: "",
 const mods = { hits: [], selected: -1, loader: "any", game: "", kind: "mod",
                source: "modrinth",
                key: "", searchedKey: "", busy: false, installed: null,
+               installing: new Map(), viewSeq: 0, installSeq: 0,
                statusSeq: 0, statusLoading: false, profile: "",
                checked: new Set(), checkedHits: new Map(), query: "", offset: 0, total: 0,
                searchActive: false, pendingSearch: null,

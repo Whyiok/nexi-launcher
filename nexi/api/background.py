@@ -1,22 +1,17 @@
-"""Home background: a picture or a GIF/MP4/WebM clip picked in Settings.
-
-Static images (PNG, JPG/JPEG/JFIF, WebP, BMP, AVIF) show as a still cover
-behind the main menu; GIFs animate and videos loop. The file is copied into
-``%APPDATA%\\NexiLauncher\\backgrounds`` so the original can be moved or
-deleted without breaking the launcher, and it is published through the
-loopback media server (a page served over http cannot read ``file://``
-paths).
-"""
+"""Home backgrounds: user-picked images/videos and optional preset art."""
 
 import os
 import shutil
+import uuid
 from pathlib import Path
 
 from .. import media
 from ..config import BACKGROUNDS_DIR
 from ..logging_setup import log
-from ..util import pick_file
+from ..util import open_in_system, pick_file
 
+BACKGROUND_DEFAULTS_DIR = BACKGROUNDS_DIR / "defaults"
+BACKGROUND_HISTORY_LIMIT = 20
 BACKGROUND_KINDS = {
     ".png": "image",
     ".jpg": "image",
@@ -32,20 +27,108 @@ BACKGROUND_KINDS = {
 
 
 class BackgroundApi:
-    def _background_payload(self):
-        """What the Home screen needs to show the chosen background."""
-        info = self._background if isinstance(self._background, dict) else {}
-        name = Path(str(info.get("file") or "")).name
-        path = BACKGROUNDS_DIR / name if name else None
-        if path is None or not path.is_file():
-            return {"active": False, "kind": "", "name": "", "url": ""}
-        kind = BACKGROUND_KINDS.get(path.suffix.lower(), "image")
+    @staticmethod
+    def _background_path(folder, filename):
+        """Resolve only a direct child with a supported background suffix."""
+        name = Path(str(filename or "")).name
+        suffix = Path(name).suffix.lower()
+        if not name or suffix not in BACKGROUND_KINDS:
+            return None
+        path = folder / name
+        try:
+            return path if path.is_file() else None
+        except OSError:
+            return None
+
+    @staticmethod
+    def _background_record(path, name=None):
         return {
-            "active": True,
-            "kind": kind,
-            "name": str(info.get("name") or path.name),
+            "file": path.name,
+            "name": str(name or path.name),
+            "kind": BACKGROUND_KINDS[path.suffix.lower()],
             "url": media.url_for(path),
         }
+
+    def _background_payload(self):
+        """Return the active background, recent choices and available presets."""
+        info = self._background if isinstance(self._background, dict) else {}
+        active_path = self._background_path(BACKGROUNDS_DIR, info.get("file"))
+        active = (self._background_record(
+            active_path, info.get("name") or active_path.name)
+            if active_path else None)
+
+        recent = []
+        seen = set()
+        stored = self._background_history
+        if not isinstance(stored, list):
+            stored = []
+        # Older launcher versions kept only one background setting. Keep that
+        # file visible in the history without requiring a migration dialog.
+        candidates = [info] + stored if active_path else stored
+        for item in candidates:
+            if not isinstance(item, dict):
+                continue
+            path = self._background_path(BACKGROUNDS_DIR, item.get("file"))
+            if path is None or path.name in seen:
+                continue
+            seen.add(path.name)
+            recent.append(self._background_record(
+                path, item.get("name") or path.name))
+            if len(recent) >= BACKGROUND_HISTORY_LIMIT:
+                break
+
+        presets = []
+        try:
+            BACKGROUND_DEFAULTS_DIR.mkdir(parents=True, exist_ok=True)
+            for path in sorted(BACKGROUND_DEFAULTS_DIR.iterdir(),
+                               key=lambda item: item.name.lower()):
+                if (path.is_file()
+                        and path.suffix.lower() in BACKGROUND_KINDS):
+                    presets.append(self._background_record(path))
+        except OSError:
+            pass
+        return {
+            "active": bool(active),
+            "kind": active["kind"] if active else "",
+            "name": active["name"] if active else "",
+            "file": active["file"] if active else "",
+            "url": active["url"] if active else "",
+            "history": recent,
+            "defaults": presets,
+        }
+
+    def _activate_history_background(self, path, name):
+        """Set a stored background and move it to the front of history."""
+        record = {"file": path.name, "name": str(name or path.name),
+                  "kind": BACKGROUND_KINDS[path.suffix.lower()]}
+        with self._lock:
+            self._background = record.copy()
+            history = [record] + [
+                item for item in self._background_history
+                if isinstance(item, dict) and item.get("file") != path.name]
+            self._background_history = history[:BACKGROUND_HISTORY_LIMIT]
+            self._save()
+
+    def _store_background_copy(self, source, display_name=None):
+        """Copy a selected/preset file into the persistent user history."""
+        BACKGROUNDS_DIR.mkdir(parents=True, exist_ok=True)
+        suffix = source.suffix.lower()
+        target = BACKGROUNDS_DIR / f"background-{uuid.uuid4().hex}{suffix}"
+        shutil.copy2(source, target)
+        record = {"file": target.name,
+                  "name": str(display_name or source.name),
+                  "kind": BACKGROUND_KINDS[suffix]}
+        with self._lock:
+            old_history = self._background_history
+            if not isinstance(old_history, list):
+                old_history = []
+            self._background = record.copy()
+            history = [record] + [
+                item for item in old_history
+                if isinstance(item, dict) and item.get("file") != target.name]
+            self._background_history = history[:BACKGROUND_HISTORY_LIMIT]
+            self._save()
+        return record
 
     def background_pick(self):
         """Native picker for a picture, GIF, MP4 or WebM background."""
@@ -77,38 +160,72 @@ class BackgroundApi:
             return {"ok": False,
                     "error": "The selected file was not found."}
         try:
-            BACKGROUNDS_DIR.mkdir(parents=True, exist_ok=True)
-            target = BACKGROUNDS_DIR / f"background{suffix}"
-            if source.resolve() != target.resolve():
-                shutil.copy2(source, target)
+            self._store_background_copy(source, source.name)
         except OSError as exc:
             return {"ok": False,
                     "error": f"Could not copy the background: {exc}"}
-        # Only one background is kept, so drop any file left from before.
-        for path in BACKGROUNDS_DIR.iterdir():
-            if path != target and path.suffix.lower() in BACKGROUND_KINDS:
-                try:
-                    path.unlink()
-                except OSError:
-                    pass
-        with self._lock:
-            self._background = {"file": target.name,
-                                "name": source.name,
-                                "kind": BACKGROUND_KINDS[suffix]}
-            self._save()
         log.info("Home background: %s", source.name)
         return {"ok": True, "state": self.state()}
 
+    def background_use(self, filename, source="history"):
+        """Activate a recent background or copy a preset into recent history."""
+        filename = Path(str(filename or "")).name
+        if str(source or "history") == "default":
+            path = self._background_path(BACKGROUND_DEFAULTS_DIR, filename)
+            if path is None:
+                return {"ok": False, "error": "The default background was not found."}
+            try:
+                self._store_background_copy(path, path.name)
+            except OSError as exc:
+                return {"ok": False,
+                        "error": f"Could not copy the background: {exc}"}
+        else:
+            path = self._background_path(BACKGROUNDS_DIR, filename)
+            if path is None:
+                return {"ok": False, "error": "The saved background was not found."}
+            self._activate_history_background(path, filename)
+        return {"ok": True, "state": self.state()}
+
+    def background_remove(self, filename):
+        """Remove one history item and its stored copy, if it is not a preset."""
+        filename = Path(str(filename or "")).name
+        with self._lock:
+            known = any(isinstance(item, dict)
+                        and item.get("file") == filename
+                        for item in self._background_history)
+            if not known and self._background.get("file") != filename:
+                return {"ok": False,
+                        "error": "The saved background was not found."}
+            self._background_history = [
+                item for item in self._background_history
+                if not isinstance(item, dict) or item.get("file") != filename]
+            if self._background.get("file") == filename:
+                self._background = {}
+            self._save()
+        path = self._background_path(BACKGROUNDS_DIR, filename)
+        if path:
+            try:
+                path.unlink()
+            except OSError as exc:
+                return {"ok": False,
+                        "error": f"Could not remove the background: {exc}",
+                        "state": self.state()}
+        return {"ok": True, "state": self.state()}
+
+    def background_open_defaults(self):
+        """Open the folder where optional default wallpapers can be added."""
+        try:
+            BACKGROUND_DEFAULTS_DIR.mkdir(parents=True, exist_ok=True)
+            open_in_system(BACKGROUND_DEFAULTS_DIR)
+        except OSError as exc:
+            return {"ok": False,
+                    "error": f"Could not open the default backgrounds folder: {exc}"}
+        return {"ok": True}
+
     def background_clear(self):
-        """Go back to the animated panorama."""
+        """Go back to the animated panorama while preserving recent choices."""
         with self._lock:
             self._background = {}
             self._save()
-        try:
-            for path in BACKGROUNDS_DIR.iterdir():
-                if path.suffix.lower() in BACKGROUND_KINDS:
-                    path.unlink()
-        except OSError:
-            pass
         log.info("Home background cleared")
         return {"ok": True, "state": self.state()}

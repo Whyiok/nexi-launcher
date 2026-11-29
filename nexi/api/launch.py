@@ -1,17 +1,25 @@
 """Game process lifecycle."""
 
+import base64
+import binascii
+import json
 import os
 import re
+import socket
+import struct
 import subprocess
 import threading
 import time
+import uuid
+import zlib
 from pathlib import Path
 
 from ..crash import diagnose_crash
 from ..ely_auth import ensure_authlib_injector
 from ..game_options import write_game_options
-from ..instances import (instance_game_dir, instance_label, instance_mods_dir,
-                         write_instance)
+from ..instances import (backup_instance_worlds, instance_game_dir,
+                         instance_label, instance_mods_dir, parse_java_args,
+                         sync_datapacks_to_worlds, write_instance)
 from ..java_runtime import ensure_java
 from ..loaders import (console_java, neoforge_runtime_missing,
                        repair_neoforge_runtime)
@@ -29,19 +37,215 @@ def quick_play_supported(version_id: str) -> bool:
     return (int(match.group(1)), int(match.group(2))) >= (1, 20)
 
 
-# Play time is reported to the Nexi site during the session, so a crash or a
-# force-close loses at most the last few minutes.
-PLAYTIME_SYNC_MINUTES = 5
+# Play time is persisted locally each minute and profile totals are reconciled
+# with the Nexi site while the launcher is online.
 PLAYTIME_POLL_SECONDS = 2
 PRESENCE_HEARTBEAT_SECONDS = 60
+SERVER_PING_TIMEOUT = 2.0
+SERVER_STATUS_VERSION = 765
+SERVER_ICON_MAX_BYTES = 64 * 1024
+
+
+def _read_varint(data, offset=0):
+    value = 0
+    shift = 0
+    while offset < len(data) and shift < 35:
+        byte = data[offset]
+        offset += 1
+        value |= (byte & 0x7f) << shift
+        if not byte & 0x80:
+            return value, offset
+        shift += 7
+    raise ValueError("Invalid Minecraft VarInt")
+
+
+def _write_varint(value):
+    out = bytearray()
+    value = max(0, int(value))
+    while True:
+        byte = value & 0x7f
+        value >>= 7
+        if value:
+            byte |= 0x80
+        out.append(byte)
+        if not value:
+            return bytes(out)
+
+
+def _normalize_server_icon(encoded):
+    """Accept only small, valid PNG bytes from Minecraft server metadata."""
+    value = str(encoded or "")
+    prefix = "data:image/png;base64,"
+    if value.startswith(prefix):
+        value = value[len(prefix):]
+    if not value or len(value) > SERVER_ICON_MAX_BYTES * 2:
+        return ""
+    try:
+        raw_icon = base64.b64decode(value, validate=True)
+    except (ValueError, binascii.Error):
+        return ""
+    if (len(raw_icon) > SERVER_ICON_MAX_BYTES
+            or not raw_icon.startswith(b"\x89PNG\r\n\x1a\n")):
+        return ""
+    return "data:image/png;base64," + base64.b64encode(raw_icon).decode("ascii")
+
+
+def _server_list_entry(game_dir, host, port):
+    """Read the saved server name and icon from Minecraft's servers.dat."""
+    path = Path(game_dir) / "servers.dat"
+    try:
+        file_data = path.read_bytes()
+        if len(file_data) > 2 * 1024 * 1024:
+            return "", ""
+        if file_data.startswith(b"\x1f\x8b"):
+            decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            raw = decompressor.decompress(file_data, 8 * 1024 * 1024 + 1)
+            if (len(raw) > 8 * 1024 * 1024
+                    or decompressor.unconsumed_tail or not decompressor.eof):
+                return "", ""
+        else:
+            # Newer Minecraft versions may store servers.dat as plain NBT.
+            raw = file_data
+            if len(raw) > 8 * 1024 * 1024:
+                return "", ""
+        offset = 0
+
+        def take(size):
+            nonlocal offset
+            if size < 0 or offset + size > len(raw):
+                raise ValueError("Truncated NBT data")
+            value = raw[offset:offset + size]
+            offset += size
+            return value
+
+        def read_string():
+            size = struct.unpack(">H", take(2))[0]
+            if size > 32767:
+                raise ValueError("Invalid NBT string")
+            return take(size).decode("utf-8")
+
+        def read_payload(tag, depth=0):
+            if depth > 64:
+                raise ValueError("NBT nesting too deep")
+            if tag == 1:
+                return take(1)
+            if tag == 2:
+                return take(2)
+            if tag in (3, 5):
+                return take(4)
+            if tag in (4, 6):
+                return take(8)
+            if tag in (7, 11, 12):
+                count = struct.unpack(">i", take(4))[0]
+                if count < 0 or count > 1000000:
+                    raise ValueError("Invalid NBT array")
+                return take(count * {7: 1, 11: 4, 12: 8}[tag])
+            if tag == 8:
+                return read_string()
+            if tag == 9:
+                child_tag = struct.unpack(">b", take(1))[0]
+                count = struct.unpack(">i", take(4))[0]
+                if count < 0 or count > 100000:
+                    raise ValueError("Invalid NBT list")
+                return [read_payload(child_tag, depth + 1)
+                        for _ in range(count)]
+            if tag == 10:
+                compound = {}
+                while True:
+                    child_tag = struct.unpack(">b", take(1))[0]
+                    if child_tag == 0:
+                        return compound
+                    child_name = read_string()
+                    compound[child_name] = read_payload(child_tag, depth + 1)
+            raise ValueError("Unknown NBT tag")
+
+        root_tag = struct.unpack(">b", take(1))[0]
+        if root_tag != 10:
+            return "", ""
+        read_string()
+        root = read_payload(root_tag)
+        servers = root.get("servers", []) if isinstance(root, dict) else []
+        for entry in servers if isinstance(servers, list) else []:
+            if not isinstance(entry, dict):
+                continue
+            saved_ip = str(entry.get("ip", "")).lower()
+            if saved_ip not in (host.lower(), f"{host}:{port}".lower()):
+                continue
+            name = " ".join(str(entry.get("name", "")).split())[:120]
+            return name, _normalize_server_icon(entry.get("icon", ""))
+    except (OSError, EOFError, ValueError, UnicodeError, struct.error,
+            zlib.error):
+        return "", ""
+    return "", ""
 
 
 def world_for_quick_play(game_dir, world: str) -> str:
-    """A safe saves/ folder name, or "" when it is gone or not a plain name."""
+    """Return a valid local saves/ folder name, or an empty string."""
     name = str(world or "")
     if not name or name in (".", "..") or Path(name).name != name:
         return ""
     return name if (Path(game_dir) / "saves" / name).is_dir() else ""
+
+
+def _server_status(host, port):
+    """Query a Java server for its MOTD and favicon with a short timeout."""
+    host = str(host or "").strip().strip("[]")
+    try:
+        port = int(port or 25565)
+        if not host or not 1 <= port <= 65535:
+            return "", ""
+        with socket.create_connection((host, port), timeout=SERVER_PING_TIMEOUT) as conn:
+            conn.settimeout(SERVER_PING_TIMEOUT)
+            host_bytes = host.encode("utf-8")
+            handshake = (b"\x00" + _write_varint(SERVER_STATUS_VERSION)
+                         + _write_varint(len(host_bytes)) + host_bytes
+                         + struct.pack(">H", port) + b"\x01")
+            packet = _write_varint(len(handshake)) + handshake + b"\x01\x00"
+            conn.sendall(packet)
+            length = 0
+            shift = 0
+            while shift < 35:
+                byte = conn.recv(1)
+                if not byte:
+                    raise OSError("Server closed status connection")
+                value = byte[0]
+                length |= (value & 0x7f) << shift
+                if not value & 0x80:
+                    break
+                shift += 7
+            if not 0 < length <= 1024 * 1024:
+                raise ValueError("Invalid status packet size")
+            payload = bytearray()
+            while len(payload) < length:
+                chunk = conn.recv(min(65536, length - len(payload)))
+                if not chunk:
+                    raise OSError("Incomplete status packet")
+                payload.extend(chunk)
+        packet_id, offset = _read_varint(payload)
+        if packet_id != 0:
+            return "", ""
+        json_length, offset = _read_varint(payload, offset)
+        if json_length > len(payload) - offset:
+            return "", ""
+        status = json.loads(bytes(payload[offset:offset + json_length]).decode("utf-8"))
+        if not isinstance(status, dict):
+            return "", ""
+        description = status.get("description", "")
+        if isinstance(description, dict):
+            parts = [description.get("text", "")]
+            parts.extend(child.get("text", "") for child in description.get("extra", [])
+                         if isinstance(child, dict))
+            description = "".join(str(part) for part in parts)
+        elif isinstance(description, list):
+            description = "".join(
+                str(part.get("text", "")) if isinstance(part, dict) else str(part)
+                for part in description)
+        name = re.sub(r"§.", "", str(description)).strip()
+        name = " ".join(name.split())[:120]
+        return name, _normalize_server_icon(status.get("favicon", ""))
+    except (OSError, EOFError, ValueError, UnicodeError, struct.error,
+            zlib.error):
+        return "", ""
 
 
 class LaunchApi:
@@ -71,61 +275,214 @@ class LaunchApi:
     def _game_running(self):
         return bool(self._running_slugs())
 
-    def _store_playtime(self, slug, seconds):
-        """Add played seconds to the profile so its page can count them."""
+    def _store_playtime(self, slug, seconds, account_id=""):
+        """Persist this profile's lifetime time and per-account increments."""
         seconds = int(seconds)
         if seconds <= 0:
             return
-        stored = False
+        account_id = str(account_id or "")
         with self._lock:
-            for instance in self.instances:
-                if instance.get("_slug") != slug:
-                    continue
-                try:
-                    total = int(instance.get("playtime") or 0)
-                except (TypeError, ValueError):
-                    total = 0
-                instance["playtime"] = max(0, total) + seconds
+            instance = next((item for item in self.instances
+                             if item.get("_slug") == slug), None)
+            if instance is None:
+                return
+            try:
+                total = max(0, int(instance.get("playtime") or 0))
+            except (TypeError, ValueError):
+                total = 0
+            instance["playtime"] = total + seconds
+            by_account = instance.get("playtime_by_account")
+            if account_id:
+                if not isinstance(by_account, dict) or not by_account:
+                    # Existing local time is imported for the first Nexi ID.
+                    by_account = {account_id: total}
+                else:
+                    by_account = dict(by_account)
+                    unassigned = max(0, int(
+                        instance.get("playtime_unassigned") or 0))
+                    by_account[account_id] = max(
+                        0, int(by_account.get(account_id) or 0)) + unassigned
+                    instance["playtime_unassigned"] = 0
+                by_account[account_id] = max(
+                    0, int(by_account.get(account_id) or 0)) + seconds
+                instance["playtime_by_account"] = by_account
+            elif isinstance(by_account, dict):
+                instance["playtime_unassigned"] = max(
+                    0, int(instance.get("playtime_unassigned") or 0)) + seconds
+            write_instance(instance["_root"], instance)
+        self._event("refresh")
+
+    def _sync_profile_playtime(self, slug, account_id="", quiet=True):
+        """Sync one build's cumulative total; duplicate syncs are harmless."""
+        account_id = str(account_id or self._current_site_account_id(slug))
+        if not account_id:
+            return False
+        with self._lock:
+            instance = next((item for item in self.instances
+                             if item.get("_slug") == slug), None)
+            if instance is None:
+                return False
+            try:
+                total = max(0, int(instance.get("playtime") or 0))
+            except (TypeError, ValueError):
+                total = 0
+            by_account = instance.get("playtime_by_account")
+            changed = False
+            if not isinstance(by_account, dict) or not by_account:
+                # Import the existing per-build counter to the current Nexi
+                # account once; future time is attributed by _store_playtime.
+                by_account = {account_id: total}
+                instance["playtime_by_account"] = by_account
+                changed = True
+            else:
+                by_account = dict(by_account)
+                unassigned = max(0, int(
+                    instance.get("playtime_unassigned") or 0))
+                if unassigned:
+                    by_account[account_id] = max(
+                        0, int(by_account.get(account_id) or 0)) + unassigned
+                    instance["playtime_unassigned"] = 0
+                    instance["playtime_by_account"] = by_account
+                    changed = True
+            seconds = max(0, int(by_account.get(account_id) or 0))
+            profile_id = str(instance.get("activity_profile_id") or "")
+            if not profile_id:
+                profile_id = uuid.uuid4().hex
+                instance["activity_profile_id"] = profile_id
+                changed = True
+            if changed:
                 write_instance(instance["_root"], instance)
-                stored = True
-                break
-        if stored:
-            self._event("refresh")
+        try:
+            result = self.nexi_sync_profile_playtime(
+                seconds, profile_id=profile_id, account_id=account_id)
+        except Exception as exc:
+            if not quiet:
+                log.warning("Profile play time sync failed for %r: %s", slug, exc)
+            return False
+        if not result.get("ok") and not quiet:
+            log.info("Profile play time sync deferred for %r: %s",
+                     slug, result.get("error"))
+        return bool(result.get("ok"))
+
+    def _sync_all_profile_playtime(self, quiet=True):
+        """Retry stored totals for every build and site account."""
+        with self._lock:
+            targets = []
+            for instance in self.instances:
+                slug = str(instance.get("_slug") or "")
+                if not slug:
+                    continue
+                by_account = instance.get("playtime_by_account")
+                account_ids = list(str(key) for key in by_account if key) \
+                    if isinstance(by_account, dict) else []
+                preferred = self._current_site_account_id(slug)
+                ordered = ([preferred] if preferred else [])
+                ordered.extend(key for key in account_ids if key != preferred)
+                if not ordered:
+                    continue
+                targets.extend((slug, account_id) for account_id in ordered)
+        for slug, account_id in targets:
+            self._sync_profile_playtime(slug, account_id=account_id,
+                                        quiet=quiet)
 
     def _track_playtime(self, process, slug):
-        """While the game runs, send played minutes and presence to the site."""
+        """Track locally and retry site sync regardless of browser presence."""
         started = time.monotonic()
-        sent = 0
         stored = 0
         last_presence = started
-        presence_warned = not self._sync_presence(True, slug)
+        site_account_id = self._current_site_account_id(slug)
+        presence_warned = not self._sync_presence(True, slug,
+                                                  account_id=site_account_id)
+        self._sync_profile_playtime(slug, account_id=site_account_id)
         while process.poll() is None:
             time.sleep(PLAYTIME_POLL_SECONDS)
             now = time.monotonic()
             if now - last_presence >= PRESENCE_HEARTBEAT_SECONDS:
                 last_presence = now
-                if not self._sync_presence(True, slug, quiet=presence_warned):
+                if not self._sync_presence(True, slug, quiet=presence_warned,
+                                           account_id=site_account_id):
                     presence_warned = True
             elapsed = int(now - started)
-            # The page counter updates once a minute instead of on every poll.
             if elapsed - stored >= 60:
-                self._store_playtime(slug, elapsed - stored)
+                self._store_playtime(slug, elapsed - stored,
+                                     account_id=site_account_id)
                 stored = elapsed
-            played = elapsed // 60
-            if played - sent >= PLAYTIME_SYNC_MINUTES:
-                self._sync_playtime(played - sent, slug)
-                sent = played
+                self._sync_profile_playtime(slug, account_id=site_account_id)
         elapsed = int(time.monotonic() - started)
         if elapsed > stored:
-            self._store_playtime(slug, elapsed - stored)
-        played = elapsed // 60
-        if played > sent:
-            self._sync_playtime(played - sent, slug)
-        self._sync_presence(False, slug, quiet=True)
+            self._store_playtime(slug, elapsed - stored,
+                                 account_id=site_account_id)
+        self._sync_profile_playtime(slug, account_id=site_account_id)
+        self._sync_presence(False, slug, quiet=True,
+                            account_id=site_account_id)
 
-    def _sync_presence(self, online, slug, quiet=False):
+    def _track_server_history(self, process, slug, account_id=""):
+        """Read multiplayer connection entries and sync server addresses."""
+        site_account_id = str(account_id or self._current_site_account_id(slug))
+        if not site_account_id:
+            return
+        instance = self._instance_for(slug)
+        if instance is None:
+            return
+        log_path = instance_game_dir(instance["_root"]) / "logs" / "latest.log"
+        offset = 0
+        while process.poll() is None:
+            try:
+                size = log_path.stat().st_size
+                if size < offset:
+                    offset = 0
+                with log_path.open("r", encoding="utf-8",
+                                   errors="replace") as game_log:
+                    game_log.seek(offset)
+                    chunk = game_log.read()
+                    offset = game_log.tell()
+                for line in chunk.splitlines():
+                    match = re.search(
+                        r"\bConnecting to\s+(\[[^\]\s]+\]|"
+                        r"[A-Za-z0-9._-]+)(?:\s*:\s*(\d{1,5}))?"
+                        r"(?:\s*,\s*(\d{1,5}))?", line, re.IGNORECASE)
+                    if not match:
+                        continue
+                    host = match.group(1).strip().lower()
+                    if host.startswith("[") and host.endswith("]"):
+                        host = host[1:-1]
+                    port = match.group(2) or match.group(3)
+                    if port and not 1 <= int(port) <= 65535:
+                        continue
+                    address_host = f"[{host}]" if ":" in host else host
+                    address = f"{address_host}:{port}" if port else address_host
+                    saved_name, saved_icon = _server_list_entry(
+                        instance_game_dir(instance["_root"]), host,
+                        int(port or 25565))
+                    status_name, status_icon = _server_status(
+                        host, int(port or 25565))
+                    result = self.nexi_send_server_activity(
+                        address, account_id=account_id,
+                        name=saved_name or status_name,
+                        icon=saved_icon or status_icon)
+                    if not result.get("ok"):
+                        log.debug("Server activity sync deferred: %s",
+                                  result.get("error"))
+            except (OSError, ValueError):
+                pass
+            time.sleep(2)
+
+    def _current_site_account_id(self, slug=""):
+        with self._lock:
+            instance = next((item for item in self.instances
+                             if item.get("_slug") == slug), None)
+            account = self._account_by_id((instance or {}).get("account", ""))
+            if account is None or account.get("type") != "nexi":
+                account = self._active_account()
+            if account is None or account.get("type") != "nexi":
+                account = next((item for item in self._accounts
+                                if item.get("type") == "nexi"), None)
+            return str((account or {}).get("site_id")
+                       or (account or {}).get("id") or "")
+
+    def _sync_presence(self, online, slug, quiet=False, account_id=""):
         try:
-            result = self.nexi_send_presence(online)
+            result = self.nexi_send_presence(online, account_id=account_id)
         except Exception as exc:
             if not quiet:
                 log.warning("Presence update failed: %s", exc)
@@ -136,18 +493,6 @@ class LaunchApi:
                          result.get("error"))
             return False
         return True
-
-    def _sync_playtime(self, minutes, slug):
-        if minutes <= 0:
-            return
-        try:
-            result = self.nexi_send_playtime(minutes)
-        except Exception as exc:
-            log.warning("Play time sync failed: %s", exc)
-            return
-        if not result.get("ok"):
-            log.info("Play time not synced for %r: %s", slug,
-                     result.get("error"))
 
     def _kill_game(self, process):
         try:
@@ -459,9 +804,27 @@ class LaunchApi:
                 raise RuntimeError(f"Java is not available: {exc}") from exc
             game_dir = instance_game_dir(instance["_root"])
             game_dir.mkdir(parents=True, exist_ok=True)
-            # Per-profile defaults (GUI scale, FOV, …) go into options.txt
-            # before the game starts; other options are left untouched.
-            if isinstance(instance.get("game_defaults"), dict):
+            if instance.get("auto_backup"):
+                try:
+                    self._game_line("Auto-backing up worlds…")
+                    result = backup_instance_worlds(instance["_root"])
+                    self._game_line(
+                        f"Backup created: {result['path'].name}")
+                except Exception as exc:
+                    # A missing or empty saves folder is not worth blocking
+                    # the launch over.
+                    self._game_line(f"Backup skipped: {exc}")
+            # Sync datapacks to all worlds before launch so new worlds get them.
+            try:
+                sync_datapacks_to_worlds(instance["_root"])
+            except Exception:
+                pass
+            # Per-profile defaults are written before launch only when the
+            # profile has automatic application enabled. Legacy profiles keep
+            # the previous behaviour because the option defaults to True.
+            defaults = instance.get("game_defaults")
+            if (isinstance(defaults, dict)
+                    and defaults.get("apply_on_launch") is not False):
                 try:
                     write_game_options(game_dir, instance["game_defaults"])
                     self._game_line(
@@ -482,6 +845,12 @@ class LaunchApi:
                     self._game_line(
                         "This version cannot open a world directly — "
                         "starting the main menu.")
+            try:
+                java_args = parse_java_args(instance.get("java_args"))
+            except ValueError:
+                java_args = []
+            if java_args:
+                self._game_line("Java arguments: " + " ".join(java_args))
             profile_id = version.get("id") or Path(meta).stem
             if neoforge_runtime_missing(profile_id):
                 # NeoForge's universal/client/srg jars are not in the version
@@ -502,7 +871,7 @@ class LaunchApi:
                         f"Could not rebuild the NeoForge files: {exc}") from exc
             command, missing = build_command(
                 version, meta, player, int(self.ram), game_dir, auth=auth,
-                extra_args=extra_args)
+                extra_args=extra_args, java_args=java_args)
             if missing:
                 # Loader installs can leave a profile whose version JSON lists
                 # libraries that never arrived (an interrupted installer, a
@@ -514,7 +883,7 @@ class LaunchApi:
                 fetch_missing_libraries(version, meta, self._game_line)
                 command, missing = build_command(
                     version, meta, player, int(self.ram), game_dir, auth=auth,
-                    extra_args=extra_args)
+                    extra_args=extra_args, java_args=java_args)
             if missing:
                 shown = ", ".join(missing[:3])
                 extra = "" if len(missing) <= 3 \
@@ -551,6 +920,9 @@ class LaunchApi:
         threading.Thread(target=self._watch_game, args=(process, slug),
                          daemon=True).start()
         threading.Thread(target=self._track_playtime, args=(process, slug),
+                         daemon=True).start()
+        threading.Thread(target=self._track_server_history,
+                         args=(process, slug, self._current_site_account_id(slug)),
                          daemon=True).start()
         self._launching.discard(slug)
         message = f'{instance.get("name", "Minecraft")} is running.'

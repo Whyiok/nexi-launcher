@@ -147,14 +147,9 @@ class ZapretApi:
                 continue
             if host not in domains:
                 domains.append(host)
-        if self.busy:
-            return {"ok": False,
-                    "error": "Another task is already running."}
-        self.busy = "zapret"
         self._cancel_event = threading.Event()
         cancel = self._cancel_event
         log_stream = self._stream_log("zapret")
-        self._event("busy", task="zapret", on=True)
         self._status("zapret", "Looking for zapret…")
         try:
             status = detect_install(self._zapret_path)
@@ -249,18 +244,11 @@ class ZapretApi:
             log_stream("ERROR: " + str(exc))
             return {"ok": False, "error": message}
         finally:
-            self.busy = ""
             self._cancel_event = None
-            self._event("busy", task="zapret", on=False)
             self._progress(0, 0)
 
     def zapret_stop(self):
-        if self.busy:
-            return {"ok": False,
-                    "error": "Another task is already running."}
-        self.busy = "zapret"
         log_stream = self._stream_log("zapret")
-        self._event("busy", task="zapret", on=True)
         self._status("zapret", "Stopping the bypass…")
         try:
             status = detect_install(self._zapret_path)
@@ -294,8 +282,6 @@ class ZapretApi:
             log_stream("ERROR: " + str(exc))
             return {"ok": False, "error": message}
         finally:
-            self.busy = ""
-            self._event("busy", task="zapret", on=False)
             self._progress(0, 0)
 
     def zapret_open(self, kind="folder"):

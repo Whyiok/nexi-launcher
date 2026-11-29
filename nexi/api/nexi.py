@@ -20,6 +20,17 @@ NEXI_TIMEOUT = 20
 NEXI_BROWSER_TIMEOUT = 180
 PRESENCE_HEARTBEAT_SECONDS = 60
 
+# Groundwork for the future: the single Python-side switch for all Nexi site
+# traffic (sign-in, friends, clans, shared builds, presence). The launcher UI
+# has its own switch, SITE_MODULE_ENABLED in webui/js/site-module.js; keeping
+# both off turns the site integration off completely while the rest of the
+# launcher keeps working locally.
+NEXI_SITE_ENABLED = False
+
+
+def nexi_site_enabled():
+    return NEXI_SITE_ENABLED is True
+
 
 class _NexiLoginServer(http.server.ThreadingHTTPServer):
     allow_reuse_address = True
@@ -97,6 +108,8 @@ class NexiApi:
 
     def _nexi_call(self, path, payload=None, token="", method=""):
         """Call the Nexi site; returns ``(ok, data)`` with parsed JSON."""
+        if not nexi_site_enabled():
+            return False, {"error": "The Nexi site integration is disabled."}
         base = str(getattr(self, "nexi_base_url", "") or "").strip().rstrip("/")
         if not base:
             return False, {"error": "Set the Nexi site address first."}
@@ -177,16 +190,28 @@ class NexiApi:
             "mc": mc,
         }
 
-    def _nexi_token_account(self):
-        """The Nexi account to talk to: active one, else the first one."""
+    def _nexi_token_account(self, account_id=""):
+        """Resolve the requested Nexi account, or the active one by default."""
         with self._lock:
-            account = self._active_account()
-            if account is None or account.get("type") != "nexi":
-                account = next((item for item in self._accounts
-                                if item.get("type") == "nexi"), None)
+            if account_id:
+                account = self._account_by_id(account_id)
+                if account is None:
+                    account = next((item for item in self._accounts
+                                    if item.get("type") == "nexi"
+                                    and str(item.get("site_id") or "")
+                                    == str(account_id)), None)
+                if account is not None and account.get("type") != "nexi":
+                    account = None
+            else:
+                account = self._active_account()
+                if account is None or account.get("type") != "nexi":
+                    account = next((item for item in self._accounts
+                                    if item.get("type") == "nexi"), None)
             token = str((account or {}).get("token") or "")
         if account is None:
-            return None, "", "Sign in with your Nexi account first."
+            return None, "", ("The Nexi account for this saved activity is "
+                               "no longer available." if account_id else
+                               "Sign in with your Nexi account first.")
         if not token:
             return account, "", ("This Nexi account has no saved token — "
                                  "sign in again.")
@@ -489,9 +514,9 @@ class NexiApi:
             return {"ok": False, "error": "The Nexi site is not running."}
         return {"ok": True, "url": url}
 
-    def nexi_send_presence(self, online=True):
+    def nexi_send_presence(self, online=True, account_id=""):
         """Tell the site whether the player is currently in the game."""
-        account, token, error = self._nexi_token_account()
+        account, token, error = self._nexi_token_account(account_id)
         if account is None or not token:
             return {"ok": False, "error": error}
         ok, data = self._nexi_call(
@@ -502,31 +527,86 @@ class NexiApi:
         return {"ok": True, "online": bool(data.get("online"))}
 
     def _nexi_presence_heartbeat(self):
-        """Keep the "launcher open" status fresh while signed in."""
+        """Keep launcher presence fresh and reconcile stored build totals."""
+        if not nexi_site_enabled():
+            return
         while not self._nexi_presence_stop.is_set():
             try:
                 account, token, _ = self._nexi_token_account()
                 if account is not None and token:
                     self._nexi_call(
                         "/api/nexi/presence", {"launcher": True}, token=token)
+                self._sync_all_profile_playtime(quiet=True)
             except Exception:
-                log.debug("Nexi presence heartbeat failed", exc_info=True)
+                log.debug("Nexi presence/activity heartbeat failed",
+                          exc_info=True)
             if self._nexi_presence_stop.wait(PRESENCE_HEARTBEAT_SECONDS):
                 break
 
-    def nexi_send_playtime(self, minutes):
-        """Send a chunk of played minutes to the Nexi profile on the site."""
+    def nexi_sync_profile_playtime(self, seconds, profile_id, account_id=""):
+        """Reconcile a build's cumulative local playtime with the site."""
+        try:
+            seconds = max(0, int(seconds))
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Invalid play time."}
+        profile_id = str(profile_id or "").strip()
+        if not profile_id or len(profile_id) > 64:
+            return {"ok": False, "error": "Invalid profile id."}
+        if seconds <= 0:
+            return {"ok": True, "skipped": True}
+        account, token, error = self._nexi_token_account(account_id)
+        if account is None or not token:
+            return {"ok": False, "error": error}
+        ok, data = self._nexi_call(
+            "/api/nexi/activity/profile",
+            {"profile_id": profile_id, "seconds": seconds}, token=token)
+        if not ok:
+            return {"ok": False,
+                    "error": data.get("error") or "Could not sync play time."}
+        log.info("Profile play time synced: %s -> %d min (site total %s min)",
+                 profile_id, seconds // 60, data.get("minutes"))
+        return {"ok": True, "minutes": data.get("minutes"),
+                "hours": data.get("hours")}
+
+    def nexi_send_server_activity(self, address, account_id="", name="", icon=""):
+        """Record a server the player joined, without sending credentials."""
+        address = str(address or "").strip()
+        if (not address or len(address) > 255 or any(
+                char.isspace() or ord(char) < 33 for char in address)):
+            return {"ok": False, "error": "Invalid server address."}
+        name = str(name or "").strip()[:120]
+        icon = str(icon or "")
+        if len(icon) > 90 * 1024 or not icon.startswith("data:image/png;base64,"):
+            icon = ""
+        elif len(icon.split(",", 1)[1]) > 88 * 1024:
+            icon = ""
+        account, token, error = self._nexi_token_account(account_id)
+        if account is None or not token:
+            return {"ok": False, "error": error}
+        ok, data = self._nexi_call(
+            "/api/nexi/activity/servers",
+            {"address": address, "name": name, "icon": icon}, token=token)
+        if not ok:
+            return {"ok": False,
+                    "error": data.get("error") or "Could not sync server history."}
+        return {"ok": True, "servers": data.get("servers")}
+
+    def nexi_send_playtime(self, minutes, batch_id="", account_id=""):
+        """Send an idempotent chunk of played minutes to the Nexi site."""
         try:
             minutes = int(minutes)
         except (TypeError, ValueError):
             return {"ok": False, "error": "Invalid play time."}
         if minutes <= 0:
             return {"ok": True, "skipped": True}
-        account, token, error = self._nexi_token_account()
+        account, token, error = self._nexi_token_account(account_id)
         if account is None or not token:
             return {"ok": False, "error": error}
+        payload = {"minutes": minutes}
+        if batch_id:
+            payload["batch_id"] = str(batch_id)
         ok, data = self._nexi_call(
-            "/api/nexi/activity", {"minutes": minutes}, token=token)
+            "/api/nexi/activity", payload, token=token)
         if not ok:
             return {"ok": False,
                     "error": data.get("error") or "Could not sync play time."}

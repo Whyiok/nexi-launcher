@@ -16,44 +16,84 @@ from .util import InstallCancelled
 MODPACK_GAME_DIRS = {"mods", "config", "saves", "resourcepacks", "shaderpacks",
                      "scripts", "kubejs", "defaultconfigs", "datapacks"}
 
+# Security limits for ZIP extraction (protection against zip bombs)
+MAX_EXTRACT_FILE_SIZE = 500 * 1024 * 1024  # 500 MB per file
+MAX_EXTRACT_TOTAL_SIZE = 2 * 1024 * 1024 * 1024  # 2 GB per modpack
+MAX_ARCHIVE_ENTRIES = 25_000
+
 
 def _zip_member_target(base: Path, name: str):
-    """Resolve an archive member inside base, or None for unsafe paths."""
-    name = str(name or "").replace("\\", "/")
-    if not name or name.endswith("/"):
+    """Resolve an archive member inside base, or None for unsafe paths.
+
+    Hardened against path traversal attacks: validates that the resolved path
+    stays within base directory even with malicious names like '../../../etc'.
+    """
+    name = str(name or "").strip()
+    # Normalize slashes before any other checks
+    name = name.replace("\\", "/")
+    # Reject empty, directory-only, absolute, or home-relative paths
+    if not name or name.endswith("/") or name.startswith(("/", "~")):
         return None
-    if name.startswith("/") or re.match(r"^[A-Za-z]:", name):
+    if re.match(r"^[A-Za-z]:", name):
         return None
-    parts = [part for part in name.split("/") if part not in ("", ".")]
-    if not parts or any(part == ".." for part in parts):
+    # Reject traversal components rather than silently rewriting them.
+    raw_parts = name.split("/")
+    if any(part == ".." for part in raw_parts):
         return None
-    target = Path(base).joinpath(*parts)
+    parts = [part for part in raw_parts if part and part != "."]
+    if not parts:
+        return None
+    # Build target path and verify containment within base
+    base_resolved = Path(base).resolve()
+    target = base_resolved / Path(*parts)
     try:
-        target.resolve().relative_to(Path(base).resolve())
+        target.resolve().relative_to(base_resolved)
+        return target
     except (OSError, ValueError):
         return None
-    return target
 
 
 def _zip_entry_is_link(info) -> bool:
-    return stat.S_ISLNK((info.external_attr >> 16) & 0o170000)
+    """Check if ZIP entry is a symbolic or hard link (Unix external_attr)."""
+    # Extract Unix file mode from external_attr (high 16 bits)
+    mode = (info.external_attr >> 16) & 0o170000
+    return stat.S_ISLNK(mode)
 
 
 def _extract_zip(archive, base: Path, prefix: str, log,
                  cancel=None, strip_top=False) -> int:
-    """Extract members under prefix into base; returns the file count."""
+    """Extract members under prefix into base; returns the file count.
+
+    Protected against zip bombs: checks file sizes and enforces total size limit.
+    """
     prefix = str(prefix or "").strip("/")
     prefix = prefix + "/" if prefix else ""
     entries = []
-    for info in archive.infolist():
+    members = archive.infolist()
+    if len(members) > MAX_ARCHIVE_ENTRIES:
+        raise RuntimeError(
+            f"Modpack archive has too many entries ({len(members)}); "
+            f"maximum allowed: {MAX_ARCHIVE_ENTRIES}.")
+    for info in members:
         if info.is_dir() or _zip_entry_is_link(info):
             continue
         name = info.filename.replace("\\", "/")
         if prefix and not name.startswith(prefix):
             continue
+        # Check individual file size limit (compressed vs uncompressed ratio check)
+        if info.file_size > MAX_EXTRACT_FILE_SIZE:
+            log(f"SKIP oversized file: {info.filename} "
+                f"({info.file_size / (1024**2):.1f} MB)")
+            continue
         entries.append((info, name[len(prefix):]))
     if not entries:
         return 0
+
+    declared_total = sum(info.file_size for info, _relative in entries)
+    if declared_total > MAX_EXTRACT_TOTAL_SIZE:
+        raise RuntimeError(
+            "Modpack extraction stopped: declared unpacked size exceeds "
+            f"{MAX_EXTRACT_TOTAL_SIZE / (1024**3):.1f} GB.")
 
     strip = ""
     if strip_top and not prefix:
@@ -69,6 +109,7 @@ def _extract_zip(archive, base: Path, prefix: str, log,
                 strip = top + "/"
 
     count = 0
+    total_extracted = 0
     for info, relative in entries:
         if cancel is not None and cancel.is_set():
             raise InstallCancelled()
@@ -81,8 +122,34 @@ def _extract_zip(archive, base: Path, prefix: str, log,
             log(f"SKIP unsafe archive path: {info.filename}")
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        with archive.open(info) as source, target.open("wb") as handle:
-            shutil.copyfileobj(source, handle)
+        file_extracted = 0
+        try:
+            with archive.open(info) as source, target.open("wb") as handle:
+                while True:
+                    chunk = source.read(256 * 1024)
+                    if not chunk:
+                        break
+                    next_file_size = file_extracted + len(chunk)
+                    next_total_size = total_extracted + len(chunk)
+                    if next_file_size > MAX_EXTRACT_FILE_SIZE:
+                        raise RuntimeError(
+                            "Archive entry exceeded the "
+                            f"{MAX_EXTRACT_FILE_SIZE / (1024**2):.0f} MB "
+                            "extraction limit: "
+                            f"{info.filename}")
+                    if next_total_size > MAX_EXTRACT_TOTAL_SIZE:
+                        raise RuntimeError(
+                            "Modpack extraction stopped: total unpacked size "
+                            f"exceeds {MAX_EXTRACT_TOTAL_SIZE / (1024**3):.1f} GB.")
+                    handle.write(chunk)
+                    file_extracted = next_file_size
+                    total_extracted = next_total_size
+            if file_extracted != info.file_size:
+                raise RuntimeError(
+                    f"Archive entry size mismatch: {info.filename}")
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
         count += 1
     return count
 

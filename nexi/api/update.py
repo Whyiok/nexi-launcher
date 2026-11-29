@@ -39,9 +39,6 @@ class UpdateApi:
 
     def update_install(self):
         """Download and apply the newest release, then restart the launcher."""
-        if self.busy:
-            return {"ok": False,
-                    "error": "Another task is already running."}
         ok, reason = can_replace_running_exe()
         if not ok:
             return {"ok": False, "error": reason}

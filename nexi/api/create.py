@@ -76,8 +76,6 @@ class CreateApi:
         version_id = str(version_id or "").strip()
         if not version_id:
             return {"ok": False, "error": "Select a Minecraft version first."}
-        if self.busy:
-            return {"ok": False, "error": "Another task is already running."}
         name = str(name or "").strip() or version_id
         loader_key = loader_key or None
         label = LOADER_LABELS.get(loader_key, "")
@@ -190,8 +188,6 @@ class CreateApi:
         instance = self.active_instance()
         if instance is None:
             return {"ok": False, "error": "Select a profile first."}
-        if self.busy:
-            return {"ok": False, "error": "Another task is already running."}
         if self._instance_running(instance["_slug"]):
             return {"ok": False, "error": "Close the game before editing the profile."}
         version_id = str(version_id or "").strip()
@@ -321,8 +317,6 @@ class CreateApi:
         instance = self.active_instance()
         if instance is None:
             return {"ok": False, "error": "Select a profile first."}
-        if self.busy:
-            return {"ok": False, "error": "Another task is already running."}
         try:
             copy = duplicate_instance(instance["_root"])
         except Exception as exc:
@@ -340,8 +334,6 @@ class CreateApi:
         instance = self.active_instance()
         if instance is None:
             return {"ok": False, "error": "Select a profile first."}
-        if self.busy:
-            return {"ok": False, "error": "Another task is already running."}
         if self._instance_running(instance["_slug"]):
             return {"ok": False, "error": "Close the game before verifying files."}
         version = str(instance.get("version") or "")
@@ -381,8 +373,6 @@ class CreateApi:
         instance = self.active_instance()
         if instance is None:
             return {"ok": False, "error": "Select a profile first."}
-        if self.busy:
-            return {"ok": False, "error": "Another task is already running."}
         if self._instance_running(instance["_slug"]):
             return {"ok": False,
                     "error": "Close the game before backing up its worlds."}
@@ -543,8 +533,6 @@ class CreateApi:
 
     def import_launcher_instance(self, path, source):
         """Import a chosen local instance listed by discover_launcher_instances."""
-        if self.busy:
-            return {"ok": False, "error": "Another task is already running."}
         if source not in ("modrinth", "prism"):
             return {"ok": False, "error": "Unknown launcher source."}
         try:
@@ -804,8 +792,6 @@ class CreateApi:
             return {"ok": False, "error": f"Could not open the folder picker: {exc}"}
         if not picked:
             return {"ok": False, "cancelled": True}
-        if self.busy:
-            return {"ok": False, "error": "Another task is already running."}
         return self._import_launcher_instance_folder(Path(picked), "modrinth")
 
     def pick_prism_instance(self):
@@ -818,8 +804,6 @@ class CreateApi:
             return {"ok": False, "error": f"Could not open the folder picker: {exc}"}
         if not picked:
             return {"ok": False, "cancelled": True}
-        if self.busy:
-            return {"ok": False, "error": "Another task is already running."}
         return self._import_launcher_instance_folder(Path(picked), "prism")
 
     def pick_modpack(self):
@@ -843,8 +827,6 @@ class CreateApi:
     def import_modpack(self, path, version_id=None, loader_key=None,
                        loader_version=None, icon_url=None):
         """Create a profile from a Modrinth .mrpack or a zipped pack."""
-        if self.busy:
-            return {"ok": False, "error": "Another task is already running."}
         source = Path(str(path or "").strip().strip('"'))
         if not source.is_file():
             return {"ok": False, "error": "The selected archive was not found."}
@@ -932,11 +914,25 @@ class CreateApi:
                 base = str(dependencies.get("minecraft") or "").strip()
                 pack_loader, pack_loader_version = _modpack_loader(dependencies)
                 name = str(index.get("name") or source.stem)
+
+                # SECURITY: Limit number of files in modpack to prevent DoS
+                files = index.get("files") or []
+                if not isinstance(files, list) or len(files) > 5000:
+                    return {"ok": False,
+                            "error": "Modrinth pack has an invalid or excessive "
+                                   "file list (maximum 5000)."}
             elif manifest is not None:
                 minecraft = manifest.get("minecraft") or {}
                 base = str(minecraft.get("version") or "").strip()
                 pack_loader, pack_loader_version = _curseforge_loader(manifest)
                 name = str(manifest.get("name") or source.stem)
+
+                # SECURITY: Limit number of files in modpack to prevent DoS
+                files = manifest.get("files") or []
+                if not isinstance(files, list) or len(files) > 5000:
+                    return {"ok": False,
+                            "error": "CurseForge pack has an invalid or excessive "
+                                   "file list (maximum 5000)."}
             else:
                 base = str(version_id or "").strip()
                 pack_loader = str(loader_key or "")

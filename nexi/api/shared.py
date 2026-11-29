@@ -833,8 +833,6 @@ class SharedApi:
         if not token:
             return {"ok": False, "signed_in": account is not None,
                     "error": error or "Sign in to Nexi first."}
-        if self.busy:
-            return {"ok": False, "error": "Another task is already running."}
         link = self._shared_link(instance)
         if link and not link.get("owner"):
             return {"ok": False,
@@ -1004,8 +1002,6 @@ class SharedApi:
                 return {"ok": False,
                         "error": ("This shared build is already in "
                                   f'"{instance.get("name")}".')}
-        if self.busy:
-            return {"ok": False, "error": "Another task is already running."}
         ok, data = self._nexi_call(f"/api/nexi/builds/{build_id}",
                                    token=token)
         if not ok:
@@ -1082,8 +1078,6 @@ class SharedApi:
         if not token:
             return {"ok": False, "signed_in": account is not None,
                     "error": error or "Sign in to Nexi first."}
-        if self.busy:
-            return {"ok": False, "error": "Another task is already running."}
         self.busy = "shared"
         self._event("busy", task="shared", on=True)
         try:
@@ -1141,8 +1135,6 @@ class SharedApi:
         account, token, error = self._nexi_token_account()
         if not token:
             return {"ok": True, "signed_in": False, "changed": 0}
-        if self.busy:
-            return {"ok": True, "signed_in": True, "skipped": True}
         pending = []
         for instance in list(self.instances):
             link = self._shared_link(instance)

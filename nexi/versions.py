@@ -351,7 +351,7 @@ def prepare_legacy_assets(version: dict, game_dir: Path) -> Path:
 
 def build_command(version: dict, meta: Path, player: str, ram_gb: int,
                   game_dir: Path = None, auth: dict = None,
-                  extra_args=None):
+                  extra_args=None, java_args=None):
     version_id = version.get("id", Path(meta).stem)
     jars, missing = collect_classpath(version)
     client = client_jar(version, meta)
@@ -398,6 +398,9 @@ def build_command(version: dict, meta: Path, player: str, ram_gb: int,
         })
 
     command = [java_executable(version), f"-Xmx{ram_gb}G", f"-Xms{ram_gb}G"]
+    # Per-profile JVM arguments sit after the memory flags and before the
+    # arguments the version JSON itself requires.
+    command += [str(arg) for arg in (java_args or [])]
     if auth and auth.get("authlib"):
         # Redirects the game's session/skin servers to Ely.by.
         command.append(f"-javaagent:{auth['authlib']}={ELY_JAVA_AGENT}")

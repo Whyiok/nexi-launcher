@@ -43,9 +43,10 @@ and the Microsoft Edge WebView2 Runtime are required (Windows 11 includes it).
   per-profile browser state, installed mod names and icons resolved from
   Modrinth or straight from the jar files (works offline). Mod updates live in
   the profile pane, not in the browser.
-- **Resource packs, shaders and modpacks**: packs work on vanilla profiles;
-  mods require a loader. Modpacks have their own page in the top bar, and
-  `.mrpack`, CurseForge `.zip` and plain archives can be imported as new
+- **Resource packs, shaders, datapacks and modpacks**: packs work on vanilla
+  profiles; mods require a loader. Profile datapacks are copied into current
+  worlds and synced before launch. Modpacks have their own page in the top bar,
+  and `.mrpack`, CurseForge `.zip` and plain archives can be imported as new
   profiles.
 - **Accounts**: Microsoft (device-code OAuth), Ely.by (Yggdrasil password or
   OAuth2 + PKCE) and offline accounts, kept as a list you can reorder and
@@ -53,7 +54,8 @@ and the Microsoft Edge WebView2 Runtime are required (Windows 11 includes it).
   settings; profiles left on the default use the active account.
 - **Automatic Java**: the Mojang runtime matching the selected version is
   reused or downloaded on demand.
-- **Profile tools**: duplicate, worlds backup, file verification, custom icon,
+- **Profile tools**: duplicate, automatic and manual world backups, file
+  verification, custom icon, JVM arguments, mod compatibility/conflict checks,
   a live Minecraft log viewer (`logs/latest.log` of the selected profile),
   worlds and screenshots panes, Play / Stop / Restart. The screenshots pane
   shows live thumbnails, refreshes itself while it is open, previews a
