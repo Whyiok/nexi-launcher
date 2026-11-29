@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#030405">
-  <meta name="description" content="NEXI Launcher ? Minecraft-???????, ????, ??????? ? ?????????? ? ????? ?????. ?????? ????????? ??? Windows.">
+  <meta name="description" content="NEXI Launcher для Minecraft: отдельные профили, моды, шейдеры и загрузчики в одном месте. Бесплатно для Windows.">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="NEXI Launcher ? Minecraft ??? ?????? ?????">
-  <meta property="og:description" content="???????, ????, ??????? ? ?????????? ? ? ????? ?????? ????????.">
+  <meta property="og:title" content="NEXI Launcher — скачать">
+  <meta property="og:description" content="NEXI Launcher для Minecraft: отдельные профили, моды, шейдеры и загрузчики в одном месте. Бесплатно для Windows.">
   <meta property="og:image" content="https://whyiok.github.io/nexi-launcher/nexi_logo.png">
   <meta property="og:url" content="https://whyiok.github.io/nexi-launcher/">
   <meta name="twitter:card" content="summary">
@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;600;700&display=swap" rel="stylesheet">
-  <title>NEXI Launcher ? ???????</title>
+  <title>NEXI Launcher — скачать</title>
   <style>
 
 :root {
@@ -75,8 +75,10 @@ a { color: inherit; }
 @media (max-width: 640px) { .page { width: min(1240px, calc(100% - 24px)); padding-top: 18px; } }
 
 
-/* Extracted launcher-specific styles; no site shell or shared layout CSS. */
+/* Standalone launcher page styles. */
 .launcher-page {
+    position: relative;
+    z-index: 1;
     padding-bottom: 76px;
 }
 
@@ -84,7 +86,7 @@ a { color: inherit; }
 .lp-dots {
     position: fixed;
     inset: 0;
-    z-index: -1;
+    z-index: 0;
     display: block;
     width: 100%;
     height: 100%;
@@ -2790,10 +2792,7 @@ a { color: inherit; }
                 <span class="lp-title-grad">Без лишней возни.</span>
             </h2>
 
-            <p class="lp-lead">
-                Профили, моды, шейдеры и загрузчики — в одном лёгком лаунчере.
-                Установка в один клик, автоматическая Java и вход через Nexi ID.
-            </p>
+            <p class="lp-lead">Профили, моды, шейдеры и загрузчики — в одном лёгком лаунчере. Установка в один клик, автоматическая Java, моды и датапаки.</p>
 
             <div class="lp-actions">
                 <a class="btn btn-primary lp-download" href="https://github.com/Whyiok/nexi-launcher/releases/latest/download/NexiLauncher-Setup.exe">
@@ -2903,11 +2902,11 @@ a { color: inherit; }
             <span>Профили</span><i></i><span>Моды</span><i></i><span>Шейдеры</span><i></i>
             <span>Ресурспаки</span><i></i><span>Fabric</span><i></i><span>Forge</span><i></i>
             <span>NeoForge</span><i></i><span>Quilt</span><i></i><span>Java</span><i></i>
-            <span>Скины</span><i></i><span>Друзья</span><i></i><span>Сборки</span><i></i>
+            <span>Скины</span><i></i><span>Датапаки</span><i></i><span>Резервные копии</span><i></i>
             <span>Профили</span><i></i><span>Моды</span><i></i><span>Шейдеры</span><i></i>
             <span>Ресурспаки</span><i></i><span>Fabric</span><i></i><span>Forge</span><i></i>
             <span>NeoForge</span><i></i><span>Quilt</span><i></i><span>Java</span><i></i>
-            <span>Скины</span><i></i><span>Друзья</span><i></i><span>Сборки</span><i></i>
+            <span>Скины</span><i></i><span>Датапаки</span><i></i><span>Резервные копии</span><i></i>
         </div>
     </div>
 
@@ -2985,8 +2984,8 @@ a { color: inherit; }
                         <path d="M16 5.5a3 3 0 0 1 0 5.8M17.5 20a5.5 5.5 0 0 0-2.2-4.4" />
                     </svg>
                 </span>
-                <h3>Nexi ID и друзья</h3>
-                <p>Вход через сайт в пару кликов, список друзей и статусы «в игре» — без сторонних аккаунтов.</p>
+                <h3>Аккаунты Microsoft и Ely.by</h3>
+                <p>Войдите в игровой аккаунт или играйте с локальным ником.</p>
                 <span class="lp-feature-glow" aria-hidden="true"></span>
             </article>
 
@@ -2998,122 +2997,10 @@ a { color: inherit; }
                         <path d="M20 4v7h-7" />
                     </svg>
                 </span>
-                <h3>Общие сборки и обновления</h3>
-                <p>Поделитесь сборкой с друзьями и получайте обновления файлов автоматически. Без архивов в чатах.</p>
+                <h3>Датапаки и миры</h3>
+                <p>Управляйте датапаками и мирами в каждом профиле.</p>
                 <span class="lp-feature-glow" aria-hidden="true"></span>
             </article>
-        </div>
-    </section>
-
-    <!-- ---------------------------------------------------------- Nexi ID -->
-    <section class="lp-section" aria-labelledby="lp-nexid-title">
-        <div class="lp-nexid lp-reveal">
-            <span class="lp-nexid-glow" aria-hidden="true"></span>
-
-            <div class="lp-nexid-copy">
-                <span class="lp-eyebrow">Nexi ID</span>
-                <h2 class="lp-heading" id="lp-nexid-title">С аккаунтом лаунчер становится социальным</h2>
-                <p class="lp-head-sub">
-                    Вход через сайт открывает друзей, статусы и общие сборки. Играть можно и без аккаунта —
-                    Nexi ID добавляет то, чего нет у обычного лаунчера.
-                </p>
-
-                <ul class="lp-perks">
-                    <li class="lp-perk">
-                        <span class="lp-perk-icon">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
-                                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <circle cx="9" cy="8" r="3.2" />
-                                <path d="M3.5 20a5.5 5.5 0 0 1 11 0" />
-                                <path d="M16 5.5a3 3 0 0 1 0 5.8M17.5 20a5.5 5.5 0 0 0-2.2-4.4" />
-                            </svg>
-                        </span>
-                        <span><b>Друзья и статусы</b><small>Кто онлайн, во что играет и на каком сервере.</small></span>
-                    </li>
-                    <li class="lp-perk">
-                        <span class="lp-perk-icon">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
-                                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <path d="M12 3 3 8l9 5 9-5-9-5Z" />
-                                <path d="m3 12 9 5 9-5" />
-                                <path d="m3 16 9 5 9-5" />
-                            </svg>
-                        </span>
-                        <span><b>Общие сборки</b><small>Отправьте профиль другу — моды приедут сами.</small></span>
-                    </li>
-                    <li class="lp-perk">
-                        <span class="lp-perk-icon">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
-                                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <path d="M20 11a8 8 0 1 0-2.3 6.3" />
-                                <path d="M20 4v7h-7" />
-                            </svg>
-                        </span>
-                        <span><b>Синхронизация</b><small>Скин и настройки совпадают на сайте и в лаунчере.</small></span>
-                    </li>
-                    <li class="lp-perk">
-                        <span class="lp-perk-icon">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
-                                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <path d="M20 15a2 2 0 0 1-2 2H8l-4 3V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z" />
-                                <path d="M8 8h8M8 11.5h5" />
-                            </svg>
-                        </span>
-                        <span><b>Сообщения</b><small>Личные сообщения и приглашения без выхода из игры.</small></span>
-                    </li>
-                </ul>
-
-                <p class="lp-nexid-note">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M12 3 5 6v6c0 4.2 2.9 7.6 7 9 4.1-1.4 7-4.8 7-9V6l-7-3Z" />
-                        <path d="m9 12 2 2 4-4" />
-                    </svg>
-                    Вход выполняется на сайте — пароль не вводится в лаунчере.
-                </p>
-            </div>
-
-            <div class="lp-id-card" aria-hidden="true">
-                <div class="lp-id-top">
-                    <span class="lp-win-logo">N</span>
-                    <span class="lp-id-brand">NEXI ID</span>
-                    <span class="lp-id-live"><i></i>в сети</span>
-                </div>
-
-                <div class="lp-id-user">
-                    <span class="lp-id-avatar">W</span>
-                    <span class="lp-id-user-text">
-                        <b>Whyiok</b>
-                        <small>@why_iok · ID 000124</small>
-                    </span>
-                </div>
-
-                <div class="lp-id-label">Друзья <span>3</span></div>
-
-                <div class="lp-id-friend">
-                    <span class="lp-id-friend-ava a">A</span>
-                    <span><b>Alex</b><small>в игре · Skyfall</small></span>
-                    <i class="lp-id-dot"></i>
-                </div>
-                <div class="lp-id-friend">
-                    <span class="lp-id-friend-ava b">M</span>
-                    <span><b>milkyway</b><small>онлайн · лаунчер</small></span>
-                    <i class="lp-id-dot"></i>
-                </div>
-                <div class="lp-id-friend">
-                    <span class="lp-id-friend-ava c">S</span>
-                    <span><b>Sasha</b><small>не в сети</small></span>
-                    <i class="lp-id-dot off"></i>
-                </div>
-
-                <div class="lp-id-foot">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M20 6 9 17l-5-5" />
-                    </svg>
-                    Синхронизировано с сайтом
-                </div>
-            </div>
         </div>
     </section>
 
@@ -3197,8 +3084,8 @@ a { color: inherit; }
             </article>
             <article class="lp-step lp-reveal" style="--d:.1s">
                 <span class="lp-step-num">02</span>
-                <h3>Войдите через Nexi ID</h3>
-                <p>Или играйте с локальным ником — аккаунт нужен только для друзей и сборок.</p>
+                <h3>Выберите аккаунт</h3>
+                <p>Войдите через Microsoft или Ely.by либо выберите локальный ник.</p>
             </article>
             <article class="lp-step lp-reveal" style="--d:.18s">
                 <span class="lp-step-num">03</span>
@@ -3260,9 +3147,8 @@ a { color: inherit; }
                     exe, который можно носить на флешке и запускать без установки.</p>
             </details>
             <details>
-                <summary>Нужен ли аккаунт Nexi?</summary>
-                <p>Для запуска игры — нет. Nexi ID открывает друзей, статусы и общие сборки. Войти можно
-                    через сайт, не вводя пароль в лаунчере.</p>
+                <summary>Можно ли играть без аккаунта?</summary>
+                <p>Да. Для одиночной игры можно выбрать локальный ник. Для серверов с проверкой лицензии нужен аккаунт Microsoft.</p>
             </details>
             <details>
                 <summary>Где хранятся профили и моды?</summary>
