@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .config import INSTANCES_DIR, USER_AGENT
 from .net import open_url
-from .util import safe_filename
+from .util import atomic_write_text, safe_filename
 from .versions import game_version_of, version_meta
 
 
@@ -121,11 +121,8 @@ def read_mods_state(root: Path) -> dict:
 
 
 def write_mods_state(root: Path, data: dict):
-    try:
-        (Path(root) / MODS_STATE_FILE).write_text(
-            json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    except OSError:
-        pass
+    atomic_write_text(Path(root) / MODS_STATE_FILE,
+                      json.dumps(data, indent=2, ensure_ascii=False))
 
 
 MODRINTH_CACHE_FILE = "modrinth_cache.json"
@@ -147,12 +144,9 @@ def read_modrinth_cache(root: Path) -> dict:
 
 
 def write_modrinth_cache(root: Path, data: dict):
-    try:
-        (Path(root) / MODRINTH_CACHE_FILE).write_text(
-            json.dumps(data, separators=(",", ":"), ensure_ascii=False),
-            encoding="utf-8")
-    except OSError:
-        pass
+    atomic_write_text(Path(root) / MODRINTH_CACHE_FILE,
+                      json.dumps(data, separators=(",", ":"),
+                                 ensure_ascii=False))
 
 
 _ICON_MIMES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
@@ -865,11 +859,8 @@ def list_instances():
 
 def write_instance(root: Path, data: dict):
     payload = {key: value for key, value in data.items() if not key.startswith("_")}
-    try:
-        (Path(root) / "instance.json").write_text(
-            json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-    except OSError:
-        pass
+    atomic_write_text(Path(root) / "instance.json",
+                      json.dumps(payload, indent=2, ensure_ascii=False))
 
 
 def create_instance(name: str, version_id: str, ram=None):

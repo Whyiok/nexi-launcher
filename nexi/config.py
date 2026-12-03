@@ -23,12 +23,26 @@ def app_dir() -> Path:
     return Path(__file__).resolve().parent
 
 
+def portable_mode() -> bool:
+    """Portable mode keeps data next to the exe (``portable.txt`` or env)."""
+    if os.environ.get("NEXI_PORTABLE", "").lower() in ("1", "true", "yes", "on"):
+        return True
+    try:
+        return (app_dir() / "portable.txt").is_file()
+    except OSError:
+        return False
+
+
 def data_dir() -> Path:
     """Folder for everything the launcher itself writes.
 
     ``%APPDATA%\\NexiLauncher`` keeps the folder with the exe clean and still
-    works when the exe is stored in a read-only location.
+    works when the exe is stored in a read-only location. Portable builds
+    (a ``portable.txt`` next to the exe, or ``NEXI_PORTABLE=1``) keep their
+    data in a ``data`` folder beside the executable instead.
     """
+    if portable_mode():
+        return app_dir() / "data"
     base = os.environ.get("APPDATA")
     if base:
         return Path(base) / "NexiLauncher"

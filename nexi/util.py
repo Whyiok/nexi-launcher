@@ -50,6 +50,32 @@ def open_in_system(path) -> None:
         pass
 
 
+def atomic_write_text(path, text: str, encoding: str = "utf-8") -> bool:
+    """Write ``text`` through a temp file and ``os.replace``.
+
+    A power cut or a crash while writing used to leave a half-written JSON
+    file behind, which then failed to parse on the next start. ``os.replace``
+    is atomic on Windows, so readers see either the old file or the new one.
+    Returns True when the file was replaced.
+    """
+    target = Path(path)
+    temp = target.with_name(target.name + ".tmp")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with temp.open("w", encoding=encoding, newline="") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, target)
+        return True
+    except OSError:
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
+
+
 # ---------------------------------------------------------------- file picker
 #
 # The launcher used to open its "Browse" dialogs through a hidden PowerShell
