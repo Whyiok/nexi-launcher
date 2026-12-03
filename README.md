@@ -48,7 +48,7 @@ and the Microsoft Edge WebView2 Runtime are required (Windows 11 includes it).
   worlds and synced before launch. Modpacks have their own page in the top bar,
   and `.mrpack`, CurseForge `.zip` and plain archives can be imported as new
   profiles.
-- **Accounts**: Microsoft (device-code OAuth), Ely.by (Yggdrasil password or
+- **Accounts**: Microsoft (browser OAuth with PKCE), Ely.by (Yggdrasil password or
   OAuth2 + PKCE) and offline accounts, kept as a list you can reorder and
   switch between. Each profile can also pin its own account in Profile
   settings; profiles left on the default use the active account.

@@ -19,7 +19,6 @@ from .net import network_event, note_failed_host, open_url
 
 CF_API = "https://api.curseforge.com/v1"
 CF_WIDGET = "https://api.cfwidget.com"
-CF_KEY_PAGE = "https://console.curseforge.com/?#/api-keys"
 CF_GAME_ID = 432
 
 CF_CLASS_IDS = {
@@ -107,8 +106,7 @@ def _api_get(path, params=None, timeout=45):
     key = _current_key()
     if not key:
         raise CurseForgeError(
-            "Add a CurseForge API key in Settings → Network, or paste a "
-            "CurseForge project link in the search box.")
+            "Paste a CurseForge project link, numeric ID or exact slug.")
     url = CF_API + path
     if params:
         url += "?" + urllib.parse.urlencode(params)
@@ -407,9 +405,7 @@ def search_curseforge(query, game_version, loader, kind, offset=0, limit=30):
     if not has_api_key():
         if not query:
             raise CurseForgeError(
-                "CurseForge search needs an API key. Add one in Settings → "
-                "Network, or paste a CurseForge project link in the search "
-                "box.")
+                "Paste a CurseForge project link, numeric ID or exact slug.")
         project = _widget_project(query, game_version, loader, kind)
         return [_keyless_hit(project)], 1
     params = {

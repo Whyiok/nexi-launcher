@@ -30,6 +30,11 @@ function handleEvent(ev) {
         !!S.busy && S.busy !== "loaders" && S.busy !== "zapret"
         && S.busy !== "update");
       movingProgress("#zapret-progress", S.busy === "zapret");
+      // The file counter belongs to the task that is running right now.
+      const createFiles = $("#create-progress-files");
+      if (createFiles && S.busy !== "create") createFiles.textContent = "";
+      const loaderFiles = $("#loader-progress-files");
+      if (loaderFiles && S.busy !== "loaders") loaderFiles.textContent = "";
       if (S.busy === "update") setUpdateProgress(0, 0);
       else if (!S.busy) hideUpdateProgress();
       syncBusy();
@@ -46,9 +51,9 @@ function handleEvent(ev) {
       }
       break;
     case "msauth":
-      if (ev.status === "code") {
-        showMsCode(ev.user_code, ev.verification_uri);
-        setStatus("Enter the sign-in code in the browser to finish.");
+      if (ev.status === "browser") {
+        showMsBrowser(ev.verification_uri);
+        setStatus("Waiting for Microsoft sign-in in the browser…");
       } else if (ev.status === "ok") {
         msFlow.active = false;
         setStatus(`Signed in as ${ev.name}.`);
@@ -177,9 +182,11 @@ function handleEvent(ev) {
 
 function setProgress(done, total) {
   const loader = S.busy === "loaders" || lb.busy;
+  const count = loader ? $("#loader-progress-files") : $("#create-progress-files");
   if (!total) {
     movingProgress("#create-progress", false);
     movingProgress("#loader-progress", false);
+    if (count) count.textContent = "";
     // A phase without a byte count (or a finished download) falls back to the
     // moving stripe while the task is still running.
     if (S.busy === "loaders" || lb.busy) movingProgress("#loader-progress", true);
@@ -189,6 +196,9 @@ function setProgress(done, total) {
   const bar = loader ? $("#loader-progress") : $("#create-progress");
   bar.classList.remove("indeterminate");
   bar.style.width = `${Math.round((done / total) * 100)}%`;
+  // Version downloads and loader installs report file counts, so the number
+  // next to the bar is "how many files", not bytes.
+  if (count) count.textContent = `${done} / ${total} files`;
 }
 
 function syncBusy() {

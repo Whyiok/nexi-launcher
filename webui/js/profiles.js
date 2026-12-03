@@ -62,12 +62,13 @@ function previewProfileSelection(slug) {
   S.instance = inst;
   S.ram = Number(inst.ram) || S.ram;
   paintProfileSelection(slug);
-  // The profile pane follows at once, but its contents are only requested
-  // after the backend has actually switched profiles.
+  // Defer fillDetail so the selection animation stays smooth.
   if (screen === "profiles") {
-    fillDetail(inst, { load: false });
     detail.loading = true;
     renderDetailPanes();
+    requestAnimationFrame(() => {
+      fillDetail(inst, { load: false });
+    });
   }
 }
 
@@ -438,6 +439,13 @@ function renderPaneAccount(inst) {
 
 /* The Java arguments field in Profile settings: per-build JVM arguments,
    stored in instance.json and added to the launch command after -Xmx/-Xms. */
+const JVM_PRESET_HINTS = {
+  aikar: "Aikar's flags — the usual G1GC tuning for modded Minecraft. Good for most builds.",
+  g1: "A light G1GC setup for vanilla and lightly modded builds.",
+  none: "No extra JVM flags; only the memory limits are passed to Java.",
+  custom: "Custom arguments from the field above.",
+};
+
 function renderPaneJavaArgs(inst) {
   const field = $("#pane-java-args");
   if (!field) return;
@@ -445,8 +453,75 @@ function renderPaneJavaArgs(inst) {
     ? inst.java_args.join(" ") : "";
   if (document.activeElement !== field) field.value = stored;
   field.title = stored || "Extra JVM arguments for this build only.";
+  const preset = $("#pane-jvm-preset");
+  if (preset) {
+    const key = inst.jvm_preset || "custom";
+    preset.value = key;
+    const hint = $("#pane-jvm-hint");
+    if (hint) hint.textContent = JVM_PRESET_HINTS[key] || "";
+    preset.title = JVM_PRESET_HINTS[key] || "";
+  }
   const backup = $("#pane-auto-backup");
   if (backup) backup.checked = !!inst.auto_backup;
+}
+
+async function setPaneJvmPreset(value) {
+  if (!S.instance || !value || value === "custom") return;
+  const result = await call("instance_apply_jvm", value);
+  if (!result || !result.ok) {
+    setStatus((result && result.error) || "Could not apply the JVM preset.",
+              true);
+    if (S.instance) renderPaneJavaArgs(S.instance);
+    return;
+  }
+  setStatus(result.message || "JVM preset applied.");
+  if (result.state) applyState(result.state);
+  else await refreshState();
+}
+
+async function optimizeProfile() {
+  if (!S.instance) {
+    setStatus("Select a profile first.", true);
+    return;
+  }
+  if (S.busy) {
+    setStatus("Wait for the current task to finish.", true);
+    return;
+  }
+  setStatus("Choosing memory and JVM flags…");
+  const result = await call("instance_optimize");
+  if (!result || !result.ok) {
+    setStatus((result && result.error) || "Could not optimize this profile.",
+              true);
+    return;
+  }
+  setStatus(result.message || "Profile optimized.");
+  if (result.state) applyState(result.state);
+  else await refreshState();
+}
+
+async function exportProfile() {
+  if (!S.instance) {
+    setStatus("Select a profile first.", true);
+    return;
+  }
+  if (S.busy) {
+    setStatus("Wait for the current task to finish.", true);
+    return;
+  }
+  setStatus("Collecting the profile…");
+  const result = await call("export_profile");
+  if (!result || !result.ok) {
+    if (result && result.cancelled) {
+      setStatus("Export cancelled.");
+      return;
+    }
+    setStatus((result && result.error) || "Could not export the profile.",
+              true);
+    return;
+  }
+  setStatus(result.message || "Profile exported.");
+  if (result.path) setStatus(`${result.message || "Profile exported"} ${result.path}`);
 }
 
 async function setPaneAutoBackup(enabled) {
@@ -525,17 +600,21 @@ function setDetailPane(name) {
     if (typeof updateAllSegFills === "function") updateAllSegFills(true);
   });
   if (name === "settings" && typeof loadSharedCard === "function") {
-    loadSharedCard();
+    setTimeout(() => loadSharedCard(), 200);
   }
-  if (name === "logs") openGameLogs();
+  if (name === "logs") setTimeout(() => openGameLogs(), 200);
   else stopGameLogsTimer();
+  if (name === "files" && typeof openFilesPane === "function") {
+    openFilesPane();
+  }
   if (name === "screenshots") {
     startShotsTimer();
-    pollShots();
+    setTimeout(() => pollShots(), 200);
   } else {
     stopShotsTimer();
   }
-  if (!detail.contents) loadProfileContents();
+  // Defer API call until after the pane transition finishes (200ms).
+  if (!detail.contents) setTimeout(() => loadProfileContents(), 200);
 }
 
 async function loadProfileContents(force = false) {
@@ -553,11 +632,22 @@ async function loadProfileContents(force = false) {
     paneUpdates.map = {};
     paneUpdates.checked = false;
   }
-  if (!force && detail.contents && detail.slug === slug) {
+  
+  // Show cached contents immediately if available
+  if (!force && uiCache.profileContents[slug]) {
+    detail.slug = slug;
+    detail.contents = uiCache.profileContents[slug];
+    detail.loading = false;
+    renderDetailPanes();
+    resolveModIcons(slug);
+    resolvePackIcons(slug);
+    // Still refresh in background
+  } else if (!force && detail.contents && detail.slug === slug) {
     renderDetailPanes();
     refreshModUpdates(slug);
     return;
   }
+  
   detail.slug = slug;
   detail.loading = true;
   if (force) detail.contents = null;
@@ -568,6 +658,7 @@ async function loadProfileContents(force = false) {
   detail.loading = false;
   if (result && result.ok) {
     detail.contents = result;
+    uiCache.profileContents[slug] = result;  // Update cache
     resolveModIcons(slug);
     resolvePackIcons(slug);
   } else {
@@ -822,6 +913,7 @@ function renderDetailPanes() {
   } else {
     for (const mod of data.mods) {
       const row = elem("div", "pane-row");
+      row.dataset.modFile = mod.filename;
       if (mod.enabled === false) row.classList.add("off");
       row.appendChild(modAvatar(mod));
       const update = paneUpdates.map[mod.filename];

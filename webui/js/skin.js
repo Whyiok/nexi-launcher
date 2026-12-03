@@ -459,6 +459,12 @@ function fillSkinAccounts() {
 async function loadSkin() {
   fillSkinAccounts();
   const seq = ++skin.seq;
+  
+  // Try to show cached data immediately if available
+  if (uiCache.skinState && skin.account === uiCache.skinState.account) {
+    applySkinState(uiCache.skinState, true);
+  }
+  
   skin.busy = true;
   let result = null;
   try {
@@ -467,13 +473,25 @@ async function loadSkin() {
     skin.busy = false;
   }
   if (seq !== skin.seq) return;
+  
+  // Update cache with fresh data
+  if (result && result.ok) {
+    uiCache.skinState = { ...result, account: skin.account };
+  } else {
+    uiCache.skinState = null;
+  }
+  
+  applySkinState(result, false);
+}
+
+function applySkinState(result, fromCache) {
   if (!result || !result.ok) {
     skin.data = "";
     skin.type = "";
     setSkinVariantButtons("classic");
     setSkinVariantEnabled(false);
     drawSkinPreview("", "classic");
-    $("#skin-sub").textContent = "No account selected";
+    $("#skin-sub").textContent = fromCache ? "Loading…" : "No account selected";
     $("#skin-account-name").textContent = "No account";
     $("#skin-account-hint").textContent =
       (result && result.error) || "Add an account in Settings first.";
@@ -484,7 +502,6 @@ async function loadSkin() {
     const reason = (result && result.error) || "Add an account in Settings first.";
     gateControl($("#btn-skin-apply"), reason);
     gateControl($("#btn-skin-choose"), reason);
-    $("#skin-ely-link").classList.add("hidden");
     loadSkinHistory(false);
     return;
   }
@@ -527,7 +544,6 @@ async function loadSkin() {
     : (!skin.data ? "Choose a skin PNG first." : ""));
   gateControl($("#btn-skin-choose"), !editable
     ? "A Microsoft account is required to change your skin." : "");
-  $("#skin-ely-link").classList.toggle("hidden", !isEly);
   loadSkinHistory(editable);
 }
 

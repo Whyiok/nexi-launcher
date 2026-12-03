@@ -1,6 +1,7 @@
-"""Microsoft device-code OAuth and Minecraft services login."""
+"""Microsoft OAuth (browser code flow) and Minecraft services login."""
 
 import json
+import urllib.parse
 import urllib.request
 
 from .net import open_url
@@ -12,9 +13,8 @@ MS_SCOPE = "XboxLive.signin offline_access"
 MS_CLIENT_ID_DEFAULT = "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb"
 
 
-MS_DEVICE_URL = ("https://login.microsoftonline.com/consumers/"
-                 "oauth2/v2.0/devicecode")
-
+MS_AUTHORIZE_URL = ("https://login.microsoftonline.com/consumers/"
+                    "oauth2/v2.0/authorize")
 
 MS_TOKEN_URL = ("https://login.microsoftonline.com/consumers/"
                 "oauth2/v2.0/token")
@@ -91,6 +91,38 @@ def _http_json(url, payload=None, token=None, timeout=60, form=False):
         parsed["http_status"] = exc.code
         raise MSRequestError(parsed) from None
     return json.loads(body) if body else {}
+
+
+def ms_authorize_url(client_id, redirect_uri, state, challenge):
+    """Authorization-code sign-in URL for the user's own browser.
+
+    The code challenge is PKCE (S256), so the app never needs a client secret
+    and a stolen redirect cannot be replayed by another program.
+    """
+    params = {
+        "client_id": client_id,
+        "response_type": "code",
+        "redirect_uri": redirect_uri,
+        "response_mode": "query",
+        "scope": MS_SCOPE,
+        "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "prompt": "select_account",
+    }
+    return MS_AUTHORIZE_URL + "?" + urllib.parse.urlencode(params)
+
+
+def ms_exchange_code(client_id, code, redirect_uri, verifier):
+    """Swap the one-time code from the browser for Microsoft tokens."""
+    return _http_json(MS_TOKEN_URL, {
+        "client_id": client_id,
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": redirect_uri,
+        "code_verifier": verifier,
+        "scope": MS_SCOPE,
+    }, form=True)
 
 
 def xbox_authenticate(ms_access_token):

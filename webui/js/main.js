@@ -2,34 +2,45 @@
 
 /* ---------------------------------------------------------------- wiring */
 
-const RIPPLE_TARGETS = "button, .profile-card, .account-item, "
-  + ".theme-option, .pane-row, .tab, .detail-tab, .ctx-item";
+let bound = false;
 
-function spawnRipple(event) {
-  if (event.button !== 0) return;
-  if (event.target.closest("input, textarea, select")) return;
-  const target = event.target.closest(RIPPLE_TARGETS);
-  if (!target || target.disabled) return;
-  // Material mode layers Google's own ripple component on these targets.
-  if (target.querySelector(":scope > md-ripple")) return;
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const rect = target.getBoundingClientRect();
-  if (!rect.width || !rect.height) return;
-  if (getComputedStyle(target).position === "static") {
-    target.style.position = "relative";
-  }
-  const layer = document.createElement("span");
-  layer.className = "ripple-layer";
-  const node = document.createElement("span");
-  node.className = "click-ripple";
-  node.style.left = `${event.clientX - rect.left}px`;
-  node.style.top = `${event.clientY - rect.top}px`;
-  layer.appendChild(node);
-  target.appendChild(layer);
-  node.addEventListener("animationend", () => layer.remove());
+/* A console is a module the user can fold away: the log stays mounted and
+   keeps updating, only its body is hidden and the card shrinks to its header. */
+function toggleConsole(button) {
+  const selector = button.dataset.consoleToggle;
+  const target = $(selector);
+  if (!target) return;
+  const hidden = !target.classList.contains("console-collapsed");
+  target.classList.toggle("console-collapsed", hidden);
+  const module = target.closest(".log-card, .settings-card, .detail-pane");
+  if (module) module.classList.toggle("module-collapsed", hidden);
+  // The same console can have a toggle in more than one place.
+  $$(`[data-console-toggle="${selector}"]`).forEach((node) => {
+    node.setAttribute("aria-expanded", String(!hidden));
+    node.classList.toggle("on", hidden);
+    node.title = hidden ? "Show console" : "Hide console";
+    const label = node.querySelector("span");
+    if (label) label.textContent = hidden ? "Show console" : "Hide console";
+  });
 }
 
-let bound = false;
+/* The new-build chooser is a centred dialog rather than a menu hanging off the
+   rail: it is a decision between two large, self-explanatory options. */
+function openNewBuildModal() {
+  const modal = $("#new-build-modal");
+  if (!modal) return;
+  modal.classList.remove("hidden");
+  const first = modal.querySelector(".choice-option");
+  if (first) first.focus();
+}
+
+function closeNewBuildModal() {
+  const modal = $("#new-build-modal");
+  if (!modal || modal.classList.contains("hidden")) return;
+  modal.classList.add("hidden");
+  const button = $("#btn-new-profile");
+  if (button) button.focus();
+}
 
 /* Typing in the mods search box searches shortly after the user stops. */
 let modSearchTimer = 0;
@@ -70,6 +81,51 @@ function queueMaximizedSync() {
   }, 120);
 }
 
+async function pickCreateIcon() {
+  const result = await call("pick_image", "icon");
+  if (result.cancelled) return;
+  if (result.error) {
+    setStatus(result.error, true);
+    return;
+  }
+  createIconPath = result.path || "";
+  setStatus("Icon selected.");
+}
+
+async function pickCreateBanner() {
+  const result = await call("pick_image", "banner");
+  if (result.cancelled) return;
+  if (result.error) {
+    setStatus(result.error, true);
+    return;
+  }
+  createBannerPath = result.path || "";
+  setStatus("Background selected.");
+}
+
+function copyLogToClipboard(selector) {
+  const log = $(selector);
+  if (!log) return;
+  const text = log.textContent || "";
+  if (!text.trim()) {
+    setStatus("Log is empty.");
+    return;
+  }
+  copyStatusText(text).then((ok) => {
+    if (ok) setStatus("Logs copied to clipboard.");
+  });
+}
+
+function showCreateCopyButton() {
+  const btn = $("#btn-copy-create-log");
+  if (btn) btn.classList.remove("hidden");
+}
+
+function hideCreateCopyButton() {
+  const btn = $("#btn-copy-create-log");
+  if (btn) btn.classList.add("hidden");
+}
+
 function bind() {
   if (bound) return;
   bound = true;
@@ -87,7 +143,25 @@ function bind() {
     if (typeof hideProfileTip === "function") hideProfileTip();
   });
   setWindowActive(document.hasFocus());
-  document.addEventListener("pointerdown", spawnRipple);
+  /* The top-bar search is a real text field: typing happens in place, and
+     Enter opens the full search palette with the typed query. */
+  const quickSearch = $("#search-quick");
+  if (quickSearch) {
+    const submitQuickSearch = () => {
+      const query = quickSearch.value.trim();
+      openSearch(query);
+      quickSearch.value = "";
+    };
+    quickSearch.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        submitQuickSearch();
+      } else if (event.key === "Escape") {
+        quickSearch.value = "";
+        quickSearch.blur();
+      }
+    });
+  }
   $("#btn-win-min").addEventListener("click", () => call("window_minimize"));
   $("#btn-win-max").addEventListener("click", toggleWindowMaximize);
   $("#btn-win-close").addEventListener("click", () => call("window_close"));
@@ -109,34 +183,71 @@ function bind() {
     }
   });
 
-  $("#btn-new-profile").addEventListener("click", () => {
-    resetCreateMode();
-    setScreen("create");
-  });
-  $("#home-play").addEventListener("click", homePlay);
-  $("#home-new-build").addEventListener("click", () => {
-    resetCreateMode();
-    setScreen("create");
-  });
-  $("#home-builds").addEventListener("click", (event) => {
-    const play = event.target.closest("[data-home-play]");
-    if (play) {
-      event.stopPropagation();
-      homeStart(play.dataset.homePlay);
+  $("#btn-new-profile").addEventListener("click", openNewBuildModal);
+  $("#new-build-modal").addEventListener("click", (event) => {
+    if (event.target.closest("[data-new-build-close]")) {
+      closeNewBuildModal();
       return;
     }
-    const row = event.target.closest("[data-slug]");
-    if (row) selectHomeBuild(row.dataset.slug);
+    const item = event.target.closest("[data-new-build]");
+    if (!item) return;
+    const action = item.dataset.newBuild;
+    closeNewBuildModal();
+    if (action === "import") importModpack();
+    else {
+      resetCreateMode();
+      setScreen("create");
+    }
   });
-  $("#home-builds").addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" && event.key !== " ") return;
-    if (event.target.closest("button")) return;
-    const row = event.target.closest("[data-slug]");
-    if (!row) return;
+  document.addEventListener("keydown", (event) => {
+    const modal = $("#new-build-modal");
+    if (event.key !== "Escape" || !modal || modal.classList.contains("hidden")) {
+      return;
+    }
     event.preventDefault();
-    selectHomeBuild(row.dataset.slug);
+    closeNewBuildModal();
   });
+  $("#home-play").addEventListener("click", homePlay);
+  const homeNewBuild = $("#home-new-build");
+  if (homeNewBuild) homeNewBuild.addEventListener("click", openNewBuildModal);
+  const homeBuilds = $("#home-builds");
+  if (homeBuilds) {
+    homeBuilds.addEventListener("click", (event) => {
+      const play = event.target.closest("[data-home-play]");
+      if (play) {
+        event.stopPropagation();
+        homeStart(play.dataset.homePlay);
+        return;
+      }
+      const row = event.target.closest("[data-slug]");
+      if (row) selectHomeBuild(row.dataset.slug);
+    });
+    homeBuilds.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      if (event.target.closest("button")) return;
+      const row = event.target.closest("[data-slug]");
+      if (!row) return;
+      event.preventDefault();
+      selectHomeBuild(row.dataset.slug);
+    });
+  }
+  const serversBox = $("#home-servers");
+  if (serversBox) {
+    serversBox.addEventListener("click", (event) => {
+      const row = event.target.closest("[data-server]");
+      if (row) homePlayServer(row.dataset.slug, row.dataset.server);
+    });
+  }
+  const serversToggle = $("#home-servers-toggle");
+  if (serversToggle) {
+    serversToggle.addEventListener("click", () => {
+      homeServersExpanded = !homeServersExpanded;
+      renderHomeServers();
+    });
+  }
   $("#home-worlds").addEventListener("click", (event) => {
+    // The map button opens the viewer; the world row starts the game.
+    if (event.target.closest(".home-world-map")) return;
     const row = event.target.closest("[data-world]");
     if (row) homePlayWorld(row.dataset.slug, row.dataset.world);
   });
@@ -144,7 +255,6 @@ function bind() {
     resetCreateMode();
     setScreen("create");
   });
-  $("#btn-import-modpack").addEventListener("click", importModpack);
   $("#btn-browse-modpacks").addEventListener("click",
     () => openBrowser("modpack"));
   $("#profile-list").addEventListener("scroll", () => {
@@ -178,8 +288,19 @@ function bind() {
 
   $("#theme-grid").addEventListener("click", (event) => {
     const option = event.target.closest("[data-theme-option]");
-    if (option) changeTheme(option.dataset.themeOption);
+    if (option) {
+      const theme = option.dataset.themeOption;
+      changeTheme(theme);
+      // Show custom color picker if custom theme is selected
+      const picker = $("#custom-color-picker");
+      if (picker) picker.style.display = theme === "custom" ? "block" : "none";
+    }
   });
+  
+  const applyColorBtn = $("#apply-custom-color");
+  if (applyColorBtn) {
+    applyColorBtn.addEventListener("click", applyCustomColor);
+  }
   $("#design-grid").addEventListener("click", (event) => {
     const option = event.target.closest("[data-design-option]");
     if (option) changeDesign(option.dataset.designOption);
@@ -241,6 +362,7 @@ function bind() {
     if (!menu || !menu.classList.contains("open")) return;
     if (event.target.closest("#profile-menu")) return;
     if (event.target.closest(".profile-card")) return;
+    // Clicking anywhere else in the UI (Home panel, sidebar, etc.) closes the menu.
     hideProfileMenu();
   });
   document.addEventListener("keydown", (event) => {
@@ -249,6 +371,7 @@ function bind() {
       hideShotViewer();
       return;
     }
+    closeNewBuildModal();
     hideProfileMenu();
   });
   window.addEventListener("blur", hideProfileMenu);
@@ -304,6 +427,11 @@ function bind() {
     vedit.build = $("#edit-build").value;
     syncVersionEditor();
   });
+  $("#btn-pane-optimize").addEventListener("click", optimizeProfile);
+  $("#btn-pane-export").addEventListener("click", exportProfile);
+  $("#pane-jvm-preset").addEventListener("change", (event) => {
+    setPaneJvmPreset(event.target.value);
+  });
   $("#btn-pane-settings").addEventListener("click", () => setScreen("settings"));
   $("#btn-pane-mods").addEventListener("click", () => openBrowser("mod"));
   $("#btn-pane-logs").addEventListener("click", () => setDetailPane("logs"));
@@ -347,25 +475,6 @@ function bind() {
   // Sign-in with the Nexi site, the site profile, friends and shared builds
   // are wired by the site module; the flag there turns all of it on or off.
   initSiteModule();
-  $("#btn-ely-login").addEventListener("click", elyLogin);
-  $("#btn-ely-browser").addEventListener("click", elyBrowserLogin);
-  $("#btn-ely-cancel").addEventListener("click", elyCancel);
-  $("#btn-save-ely-oauth").addEventListener("click", saveElyOauth);
-  for (const id of ["ely-oauth-client-id", "ely-oauth-client-secret",
-                    "ely-oauth-redirect"]) {
-    $("#" + id).addEventListener("keydown", (event) => {
-      if (event.key === "Enter") saveElyOauth();
-    });
-  }
-  for (const id of ["ely-username", "ely-password", "ely-totp"]) {
-    $("#" + id).addEventListener("keydown", (event) => {
-      if (event.key === "Enter") elyLogin();
-    });
-  }
-  $("#btn-save-client-id").addEventListener("click", () => saveMsClientId(true));
-  $("#ms-client-id").addEventListener("keydown", (event) => {
-    if (event.key === "Enter") saveMsClientId(true);
-  });
 
   $("#version-search").addEventListener("input", () => {
     clearTimeout(versions.searchTimer);
@@ -385,7 +494,7 @@ function bind() {
     if (button) setLoader(button.dataset.loader);
   });
   $("#btn-refresh-builds").addEventListener("click", () => {
-    if (loaderSel === "None") {
+    if (loaderSel === "Vanilla") {
       screenStatus("create", "Choose a mod loader first.", true);
       return;
     }
@@ -396,7 +505,8 @@ function bind() {
     call("cancel");
     screenStatus("create", "Cancelling — stopping downloads…");
   });
-  $("#btn-clear-create-log").addEventListener("click", clearCreateLog);
+  const clearCreateBtn = $("#btn-clear-create-log");
+  if (clearCreateBtn) clearCreateBtn.addEventListener("click", clearCreateLog);
 
   $("#source-seg").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-source]");
@@ -487,37 +597,33 @@ function bind() {
     call("cancel");
     screenStatus("loaders", "Cancelling…");
   });
-  $("#btn-clear-loader-log").addEventListener("click", clearLoaderLog);
+  const clearLoaderBtn = $("#btn-clear-loader-log");
+  if (clearLoaderBtn) clearLoaderBtn.addEventListener("click", clearLoaderLog);
   $("#btn-open-loader-folder").addEventListener("click", () => call("open", "game"));
 
+  $$("[data-console-toggle]").forEach((button) => {
+    button.addEventListener("click", () => toggleConsole(button));
+  });
   $("#btn-open-logs-folder").addEventListener("click", () =>
     call("open", "launcher_logs"));
   $("#btn-open-log-file").addEventListener("click", () =>
     call("open", "launcher_log"));
-  $("#btn-clear-logs").addEventListener("click", () => clearLogsView(logs));
-  $("#log-console").addEventListener("scroll", () => {
-    const el = $("#log-console");
-    logs.stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
-  });
 
   $("#btn-net-check").addEventListener("click", runNetworkCheck);
   $("#btn-net-copy").addEventListener("click", copyNetReport);
-  $("#btn-net-clear").addEventListener("click", async () => {
-    await call("network_clear");
-    renderNetConsole([]);
-    setStatus("Network log cleared.");
-  });
+
+  $("#btn-create-icon").addEventListener("click", pickCreateIcon);
+  $("#btn-create-banner").addEventListener("click", pickCreateBanner);
 
   bindZapret();
   bindMirror();
   if (typeof bindCrashScreen === "function") bindCrashScreen();
+  if (typeof bindFiles === "function") bindFiles();
   bindNetworkSettings();
   if (typeof bindUpdate === "function") bindUpdate();
 
   $("#btn-open-game-log-folder").addEventListener("click", () =>
     call("open_instance", "logs"));
-  $("#btn-clear-game-logs").addEventListener("click", () =>
-    clearLogsView(gameLogs));
   $("#game-log-console").addEventListener("scroll", () => {
     const el = $("#game-log-console");
     gameLogs.stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
@@ -528,10 +634,6 @@ function bind() {
   $("#skin-account-select").addEventListener("change", (event) => {
     skin.account = event.target.value || "";
     loadSkin();
-  });
-  $("#skin-ely-link").addEventListener("click", (event) => {
-    event.preventDefault();
-    call("open", "ely_skins");
   });
   document.addEventListener("pointermove", trackSkinPointer);
   const resetSkinAim = () => {
@@ -673,6 +775,90 @@ function startOrb() {
   frame(reduce ? 1200 : performance.now());
 }
 
+/* Callbacks queued until the splash has fully faded out. The heavy first-paint
+   work (warming every tab) runs from here instead of during the fade, which is
+   what made the end of the loading animation stutter. */
+const bootSplashWaiters = [];
+let bootSplashGone = false;
+let bootSplashHiding = false;
+
+function flushBootSplashWaiters() {
+  for (const fn of bootSplashWaiters.splice(0)) {
+    try {
+      fn();
+    } catch (err) {
+      console.error(err);
+    }
+  }
+}
+
+function whenBootSplashHidden(fn) {
+  if (bootSplashGone || !document.querySelector("#boot-splash")) {
+    fn();
+    return;
+  }
+  bootSplashWaiters.push(fn);
+}
+
+/* The splash stays until the home screen has its data, with a short minimum so
+   it reads as a launch animation instead of a flash.
+
+   The fade must not depend on timers alone: WebView2 can sit on the first
+   frames while the window is being created, so a fixed timeout used to remove
+   the overlay before the animation ever painted. The fade therefore waits for
+   the document to be visible and for a real animation frame, and only a late
+   safety timer (after the animation started) removes the overlay outright. */
+function hideBootSplash() {
+  if (bootSplashGone || bootSplashHiding) return;
+  bootSplashHiding = true;
+  const splash = $("#boot-splash");
+  if (!splash) {
+    bootSplashGone = true;
+    flushBootSplashWaiters();
+    return;
+  }
+  let started = false;
+  const finish = () => {
+    if (bootSplashGone) return;
+    bootSplashGone = true;
+    splash.remove();
+    flushBootSplashWaiters();
+  };
+  const startFade = () => {
+    if (started || bootSplashGone) return;
+    started = true;
+    let anim = null;
+    try {
+      anim = splash.animate(
+        [{ opacity: 1 }, { opacity: 0 }],
+        { duration: 420, easing: "cubic-bezier(.22, .61, .36, 1)",
+          fill: "forwards" });
+    } catch (err) {
+      anim = null;
+    }
+    if (anim) anim.finished.then(finish, finish);
+    else splash.classList.add("done");
+    // Only a broken animation reaches this; give it plenty of room so a slow
+    // first frame can never cut the fade short.
+    window.setTimeout(finish, 2500);
+  };
+  /* WebView2 may not paint frames while the window is being created. Wait for
+     one real animation frame so the fade starts on a frame that is actually
+     shown, but never wait longer than a moment in case frames never come. */
+  const waitForFrame = (cb, deadline) => {
+    let done = false;
+    const run = () => {
+      if (done) return;
+      done = true;
+      cb();
+    };
+    requestAnimationFrame(run);
+    window.setTimeout(run, deadline);
+  };
+  const hold = Math.max(0, 300 - performance.now());
+  window.setTimeout(() => waitForFrame(startFade, 1200), hold);
+}
+
 async function boot() {
   if (booted) return;
   if (!api()) return;
@@ -683,21 +869,39 @@ async function boot() {
   bindLogsTabs();
   setLogsTab(logsTab, true);
   initSegHover();
+  
+  // Load UI cache first so we can show cached data immediately
+  await loadUICache();
+  
+  // Load state and show the first screen before starting heavy background work.
   await refreshState();
-  preloadScreens();
-  queueMaximizedSync();
   setScreen("home");
-  if (typeof maybeShowWelcome === "function") maybeShowWelcome();
-  setInterval(pollOnce, 160);
-  if (typeof autoNetworkCheck === "function") autoNetworkCheck();
+  
   if (!S.instances.length) {
     setStatus("Create a profile to get started.");
   } else {
     setStatus("Ready.");
   }
+  hideBootSplash();
+  
+  // Warm the other tabs and start polling only once the splash is gone, so the
+  // fade stays smooth.
+  whenBootSplashHidden(() => {
+    preloadScreens();
+    queueMaximizedSync();
+    if (typeof maybeShowWelcome === "function") maybeShowWelcome();
+    setInterval(pollOnce, 160);
+  });
+  
+  // Network check runs even later (only if no results cached).
+  if (typeof autoNetworkCheck === "function") {
+    setTimeout(autoNetworkCheck, 2000);
+  }
 }
 
 bind();
 startOrb();
+// Never let the splash trap the UI if a boot step stalls.
+window.setTimeout(hideBootSplash, 12000);
 if (window.pywebview && window.pywebview.api) boot();
 window.addEventListener("pywebviewready", boot);

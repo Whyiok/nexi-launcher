@@ -25,6 +25,7 @@ function resetCreateMode() {
   $("#create-title").textContent = "New profile";
   $("#create-sub").textContent = "Pick any Minecraft version — missing files are downloaded from Mojang.";
   $("#btn-create").textContent = "Create profile";
+  syncCreateLoaderField();
   if (createModalOpen()) renderVersions();
 }
 
@@ -43,6 +44,7 @@ function openCreateModal() {
   const wasOpen = !modal.hidden;
   if (!wasOpen) createReturnFocus = document.activeElement;
   modal.hidden = false;
+  syncCreateLoaderField();
   // A new profile starts on the latest release, whether it was opened from
   // the New button, the empty state or the profile editor.
   if (!editSlug && !versions.selected) versions.selected = latestReleaseId();
@@ -77,10 +79,105 @@ function closeCreateModal(restoreFocus = true) {
   }
 }
 
+/* Custom dropdowns for the Minecraft version and the loader build. They share
+   the .vsel look used by the native selects, but keep their own searchable
+   list instead of a <select>. */
+function closeCreateDropdown(id) {
+  const wrap = $("#" + id);
+  if (!wrap || !wrap.classList.contains("open")) return;
+  wrap.classList.remove("open", "up");
+  const button = wrap.querySelector(".vsel-btn");
+  if (button) button.setAttribute("aria-expanded", "false");
+}
+
+function closeCreateDropdowns() {
+  $$("#screen-create .vsel-create.open").forEach((wrap) => {
+    wrap.classList.remove("open", "up");
+    const button = wrap.querySelector(".vsel-btn");
+    if (button) button.setAttribute("aria-expanded", "false");
+  });
+}
+
+function toggleCreateDropdown(id) {
+  const wrap = $("#" + id);
+  if (!wrap) return;
+  const button = wrap.querySelector(".vsel-btn");
+  if (button && button.disabled) return;
+  const wasOpen = wrap.classList.contains("open");
+  closeCreateDropdowns();
+  if (wasOpen) return;
+  wrap.classList.add("open");
+  if (button) button.setAttribute("aria-expanded", "true");
+  // Flip upwards when the menu would otherwise fall off the window.
+  const rect = wrap.getBoundingClientRect();
+  const below = window.innerHeight - rect.bottom;
+  if (below < 280 && rect.top > below) wrap.classList.add("up");
+  const selected = wrap.querySelector(".selected");
+  if (selected) selected.scrollIntoView({ block: "nearest" });
+}
+
+function syncCreateLoaderField() {
+  const vanilla = !LOADER_KEYS[loaderSel];
+  // Vanilla has no loader builds, so the version row folds away; any real
+  // loader brings it back enabled.
+  const frame = $("#screen-create .create-frame");
+  if (frame) frame.classList.toggle("vanilla", vanilla);
+  const field = $("#create-build-field");
+  if (field) field.classList.toggle("vanilla", vanilla);
+  const button = $("#build-select-btn");
+  if (button) {
+    // A list that is still loading cannot be opened: there is nothing to pick.
+    button.disabled = vanilla || builds.loading;
+    button.classList.toggle("loading", !vanilla && builds.loading);
+    const use = button.querySelector("use");
+    if (use) {
+      use.setAttribute("href",
+        (!vanilla && builds.loading) ? "#i-spinner" : "#i-chev");
+    }
+  }
+  const label = $("#build-select-label");
+  if (!label) return;
+  if (vanilla) {
+    closeCreateDropdown("build-select");
+    label.textContent = "Vanilla — no loader version";
+    return;
+  }
+  if (builds.loading) {
+    label.textContent = `${loaderSel} — loading versions…`;
+    return;
+  }
+  // Keep the button in step with the selected build; it used to be stuck on
+  // the vanilla text after switching loaders.
+  const build = builds.list[builds.selected];
+  label.textContent = build
+    ? `${loaderSel} ${build.version}`
+    : `${loaderSel} loader version`;
+}
+
 function initCreateModal() {
   const modal = $("#screen-create");
   if (!modal || modal.dataset.wired) return;
   modal.dataset.wired = "1";
+
+  const versionButton = $("#version-select-btn");
+  if (versionButton) {
+    versionButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleCreateDropdown("version-select");
+    });
+  }
+  const buildButton = $("#build-select-btn");
+  if (buildButton) {
+    buildButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleCreateDropdown("build-select");
+    });
+  }
+  document.addEventListener("pointerdown", (event) => {
+    if (modal.hidden) return;
+    if (event.target.closest("#version-select, #build-select")) return;
+    closeCreateDropdowns();
+  });
 
   const close = $("#btn-close-create");
   if (close) close.addEventListener("click", () => closeCreateModal());
@@ -89,6 +186,11 @@ function initCreateModal() {
 
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || modal.hidden || event.defaultPrevented) return;
+    if ($("#screen-create .vsel-create.open")) {
+      event.preventDefault();
+      closeCreateDropdowns();
+      return;
+    }
     event.preventDefault();
     closeCreateModal();
   });
@@ -121,7 +223,7 @@ function openEditProfile() {
   $("#btn-create").textContent = "Save changes";
   $("#new-name").value = S.instance.name || "";
   $("#version-search").value = "";
-  loaderSel = LOADER_LABELS[S.instance.loader] || "None";
+  loaderSel = LOADER_LABELS[S.instance.loader] || "Vanilla";
   setSeg("#loader-seg", loaderSel);
   versions.selected = S.instance.base || "";
   builds.request += 1;
@@ -130,9 +232,10 @@ function openEditProfile() {
   builds.selected = -1;
   renderBuilds();
   setScreen("create");
+  syncCreateLoaderField();
   if (!versions.loaded) loadVersions(false);
   else renderVersions();
-  if (loaderSel !== "None") loadBuilds();
+  if (loaderSel !== "Vanilla") loadBuilds();
 }
 
 /* --------------------------------------- version & loader (profile pane) */
@@ -319,7 +422,7 @@ function loadVersions(force) {
       screenStatus("create", `Could not load the Mojang version list: ${result.error}`, true);
     } else if (versions.rows.length) {
       screenStatus("create", `${versions.rows.length} versions — pick one`);
-      if (loaderSel !== "None" && versions.selected && !builds.list.length) {
+      if (loaderSel !== "Vanilla" && versions.selected && !builds.list.length) {
         loadBuilds();
       }
     } else {
@@ -362,6 +465,11 @@ function renderVersions() {
   if (versions.selected && !rows.some((row) => row.id === versions.selected)) {
     versions.selected = "";
   }
+  const label = $("#version-select-label");
+  if (label) {
+    label.textContent = versions.selected
+      ? `Minecraft ${versions.selected}` : "Pick a version";
+  }
 
   if (!rows.length) {
     list.appendChild(elem("div", "empty-row",
@@ -377,10 +485,14 @@ function renderVersions() {
       selected: entry.id === versions.selected,
       cls: "version-row",
       onClick: () => {
-        if (versions.selected === entry.id) return;
+        if (versions.selected === entry.id) {
+          closeCreateDropdown("version-select");
+          return;
+        }
         versions.selected = entry.id;
         renderVersions();
-        if (loaderSel !== "None") loadBuilds();
+        closeCreateDropdown("version-select");
+        if (loaderSel !== "Vanilla") loadBuilds();
       },
     });
     list.appendChild(row);
@@ -391,7 +503,8 @@ function setLoader(label) {
   if (S.busy === "create" || label === loaderSel) return;
   loaderSel = label;
   setSeg("#loader-seg", label);
-  if (label === "None") {
+  syncCreateLoaderField();
+  if (label === "Vanilla") {
     builds.request += 1;
     builds.loading = false;
     builds.list = [];
@@ -415,6 +528,7 @@ function loadBuilds() {
   const request = builds.request;
   builds.list = [];
   builds.selected = -1;
+  closeCreateDropdown("build-select");
   renderBuilds();
   screenStatus("create", `Looking up ${loaderSel} builds for ${versions.selected}…`);
   call("builds", key, versions.selected).then((result) => {
@@ -445,7 +559,16 @@ function loadBuilds() {
 function renderBuilds() {
   const list = $("#build-list");
   list.replaceChildren();
+  syncCreateLoaderField();
   if (!builds.list.length) {
+    if (builds.loading) {
+      const skeleton = elem("div", "build-skeleton");
+      for (let i = 0; i < 4; i += 1) {
+        skeleton.appendChild(elem("div", "skeleton-row"));
+      }
+      list.appendChild(skeleton);
+      return;
+    }
     let text = "Pick a loader above.";
     if (loaderSel === "None") text = "No loader — vanilla profile.";
     else if (builds.loading) text = "Loading…";
@@ -474,7 +597,7 @@ async function createProfile() {
   }
   const key = LOADER_KEYS[loaderSel] || null;
   if (key && builds.selected < 0) {
-    screenStatus("create", "Pick a loader build, or set the loader to None.", true);
+    screenStatus("create", "Pick a loader build, or set the loader to Vanilla.", true);
     return;
   }
   const build = key ? builds.list[builds.selected].version : null;
@@ -619,11 +742,18 @@ async function importModpack() {
 function appendCreateLog(line) {
   createLogLines.push(line);
   const log = $("#create-log");
+  log.classList.remove("hidden");
   log.appendChild(canvasText(line));
   log.scrollTop = log.scrollHeight;
+  showCreateCopyButton();
 }
 
 function clearCreateLog() {
   createLogLines.length = 0;
-  $("#create-log").replaceChildren();
+  const log = $("#create-log");
+  if (log) {
+    log.replaceChildren();
+    log.classList.add("hidden");
+  }
+  hideCreateCopyButton();
 }

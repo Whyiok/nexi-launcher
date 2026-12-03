@@ -3,7 +3,6 @@
 import urllib.parse
 from pathlib import Path
 
-from .. import curseforge
 from ..config import LOG_FILE, MAX_LOG_BACKLOG
 from ..instances import instance_log_file
 from ..logging_setup import log
@@ -12,7 +11,6 @@ from ..net import (
     normalize_proxy, parse_dns_servers, reset_host_state,
     set_dns as apply_dns, set_mirror_mode, set_proxy as apply_proxy,
 )
-from ..util import open_in_system
 
 
 class DiagnosticsApi:
@@ -188,21 +186,4 @@ class DiagnosticsApi:
         log.info("DNS servers: %s", value or "system")
         return {"ok": True, "dns": value, "state": self.state()}
 
-    def set_curseforge_key(self, value):
-        """Store a personal CurseForge API key in accounts.json."""
-        text = str(value or "").strip()
-        if len(text) > 200 or any(char.isspace() for char in text):
-            return {"ok": False,
-                    "error": "That does not look like a CurseForge API key.",
-                    "state": self.state()}
-        with self._lock:
-            self._curseforge_key = text
-            self._save_accounts()
-        curseforge.set_api_key(text)
-        log.info("CurseForge API key: %s", "saved" if text else "cleared")
-        return {"ok": True, "set": bool(text), "state": self.state()}
 
-    def curseforge_key_page(self):
-        """Open the CurseForge console where personal API keys are created."""
-        open_in_system(curseforge.CF_KEY_PAGE)
-        return {"ok": True}

@@ -2,12 +2,24 @@
 
 /* ------------------------------------------------------------- app state */
 
-const THEMES = ["mint", "orange", "indigo"];
-const THEME_NAMES = { mint: "Mint", orange: "Soft orange", indigo: "Indigo" };
+const THEMES = ["mint", "orange", "indigo", "white", "red", "yellow", "custom"];
+const THEME_NAMES = { 
+  mint: "Mint", 
+  orange: "Soft orange", 
+  indigo: "Indigo",
+  white: "White",
+  red: "Red",
+  yellow: "Yellow",
+  custom: "Custom"
+};
 const THEME_BRAND_ICONS = {
   mint: "star_icon.svg",
   orange: "star_icon_orange.svg",
   indigo: "star_icon_blue.svg",
+  white: "star_icon_white.svg",
+  red: "star_icon_red.svg",
+  yellow: "star_icon_yellow.svg",
+  custom: "star_icon_custom.svg",
 };
 const MODES = ["dark", "light"];
 const DESIGNS = ["classic", "material"];
@@ -24,6 +36,21 @@ function applyTheme(theme) {
   if (next === activeTheme) return;
   activeTheme = next;
   document.documentElement.dataset.theme = next;
+  
+  const root = document.documentElement;
+  
+  // Clear custom color overrides if switching away from custom theme
+  if (next !== "custom") {
+    root.style.removeProperty("--accent");
+    root.style.removeProperty("--accent-hover");
+    root.style.removeProperty("--accent-rgb");
+    root.style.removeProperty("--accent-fg");
+    root.style.removeProperty("--seed");
+  } else if (S.custom_color) {
+    // Apply custom color if custom theme is selected
+    applyCustomColorToTheme(S.custom_color);
+  }
+  
   // The wordmark icon is a separate SVG per accent so it keeps its sparkle
   // colour in every theme.
   const brandIcon = document.querySelector(".brand-icon");
@@ -38,6 +65,46 @@ function applyTheme(theme) {
   startOrb();
   if (typeof refreshMaterialTokens === "function") refreshMaterialTokens();
   if (typeof refreshHomePanorama === "function") refreshHomePanorama();
+}
+
+function applyCustomColorToTheme(hex) {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return;
+  
+  const root = document.documentElement;
+  root.style.setProperty("--accent", hex);
+  root.style.setProperty("--accent-rgb", `${rgb.r}, ${rgb.g}, ${rgb.b}`);
+  root.style.setProperty("--seed", hex);
+  
+  // Calculate hover color (lighter)
+  const hover = lightenColor(hex, 15);
+  root.style.setProperty("--accent-hover", hover);
+  
+  // Calculate fg color based on brightness
+  const brightness = (rgb.r * 299 + rgb.g * 587 + rgb.b * 114) / 1000;
+  const fg = brightness > 128 ? "#0a0a0a" : "#ffffff";
+  root.style.setProperty("--accent-fg", fg);
+}
+
+function hexToRgb(hex) {
+  const match = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+  return match ? {
+    r: parseInt(match[1], 16),
+    g: parseInt(match[2], 16),
+    b: parseInt(match[3], 16)
+  } : null;
+}
+
+function lightenColor(hex, percent) {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return hex;
+  
+  const amount = Math.round(2.55 * percent);
+  const r = Math.min(255, rgb.r + amount);
+  const g = Math.min(255, rgb.g + amount);
+  const b = Math.min(255, rgb.b + amount);
+  
+  return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
 }
 
 function applyMode(mode) {
@@ -94,7 +161,9 @@ function applyState(next) {
   renderProfiles();
   renderTabs();
   updateScreenHeads();
-  fillSettings();
+  // Only rebuild Settings DOM when the Settings screen is active, otherwise
+  // the signature-caching inside fillSettings will skip redundant work later.
+  if (screen === "settings") fillSettings();
   if (screen === "account" && typeof loadSkin === "function") loadSkin();
   if (typeof syncSharedAccount === "function") syncSharedAccount();
   if (screen === "home") {
@@ -190,30 +259,41 @@ function setScreen(name) {
 
   if (name === "home") {
     renderHome();
-    loadHome();
     startHomePanorama();
-    renderFriendsGate();
-    loadFriends();
-    if (typeof loadSharedAvailable === "function") loadSharedAvailable();
+    // Defer API calls until after the CSS transition finishes (200ms).
+    setTimeout(() => {
+      loadHome();
+      renderFriendsGate();
+      loadFriends();
+      if (typeof loadSharedAvailable === "function") loadSharedAvailable();
+    }, 200);
   } else if (name === "profiles") {
     renderProfiles();
   } else if (name === "mods" || name === "modpacks") {
     initMods(name === "modpacks" ? "modpack" : "");
-    if (mods.searchedKey !== browserKey()) searchMods();
+    if (mods.searchedKey !== browserKey()) {
+      setTimeout(() => searchMods(), 200);
+    }
   } else if (name === "loaders") {
     initLoaders();
-    if (lb.key !== instanceKey()) loadLoaderBuilds();
+    if (lb.key !== instanceKey()) {
+      setTimeout(() => loadLoaderBuilds(), 200);
+    }
   } else if (name === "account") {
     fillAccount();
-    loadSkin();
+    // Skin API call deferred so the transition runs smoothly.
+    setTimeout(() => loadSkin(), 200);
   } else if (name === "settings") {
     fillSettings();
-    openLogs();
-    openNetwork();
-    if (openBypass) {
-      setSettingsTab("bypass", true);
-      openZapret();
-    }
+    // Logs/network data loads after the transition.
+    setTimeout(() => {
+      openLogs();
+      openNetwork();
+      if (openBypass) {
+        setSettingsTab("bypass", true);
+        openZapret();
+      }
+    }, 200);
   }
   requestAnimationFrame(() => {
     updateAllSegFills();

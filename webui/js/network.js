@@ -223,31 +223,6 @@ async function saveDnsSetting() {
   }
 }
 
-async function saveCurseforgeKey() {
-  const input = $("#curseforge-key");
-  const button = $("#btn-save-curseforge-key");
-  if (!input) return;
-  const value = input.value.trim();
-  if (button) button.disabled = true;
-  try {
-    const result = await call("set_curseforge_key", value);
-    if (!result || !result.ok) {
-      setStatus((result && result.error)
-        || "Could not save the CurseForge API key.", true);
-      return;
-    }
-    if (result.state) applyState(result.state);
-    input.value = "";
-    renderNetworkSettings();
-    syncKindUi();
-    setStatus(result.set
-      ? "CurseForge API key saved."
-      : "CurseForge API key cleared.");
-  } finally {
-    if (button) button.disabled = false;
-  }
-}
-
 function bindNetworkSettings() {
   const bind = (inputId, buttonId, handler) => {
     const button = $("#" + buttonId);
@@ -261,11 +236,6 @@ function bindNetworkSettings() {
   };
   bind("proxy-url", "btn-save-proxy", saveProxySetting);
   bind("dns-servers", "btn-save-dns", saveDnsSetting);
-  bind("curseforge-key", "btn-save-curseforge-key", saveCurseforgeKey);
-  const keyPage = $("#btn-curseforge-key-page");
-  if (keyPage) keyPage.addEventListener("click", () => {
-    call("curseforge_key_page");
-  });
   $$("#dns-presets [data-dns-preset]").forEach((button) => {
     button.addEventListener("click", () => {
       const input = $("#dns-servers");

@@ -61,6 +61,7 @@ def open_in_system(path) -> None:
 _PICK_LOCK = threading.Lock()
 
 _OFN_READONLY = 0x00000001
+_OFN_OVERWRITEPROMPT = 0x00000002
 _OFN_HIDEREADONLY = 0x00000004
 _OFN_NOCHANGEDIR = 0x00000008
 _OFN_PATHMUSTEXIST = 0x00000800
@@ -176,6 +177,86 @@ def pick_file(title="Select a file", filters=None, default_ext="") -> str:
     # One dialog at a time: two stacked pickers confuse the shell.
     with _PICK_LOCK:
         worker = threading.Thread(target=run, name="nexi-file-picker",
+                                  daemon=True)
+        worker.start()
+        worker.join()
+    if result["error"] is not None:
+        raise result["error"]
+    return result["path"]
+
+
+_SAVE_FILENAME_W = None
+
+
+def _run_save_dialog(title: str, filters, default_ext: str,
+                     initial_name: str, initial_dir: str) -> str:
+    """Show the modal "Save as" dialog on the calling thread."""
+    global _SAVE_FILENAME_W
+    if _SAVE_FILENAME_W is None:
+        comdlg32 = ctypes.WinDLL("comdlg32", use_last_error=True)
+        comdlg32.GetSaveFileNameW.argtypes = [
+            ctypes.POINTER(_OPENFILENAMEW)]
+        comdlg32.GetSaveFileNameW.restype = wintypes.BOOL
+        comdlg32.CommDlgExtendedError.restype = wintypes.DWORD
+        _SAVE_FILENAME_W = comdlg32
+
+    buffer = ctypes.create_unicode_buffer(str(initial_name or ""), 32768)
+    filter_text = ctypes.create_unicode_buffer(_dialog_filters(filters))
+    owner = ctypes.windll.user32.GetForegroundWindow()
+    info = _OPENFILENAMEW()
+    info.lStructSize = ctypes.sizeof(_OPENFILENAMEW)
+    info.hwndOwner = owner
+    info.lpstrFilter = ctypes.cast(filter_text, ctypes.c_wchar_p)
+    info.nFilterIndex = 1
+    info.lpstrFile = ctypes.cast(buffer, ctypes.c_wchar_p)
+    info.nMaxFile = len(buffer)
+    info.lpstrTitle = title
+    info.lpstrDefExt = default_ext or None
+    info.lpstrInitialDir = str(initial_dir) if initial_dir else None
+    info.Flags = (_OFN_EXPLORER | _OFN_OVERWRITEPROMPT | _OFN_PATHMUSTEXIST
+                  | _OFN_NOCHANGEDIR | _OFN_HIDEREADONLY
+                  | _OFN_DONTADDTORECENT)
+
+    if _SAVE_FILENAME_W.GetSaveFileNameW(ctypes.byref(info)):
+        return buffer.value
+    error = _SAVE_FILENAME_W.CommDlgExtendedError()
+    if error:
+        raise OSError(f"the file dialog failed (code {error})")
+    return ""
+
+
+def pick_save(title="Save file", filters=None, default_ext="",
+              initial_name="", initial_dir="") -> str:
+    """Show the Windows "Save as" dialog and return the chosen path.
+
+    Returns an empty string when the user cancels, raises ``OSError`` when the
+    dialog itself could not be shown, and returns "" on other platforms.
+    """
+    if os.name != "nt":
+        return ""
+    filters = tuple(filters or (("All files", "*.*"),))
+    result = {"path": "", "error": None}
+
+    def run():
+        try:
+            ctypes.windll.ole32.CoInitializeEx(None, 2)
+            initialised = True
+        except OSError:
+            initialised = False
+        try:
+            result["path"] = _run_save_dialog(
+                title, filters, default_ext, initial_name, initial_dir)
+        except Exception as exc:  # noqa: BLE001 - re-raised in the caller
+            result["error"] = exc
+        finally:
+            if initialised:
+                try:
+                    ctypes.windll.ole32.CoUninitialize()
+                except OSError:
+                    pass
+
+    with _PICK_LOCK:
+        worker = threading.Thread(target=run, name="nexi-save-picker",
                                   daemon=True)
         worker.start()
         worker.join()

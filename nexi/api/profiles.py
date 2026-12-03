@@ -1,17 +1,21 @@
 """Profiles: selection, state and per-build contents."""
 
+import hashlib
 import json
 import os
 import shutil
 import time
 import urllib.request
+import zipfile
 from pathlib import Path
 
-from ..config import ELY_SKIN_SITE, INSTANCES_DIR, LOG_DIR, LOG_FILE, MC
-from ..ely_auth import ELY_OAUTH_CLIENT_ID_DEFAULT
+from ..config import (ELY_SKIN_SITE, INSTANCES_DIR, LOG_DIR, LOG_FILE, MC,
+                      OFFLINE_ACCOUNTS_ENABLED)
 from .. import media
 from ..curseforge import curseforge_icon
 from ..game_options import normalize_defaults, write_game_options
+from ..jvm import (JVM_PRESETS, preset_args, preset_id_for, preset_label,
+                   recommended_ram)
 from ..logging_setup import log
 from ..instances import (
     BANNER_SUFFIXES, BANNER_VIDEO_SUFFIXES, ICON_MAX_BYTES, ICON_SUFFIXES,
@@ -19,13 +23,14 @@ from ..instances import (
     instance_game_dir, instance_log_file, instance_mods_dir, list_instances,
     parse_java_args, profile_banner_path, profile_icon_data_url,
     profile_loader_version, read_instance, read_modrinth_cache,
-    read_packs_state, screenshot_entries,
+    read_mods_state, read_packs_state, resolve_mod_file, screenshot_entries,
     write_instance, write_modrinth_cache, write_packs_state,
 )
 from ..modpacks import _zip_member_target
-from ..modrinth import modrinth_get
-from ..ms_auth import MS_CLIENT_ID_DEFAULT
-from ..util import copy_image_to_clipboard, open_in_system, pick_file
+from ..modrinth import modrinth_get, primary_file
+from ..system import total_memory_gb
+from ..util import (copy_image_to_clipboard, open_in_system, pick_file,
+                    pick_save, safe_filename)
 from ..version import VERSION
 from ..versions import (
     detect_loader, game_version_of, load_version, version_meta,
@@ -104,6 +109,8 @@ class ProfilesApi:
             "ram": ram,
             # Extra JVM arguments this build adds after the memory flags.
             "java_args": self._java_args_of(instance),
+            # "aikar", "g1", "none" or "" when the arguments are hand-written.
+            "jvm_preset": preset_id_for(self._java_args_of(instance)),
             # Back up this profile's worlds before each launch.
             "auto_backup": bool(instance.get("auto_backup")),
             # Game options written into options.txt before each launch.
@@ -131,6 +138,9 @@ class ProfilesApi:
         with self._lock:
             instance = self.active_instance()
             active_account = self._active_account()
+            if (not OFFLINE_ACCOUNTS_ENABLED and active_account is not None
+                    and active_account.get("type") == "offline"):
+                active_account = None
             items = [self._summary(item) for item in self.instances]
             active = None
             if instance is not None:
@@ -160,28 +170,19 @@ class ProfilesApi:
                 "mirror": self.mirror,
                 "proxy": self.proxy,
                 "dns": self.dns,
-                "curseforge_key_set": bool(self._curseforge_key),
                 "accounts": [self._account_public(account)
-                             for account in self._accounts],
-                "active_account": self._active_account_id,
-                "ms": {"client_id": self._ms_client_id,
-                       "built_in": bool(MS_CLIENT_ID_DEFAULT),
-                       "signed_in": any(account["type"] == "microsoft"
-                                        for account in self._accounts)},
+                             for account in self._accounts
+                             if OFFLINE_ACCOUNTS_ENABLED
+                             or account["type"] != "offline"],
+                "active_account": (self._active_account_id
+                                   if active_account is not None else ""),
+                "offline_enabled": OFFLINE_ACCOUNTS_ENABLED,
                 "ely": {"signed_in": any(account["type"] == "ely"
                                          for account in self._accounts),
                         "browser": any(
                             account["type"] == "ely"
                             and account.get("kind") == "oauth"
-                            for account in self._accounts),
-                        "oauth": {
-                            "client_id": self._ely_oauth_client_id,
-                            "redirect_uri": self._ely_oauth_redirect,
-                            "pkce": not bool(self._ely_oauth_secret),
-                            "built_in": bool(ELY_OAUTH_CLIENT_ID_DEFAULT),
-                            "configured": bool(
-                                self._ely_oauth_client_id
-                                or ELY_OAUTH_CLIENT_ID_DEFAULT)}},
+                            for account in self._accounts)},
                 "nexi": {
                     "base_url": str(getattr(self, "nexi_base_url", "") or ""),
                     "signed_in": any(account["type"] == "nexi"
@@ -330,6 +331,78 @@ class ProfilesApi:
         message = (f'Java arguments for "{name}" cleared.' if not args
                    else f'Java arguments for "{name}" saved.')
         return {"ok": True, "message": message, "state": self.state()}
+
+    def instance_apply_jvm(self, preset, ram=None):
+        """Store one of the built-in JVM presets for the selected profile."""
+        preset = str(preset or "").lower()
+        if preset not in JVM_PRESETS:
+            return {"ok": False, "error": "Unknown JVM preset.",
+                    "state": self.state()}
+        with self._lock:
+            instance = self.active_instance()
+            if instance is None:
+                return {"ok": False, "error": "Select a profile first.",
+                        "state": self.state()}
+            args = preset_args(preset)
+            if args:
+                instance["java_args"] = args
+            else:
+                instance.pop("java_args", None)
+            if ram is not None:
+                try:
+                    ram = int(ram)
+                except (TypeError, ValueError):
+                    ram = None
+            if ram is not None:
+                ram = max(self.RAM_MIN, min(self.RAM_MAX, ram))
+                instance["ram"] = ram
+                self.ram = ram
+            write_instance(instance["_root"], instance)
+            name = instance.get("name", "This profile")
+            slug = instance.get("_slug", "")
+            self._save()
+        log.info("Profile JVM preset applied: slug=%r preset=%r ram=%s",
+                 slug, preset, ram)
+        label = preset_label(preset)
+        message = (f'"{name}" now uses {label}.'
+                   if preset != "none"
+                   else f'"{name}" uses the launcher default JVM flags.')
+        return {"ok": True, "message": message, "state": self.state()}
+
+    def instance_optimize(self):
+        """Pick a heap size from the mod count and apply Aikar's flags."""
+        with self._lock:
+            instance = self.active_instance()
+            if instance is None:
+                return {"ok": False, "error": "Select a profile first.",
+                        "state": self.state()}
+            mods_dir = instance_mods_dir(instance["_root"])
+            mod_count = 0
+            if mods_dir.is_dir():
+                try:
+                    mod_count = sum(
+                        1 for path in mods_dir.iterdir()
+                        if path.is_file()
+                        and path.name.lower().endswith(".jar"))
+                except OSError:
+                    mod_count = 0
+            ram = recommended_ram(mod_count, total_memory_gb(),
+                                  self.RAM_MIN, self.RAM_MAX)
+            instance["java_args"] = preset_args("aikar")
+            instance["ram"] = ram
+            self.ram = ram
+            write_instance(instance["_root"], instance)
+            name = instance.get("name", "This profile")
+            slug = instance.get("_slug", "")
+            self._save()
+        log.info("Profile optimized: slug=%r mods=%d ram=%d",
+                 slug, mod_count, ram)
+        return {
+            "ok": True,
+            "message": (f'"{name}" optimized: {ram} GB and Aikar\'s flags '
+                        f"for {mod_count} mods."),
+            "state": self.state(),
+        }
 
     def instance_set_auto_backup(self, enabled):
         """Back up this profile's worlds before every launch."""
@@ -815,3 +888,237 @@ class ProfilesApi:
             write_instance(root, data)
         self.refresh_instances(select=self.selected_slug)
         return {"ok": True, "state": self.state()}
+
+    def pick_image(self, kind="icon"):
+        """Pick an image file for icon or banner during profile creation."""
+        if os.name != "nt":
+            return {"ok": False, "error": "The image picker needs Windows."}
+        if kind == "icon":
+            title = "Select a profile icon"
+            filters = (("Images", "*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp"),
+                       ("All files", "*.*"))
+        else:
+            title = "Select a build banner"
+            filters = (("Images and videos",
+                        "*.png;*.jpg;*.jpeg;*.webp;*.gif;*.mp4;*.webm"),
+                       ("Images", "*.png;*.jpg;*.jpeg;*.webp;*.gif"),
+                       ("Video", "*.mp4;*.webm"),
+                       ("All files", "*.*"))
+        try:
+            picked = pick_file(title, filters)
+        except OSError as exc:
+            return {"ok": False, "error": f"Could not open the file picker: {exc}"}
+        if not picked:
+            return {"ok": False, "cancelled": True}
+        return {"ok": True, "path": picked}
+
+    # ---------------------------------------------------------- export
+
+    def _export_versions(self, version_ids):
+        """version id -> Modrinth version object, fetched in one batch."""
+        ids = sorted({str(item) for item in version_ids if item})
+        found = {}
+        for start in range(0, len(ids), 100):
+            chunk = ids[start:start + 100]
+            try:
+                items = modrinth_get(
+                    "/versions", {"ids": json.dumps(chunk)}, timeout=30)
+            except Exception as exc:  # noqa: BLE001 - export falls back
+                log.warning("Export: Modrinth lookup failed: %s", exc)
+                continue
+            for item in items if isinstance(items, list) else []:
+                version_id = str(item.get("id") or "")
+                if version_id:
+                    found[version_id] = item
+        return found
+
+    @staticmethod
+    def _hash_file(path):
+        sha1 = hashlib.sha1()
+        sha512 = hashlib.sha512()
+        with Path(path).open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                sha1.update(chunk)
+                sha512.update(chunk)
+        return sha1.hexdigest(), sha512.hexdigest()
+
+    @staticmethod
+    def _export_extra_files(game_dir):
+        """Files inside the game folder that belong in overrides/."""
+        skip = {"mods", "saves", "screenshots", "logs", "crash-reports",
+                "debug", ".mixin.out"}
+        game = Path(game_dir)
+        if not game.is_dir():
+            return
+        for dirpath, dirnames, filenames in os.walk(game):
+            current = Path(dirpath)
+            relative = current.relative_to(game)
+            top = relative.parts[0].lower() if relative.parts else ""
+            if top in skip:
+                dirnames[:] = []
+                continue
+            dirnames[:] = sorted(
+                (name for name in dirnames
+                 if not name.lower().startswith(".nexi")), key=str.lower)
+            for filename in sorted(filenames, key=str.lower):
+                if filename.lower().startswith(".nexi"):
+                    continue
+                yield current / filename
+
+    def export_profile(self, path=None):
+        """Write the selected profile as a Modrinth ``.mrpack`` archive.
+
+        Downloads come from Modrinth when the mod is tracked there; every
+        other jar and all config files are bundled under ``overrides/``.
+        Worlds, screenshots and logs are never included.
+        """
+        with self._lock:
+            instance = self.active_instance()
+            if instance is None:
+                return {"ok": False, "error": "Select a profile first."}
+            root = Path(instance["_root"])
+            name = str(instance.get("name") or root.name)
+            summary = self._summary(instance)
+        if not path:
+            default_name = f"{safe_filename(name)}.mrpack"
+            initial = Path.home() / "Downloads"
+            try:
+                picked = pick_save(
+                    "Export profile",
+                    (("Modrinth modpack", "*.mrpack"),
+                     ("Zip archive", "*.zip"),
+                     ("All files", "*.*")),
+                    "mrpack", default_name,
+                    str(initial if initial.is_dir() else Path.home()))
+            except OSError as exc:
+                return {"ok": False,
+                        "error": f"Could not open the save dialog: {exc}"}
+            if not picked:
+                return {"ok": False, "cancelled": True}
+            path = picked
+        target = Path(str(path))
+        if target.suffix.lower() not in (".mrpack", ".zip"):
+            target = target.with_suffix(".mrpack")
+
+        game_dir = instance_game_dir(root)
+        mods_dir = instance_mods_dir(root)
+        tracked = {}
+        for project_id, entry in read_mods_state(root).items():
+            if isinstance(entry, dict) and entry.get("filename"):
+                tracked[safe_filename(str(entry["filename"]))] = (
+                    str(project_id), entry)
+
+        jars = []
+        if mods_dir.is_dir():
+            try:
+                jars = [item for item in sorted(
+                    mods_dir.iterdir(), key=lambda item: item.name.lower())
+                    if item.is_file() and (
+                        item.name.lower().endswith(".jar")
+                        or item.name.lower().endswith(".jar.disabled"))]
+            except OSError:
+                jars = []
+
+        entries = []
+        bundled_mods = []
+        version_ids = []
+        for jar in jars:
+            # A switched-off mod travels as a disabled jar in overrides/.
+            if jar.name.lower().endswith(".jar.disabled"):
+                bundled_mods.append(jar)
+                continue
+            item = tracked.get(jar.name)
+            if not item:
+                continue
+            entry = item[1]
+            if str(entry.get("source") or "modrinth") != "modrinth":
+                continue
+            version_id = str(entry.get("version_id") or "")
+            if version_id:
+                version_ids.append(version_id)
+            entries.append((jar, entry))
+        versions = self._export_versions(version_ids)
+
+        files = []
+        for jar, entry in entries:
+            version = versions.get(str(entry.get("version_id") or ""))
+            remote = None
+            if version:
+                remote_files = version.get("files") or []
+                remote = next(
+                    (item for item in remote_files
+                     if str(item.get("filename") or "") == jar.name),
+                    None) or primary_file(version)
+            url = str((remote or {}).get("url") or "")
+            if not url:
+                bundled_mods.append(jar)
+                continue
+            try:
+                sha1, sha512 = self._hash_file(jar)
+                size = jar.stat().st_size
+            except OSError as exc:
+                log.warning("Export: cannot hash %s: %s", jar.name, exc)
+                bundled_mods.append(jar)
+                continue
+            files.append({
+                "path": f"mods/{jar.name}",
+                "hashes": {"sha1": sha1, "sha512": sha512},
+                "env": {"client": "required", "server": "required"},
+                "downloads": [url],
+                "fileSize": size,
+            })
+
+        index = {
+            "formatVersion": 1,
+            "game": "minecraft",
+            "versionId": "1.0.0",
+            "name": name[:64],
+            "summary": (f"Minecraft {summary.get('base') or '?'} · "
+                        f"{summary.get('loader_label') or 'vanilla'}"
+                        )[:256],
+            "files": files,
+        }
+        dependencies = {}
+        base = str(summary.get("base") or "")
+        loader = str(summary.get("loader") or "any")
+        loader_version = str(summary.get("loader_version") or "")
+        if base:
+            dependencies["minecraft"] = base
+        if loader in ("fabric", "quilt", "forge", "neoforge") and loader_version:
+            dependencies[f"{loader}-loader" if loader in (
+                "fabric", "quilt") else loader] = loader_version
+        if dependencies:
+            index["dependencies"] = dependencies
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        partial = target.with_suffix(target.suffix + ".part")
+        copied = 0
+        try:
+            with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED,
+                                 allowZip64=True) as archive:
+                archive.writestr(
+                    "modrinth.index.json",
+                    json.dumps(index, indent=2, ensure_ascii=False))
+                for jar in bundled_mods:
+                    archive.write(jar, f"overrides/mods/{jar.name}")
+                    copied += 1
+                for extra in self._export_extra_files(game_dir):
+                    relative = extra.relative_to(game_dir).as_posix()
+                    archive.write(extra, f"overrides/{relative}")
+                    copied += 1
+            os.replace(partial, target)
+        except OSError as exc:
+            try:
+                partial.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return {"ok": False,
+                    "error": f"Could not write the modpack: {exc}"}
+        log.info("Profile exported: slug=%r path=%r downloads=%d bundled=%d",
+                 summary.get("slug"), str(target), len(files), copied)
+        return {
+            "ok": True,
+            "message": (f'Exported "{name}": {len(files)} downloads and '
+                        f"{copied} bundled files."),
+            "path": str(target),
+        }
