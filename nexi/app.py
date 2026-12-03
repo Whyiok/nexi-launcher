@@ -66,6 +66,35 @@ def enable_gpu_rendering() -> None:
         log.exception("main: could not enable WebView2 GPU arguments")
 
 
+def _acquire_single_instance():
+    """Hold a named mutex so only one launcher runs per Windows session.
+
+    Returns the handle when this process owns the launcher, ``False`` when
+    another instance is already running, and ``None`` when the check is not
+    available (non-Windows, or disabled with ``MC_LAUNCHER_MULTI=1``).
+    """
+    if os.name != "nt":
+        return None
+    if os.environ.get("MC_LAUNCHER_MULTI", "").lower() in (
+            "1", "true", "yes", "on"):
+        return None
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.CreateMutexW(None, False,
+                                       "Local\\NexiLauncher.SingleInstance")
+        if not handle:
+            return None
+        if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+            kernel32.CloseHandle(handle)
+            return False
+        return handle
+    except Exception:
+        log.exception("main: single-instance check failed")
+        return None
+
+
 def main():
     # The downloaded build starts with --nexi-finish-update to swap files
     # after this process exits; it must not open a window or touch settings.
@@ -79,6 +108,16 @@ def main():
 
     setup_logging()
     log.info("main: starting")
+    log.info("main: data dir %s (portable=%s)", config.DATA_DIR,
+             config.portable_mode())
+
+    singleton = _acquire_single_instance()
+    if singleton is False:
+        log.warning("main: another launcher instance is already running")
+        link_uri = link_uri_from_args(sys.argv[1:])
+        if link_uri and forward_link(link_uri):
+            log.info("main: nexi link forwarded to the running launcher")
+        return
     # The site opens nexi://link?token=... when an account is linked; keep the
     # handler pointing at this exe (it may have moved after an update).
     register_protocol()

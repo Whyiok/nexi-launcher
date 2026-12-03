@@ -19,7 +19,8 @@ from ..net import (MIRROR_MODES, normalize_proxy, set_dns, set_mirror_mode,
                    set_mirror_notifier, set_proxy)
 from ..secret_store import (protect_account,
                             store_needs_encryption, unprotect_store)
-from ..util import _read_json, open_in_system, pick_file
+from ..util import (_read_json, atomic_write_text, open_in_system,
+                    pick_file)
 
 
 class BaseApi:
@@ -452,9 +453,8 @@ class BaseApi:
             "active_account": self._active_account_id,
         }
         try:
-            path = Path(self._accounts_path())
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            atomic_write_text(self._accounts_path(),
+                              json.dumps(data, indent=2))
         except OSError:
             pass
 
@@ -512,7 +512,7 @@ class BaseApi:
                 changed = True
         if changed:
             try:
-                path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+                atomic_write_text(path, json.dumps(data, indent=2))
             except OSError:
                 pass
 
@@ -712,8 +712,10 @@ class BaseApi:
             data["default_game_options"] = normalize_defaults(
                 self.default_game_options)
         try:
-            Path(self._settings_path()).write_text(
-                json.dumps(data, indent=2), encoding="utf-8")
+            Path(self._settings_path()).parent.mkdir(parents=True,
+                                                      exist_ok=True)
+            atomic_write_text(self._settings_path(),
+                              json.dumps(data, indent=2))
         except OSError:
             pass
         self._save_accounts()
