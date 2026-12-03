@@ -662,6 +662,88 @@ function createFile(parentPath) {
   });
 }
 
+/* --------------------------------------------------------------- trash --- */
+
+async function renderFilesTrash() {
+  const host = $("#files-trash-list");
+  if (!host) return;
+  host.replaceChildren();
+  const result = await filesCall("profile_trash");
+  if (!result.ok) {
+    host.appendChild(elem("p", "files-dialog-text", result.error
+      || "Could not read the trash."));
+    return;
+  }
+  const items = Array.isArray(result.items) ? result.items : [];
+  if (!items.length) {
+    host.appendChild(elem("p", "files-dialog-text",
+      "The trash is empty. Deleted files stay here for 7 days."));
+    return;
+  }
+  for (const item of items) {
+    const row = elem("div", "files-trash-row");
+    const text = elem("div", "files-trash-text");
+    const name = elem("span", "files-trash-name", item.name || "?");
+    if (item.is_dir) {
+      const tag = elem("span", "files-trash-tag", "folder");
+      name.appendChild(tag);
+    }
+    const meta = elem("span", "hint",
+      `${item.path || item.name} · deleted ${formatTrashDate(item.deleted)}`);
+    text.append(name, meta);
+    row.appendChild(text);
+    if (item.restorable !== false) {
+      const restore = elem("button", "btn ghost sm", "Restore");
+      restore.type = "button";
+      restore.addEventListener("click", () => restoreTrashItem(item));
+      row.appendChild(restore);
+    } else {
+      row.appendChild(elem("span", "hint", "other profile"));
+    }
+    host.appendChild(row);
+  }
+}
+
+function formatTrashDate(value) {
+  const date = new Date((Number(value) || 0) * 1000);
+  if (Number.isNaN(date.getTime())) return "recently";
+  return date.toLocaleDateString(undefined,
+    { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+async function openFilesTrash() {
+  const panel = $("#files-trash");
+  if (!panel) return;
+  panel.classList.remove("hidden");
+  await renderFilesTrash();
+}
+
+function closeFilesTrash() {
+  const panel = $("#files-trash");
+  if (panel) panel.classList.add("hidden");
+}
+
+async function restoreTrashItem(item) {
+  const result = await filesCall("profile_trash_restore", item.id);
+  if (!result.ok) {
+    setStatus(result.error || "Could not restore that file.", true);
+    return;
+  }
+  setStatus(`Restored ${item.name}.`);
+  await renderFilesTrash();
+  await loadFiles(filesView.path, true);
+}
+
+async function emptyFilesTrash() {
+  const result = await filesCall("profile_trash_empty");
+  if (!result.ok) {
+    setStatus(result.error || "Could not empty the trash.", true);
+    return;
+  }
+  setStatus("Trash emptied.");
+  await renderFilesTrash();
+}
+
 /* --------------------------------------------------------------- bind --- */
 
 function filesPaneActive() {
@@ -709,6 +791,12 @@ function bindFiles() {
   if (newFolder) {
     newFolder.addEventListener("click", () => createFolder(filesView.path));
   }
+  const trashBtn = $("#btn-files-trash");
+  if (trashBtn) trashBtn.addEventListener("click", openFilesTrash);
+  const trashClose = $("#btn-files-trash-close");
+  if (trashClose) trashClose.addEventListener("click", closeFilesTrash);
+  const trashEmpty = $("#btn-files-trash-empty");
+  if (trashEmpty) trashEmpty.addEventListener("click", emptyFilesTrash);
 
   const back = $("#btn-file-back");
   if (back) {

@@ -614,6 +614,10 @@
                     <div class="pane-sub" id="pane-files-sub">—</div>
                   </div>
                   <div class="pane-actions">
+                    <button class="btn ghost" id="btn-files-trash" type="button"
+                            title="Recently deleted files">
+                      <svg class="icon"><use href="#i-undo"/></svg>Trash
+                    </button>
                     <button class="btn ghost" id="btn-files-new-folder" type="button">
                       <svg class="icon"><use href="#i-folder"/></svg>New folder
                     </button>
@@ -672,6 +676,27 @@
                       <button class="btn" id="files-dialog-ok"
                               type="button">Save</button>
                     </div>
+                  </div>
+                </div>
+
+                <div class="files-dialog hidden" id="files-trash">
+                  <div class="files-dialog-card files-trash-card">
+                    <div class="files-trash-head">
+                      <div>
+                        <div class="files-dialog-title">Recently deleted</div>
+                        <p class="files-dialog-text">Deleted files are kept
+                           for 7 days and can be restored to where they were.
+                           Restoring a file whose name is taken adds a
+                           “(restored)” suffix.</p>
+                      </div>
+                      <div class="files-dialog-actions">
+                        <button class="btn ghost sm" id="btn-files-trash-empty"
+                                type="button">Empty trash</button>
+                        <button class="btn ghost sm" id="btn-files-trash-close"
+                                type="button">Close</button>
+                      </div>
+                    </div>
+                    <div class="files-trash-list" id="files-trash-list"></div>
                   </div>
                 </div>
               </section>
