@@ -1,7 +1,10 @@
 """Creating, editing, importing and verifying profiles."""
 
+import base64
+import binascii
 import json
 import os
+import shutil
 import sqlite3
 import tempfile
 import threading
@@ -836,6 +839,36 @@ class CreateApi:
         if not picked:
             return {"ok": False, "cancelled": True}
         return {"ok": True, "path": picked}
+
+    def import_modpack_upload(self, name="", data=""):
+        """Create a profile from a pack dropped onto the launcher window.
+
+        WebView2 only exposes the file bytes to the page, not its path, so the
+        page sends base64 and the launcher stages it in a temp folder before
+        handing it to :meth:`import_modpack`.
+        """
+        safe = Path(str(name or "pack.mrpack")).name
+        if Path(safe).suffix.lower() not in (".mrpack", ".zip"):
+            return {"ok": False, "error": "Drop a .mrpack or .zip file."}
+        try:
+            raw = base64.b64decode(str(data or ""), validate=True)
+        except (binascii.Error, ValueError):
+            return {"ok": False, "error": "That file could not be read."}
+        if not raw:
+            return {"ok": False, "error": "That file is empty."}
+        if len(raw) > 96 * 1024 * 1024:
+            return {"ok": False,
+                    "error": ("That pack is larger than 96 MB — use "
+                              "Import modpack and pick the file instead.")}
+        folder = Path(tempfile.mkdtemp(prefix="nexi-drop-"))
+        try:
+            target = folder / safe
+            target.write_bytes(raw)
+            return self.import_modpack(str(target))
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
     def import_modpack(self, path, version_id=None, loader_key=None,
                        loader_version=None, icon_url=None):

@@ -126,6 +126,90 @@ function hideCreateCopyButton() {
   if (btn) btn.classList.add("hidden");
 }
 
+/* Drag a .mrpack or .zip onto the window to import it as a new profile.
+   WebView2 gives the page the file bytes but not the path, so the archive is
+   base64-encoded and handed to import_modpack_upload. */
+function bindModpackDrop() {
+  const overlay = $("#drop-overlay");
+  if (!overlay) return;
+  const MAX_BYTES = 96 * 1024 * 1024;
+  let depth = 0;
+  const hasFiles = (event) => !!event.dataTransfer
+    && Array.from(event.dataTransfer.types || []).includes("Files");
+  const hide = () => {
+    depth = 0;
+    overlay.classList.add("hidden");
+  };
+
+  window.addEventListener("dragenter", (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    depth += 1;
+    overlay.classList.remove("hidden");
+  });
+  window.addEventListener("dragover", (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  });
+  window.addEventListener("dragleave", (event) => {
+    if (!hasFiles(event)) return;
+    depth -= 1;
+    if (depth <= 0) hide();
+  });
+  window.addEventListener("drop", async (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    hide();
+    const file = event.dataTransfer.files && event.dataTransfer.files[0];
+    if (!file) return;
+    const name = file.name || "";
+    if (!/\.(mrpack|zip)$/i.test(name)) {
+      setStatus("Drop a .mrpack or .zip modpack.", true);
+      return;
+    }
+    if (file.size > MAX_BYTES) {
+      setStatus("That pack is over 96 MB — use Import modpack instead.", true);
+      return;
+    }
+    setStatus(`Reading ${name}…`);
+    let data = "";
+    try {
+      const url = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      data = url.slice(url.indexOf(",") + 1);
+    } catch (error) {
+      setStatus("Could not read that file.", true);
+      return;
+    }
+    if (!data) {
+      setStatus("Could not read that file.", true);
+      return;
+    }
+    setStatus(`Importing ${name}…`);
+    let result = null;
+    try {
+      result = await call("import_modpack_upload", name, data);
+    } catch (error) {
+      result = { ok: false, error: String(error) };
+    }
+    if (result && result.ok) {
+      setStatus(result.message || "Modpack imported.");
+      if (typeof refreshState === "function") await refreshState();
+      if (result.state && typeof applyState === "function") {
+        applyState(result.state);
+      }
+    } else {
+      setStatus((result && result.error) || "Could not import that modpack.",
+                true);
+    }
+  });
+}
+
 function bind() {
   if (bound) return;
   bound = true;
@@ -619,6 +703,7 @@ function bind() {
   bindMirror();
   if (typeof bindCrashScreen === "function") bindCrashScreen();
   if (typeof bindFiles === "function") bindFiles();
+  bindModpackDrop();
   bindNetworkSettings();
   if (typeof bindUpdate === "function") bindUpdate();
 
