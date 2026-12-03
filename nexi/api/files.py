@@ -1,6 +1,7 @@
-"""Read-only file browser and safe file operations for the active profile."""
+"""File browser and safe file operations for the active profile."""
 
 import base64
+import json
 import shutil
 import time
 import uuid
@@ -298,8 +299,17 @@ class FilesApi:
         try:
             self._files_purge_trash()
             trash_dir.mkdir(parents=True, exist_ok=True)
-            destination = trash_dir / target.name
+            destination = trash_dir / "item"
             shutil.move(str(target), str(destination))
+            meta = {
+                "path": rel,
+                "name": target.name,
+                "root": str(root),
+                "deleted": time.time(),
+                "is_dir": destination.is_dir(),
+            }
+            (trash_dir / "meta.json").write_text(
+                json.dumps(meta), encoding="utf-8")
         except OSError as exc:
             return {"ok": False, "error": str(exc)}
         self._files_push_undo({
@@ -309,6 +319,111 @@ class FilesApi:
             "label": f"delete {target.name}",
         })
         return {"ok": True, "path": rel}
+
+    # -- trash -------------------------------------------------------------
+
+    @staticmethod
+    def _trash_entry(folder: Path):
+        """Return (item_path, meta) for one trash folder, or (None, None)."""
+        meta = {}
+        meta_path = folder / "meta.json"
+        if meta_path.is_file():
+            try:
+                data = json.loads(meta_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    meta = data
+            except (OSError, json.JSONDecodeError):
+                meta = {}
+        item = folder / "item"
+        if not item.exists():
+            # Entries written by older builds kept the item directly in the
+            # folder, next to no metadata.
+            candidates = [entry for entry in folder.iterdir()
+                          if entry.name != "meta.json"]
+            item = candidates[0] if candidates else None
+        return item, meta
+
+    def profile_trash(self):
+        """List deleted items that can still be restored."""
+        root = self._files_root()
+        if root is None:
+            return {"ok": False, "error": "Select a profile first."}
+        self._files_purge_trash()
+        items = []
+        try:
+            folders = sorted(TRASH_DIR.iterdir(),
+                             key=lambda path: path.stat().st_mtime,
+                             reverse=True)
+        except OSError:
+            folders = []
+        for folder in folders:
+            if not folder.is_dir():
+                continue
+            item, meta = self._trash_entry(folder)
+            if item is None:
+                continue
+            deleted = meta.get("deleted")
+            if not isinstance(deleted, (int, float)):
+                try:
+                    deleted = folder.stat().st_mtime
+                except OSError:
+                    deleted = 0
+            items.append({
+                "id": folder.name,
+                "name": str(meta.get("name") or item.name),
+                "path": str(meta.get("path") or item.name),
+                "is_dir": bool(item.is_dir()),
+                "deleted": float(deleted),
+                "restorable": str(meta.get("root", "")) in ("", str(root)),
+            })
+        return {"ok": True, "items": items}
+
+    def profile_trash_restore(self, trash_id=""):
+        """Move one trashed item back to its original profile path."""
+        root = self._files_root()
+        if root is None:
+            return {"ok": False, "error": "Select a profile first."}
+        trash_id = str(trash_id or "")
+        if not trash_id or any(char not in "0123456789abcdef"
+                               for char in trash_id.lower()):
+            return {"ok": False, "error": "That trash item is not valid."}
+        folder = TRASH_DIR / trash_id
+        item, meta = self._trash_entry(folder)
+        if item is None or not folder.is_dir():
+            return {"ok": False, "error": "That item is no longer in the trash."}
+        rel = str(meta.get("path") or item.name)
+        target, rel = self._files_target(root, rel)
+        if target is None:
+            return {"ok": False, "error": "That path is not inside the profile."}
+        try:
+            if target.exists():
+                stem, suffix = target.stem, target.suffix
+                for index in range(2, 100):
+                    candidate = target.with_name(
+                        f"{stem} (restored {index}){suffix}")
+                    if not candidate.exists():
+                        target = candidate
+                        break
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(item), str(target))
+            shutil.rmtree(folder, ignore_errors=True)
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
+        restored = target.relative_to(root).as_posix()
+        return {"ok": True, "path": restored}
+
+    def profile_trash_empty(self):
+        """Delete everything in the launcher trash for good."""
+        try:
+            if TRASH_DIR.is_dir():
+                for entry in TRASH_DIR.iterdir():
+                    if entry.is_dir():
+                        shutil.rmtree(entry, ignore_errors=True)
+                    else:
+                        entry.unlink(missing_ok=True)
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True}
 
     # -- create ------------------------------------------------------------
 
