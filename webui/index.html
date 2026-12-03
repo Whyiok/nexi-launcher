@@ -22,6 +22,12 @@
   <symbol id="i-profile" viewBox="0 0 24 24">
     <circle cx="12" cy="8" r="3.4"/><path d="M5.2 19.4c.6-3.3 3.5-5.2 6.8-5.2s6.2 1.9 6.8 5.2"/>
   </symbol>
+  <symbol id="i-microsoft" viewBox="0 0 24 24">
+    <rect x="3.2" y="3.2" width="8.1" height="8.1" rx="1.1"/>
+    <rect x="12.7" y="3.2" width="8.1" height="8.1" rx="1.1"/>
+    <rect x="3.2" y="12.7" width="8.1" height="8.1" rx="1.1"/>
+    <rect x="12.7" y="12.7" width="8.1" height="8.1" rx="1.1"/>
+  </symbol>
   <symbol id="i-users" viewBox="0 0 24 24">
     <circle cx="9" cy="8.2" r="2.9"/>
     <path d="M3.4 18.8c.5-2.8 2.9-4.4 5.6-4.4s5.1 1.6 5.6 4.4"/>
@@ -1246,7 +1252,10 @@
             <span class="field-label">Add account</span>
             <div class="seg account-methods" id="account-methods">
             <button class="account-method" id="btn-method-microsoft"
-                    data-method="microsoft" type="button">Microsoft</button>
+                    data-method="microsoft" type="button">
+              <svg class="icon ms-logo" aria-hidden="true"><use href="#i-microsoft"/></svg>
+              Microsoft
+            </button>
             <button class="account-method" id="btn-method-offline"
                     data-method="offline" type="button">Offline</button>
           </div>
@@ -1257,7 +1266,7 @@
           <div class="account-panel hidden" id="panel-microsoft">
             <div class="account-row" id="account-signed-out">
               <span class="account-avatar">
-                <svg class="icon"><use href="#i-profile"/></svg>
+                <svg class="icon ms-logo"><use href="#i-microsoft"/></svg>
               </span>
               <div class="setting-text">
                 <span class="account-name">Not signed in</span>

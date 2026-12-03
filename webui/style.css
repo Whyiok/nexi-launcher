@@ -472,6 +472,9 @@ svg.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
   stroke-linejoin: round;
 }
 
+/* The Microsoft mark is a filled glyph, unlike the stroked line icons. */
+.icon.ms-logo { fill: currentColor; stroke: none; }
+
 .hidden { display: none !important; }
 .spacer { flex: 1; }
 .grow { flex: 1; }
@@ -2944,7 +2947,6 @@ body.mod-version-open .app { filter: blur(8px); }
   grid-column: 2;
   grid-row: 2 / span 3;
   padding-left: 26px;
-  border-left: 1px solid var(--line-soft);
 }
 
 @media (max-width: 980px) {
@@ -2956,8 +2958,6 @@ body.mod-version-open .app { filter: blur(8px); }
     grid-row: auto;
     padding-left: 0;
     padding-top: 16px;
-    border-left: 0;
-    border-top: 1px solid var(--line-soft);
   }
 }
 @media (max-width: 860px) {
@@ -3483,7 +3483,6 @@ body.account-dragging .account-grip { cursor: grabbing; }
   flex-direction: column;
   gap: 12px;
   padding-top: 14px;
-  border-top: 1px solid var(--line);
 }
 .account-add .account-methods {
   margin-bottom: 0;

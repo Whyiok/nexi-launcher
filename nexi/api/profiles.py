@@ -137,8 +137,10 @@ class ProfilesApi:
     def state(self):
         with self._lock:
             instance = self.active_instance()
+            offline_unlocked = (OFFLINE_ACCOUNTS_ENABLED
+                                and self._offline_unlocked())
             active_account = self._active_account()
-            if (not OFFLINE_ACCOUNTS_ENABLED and active_account is not None
+            if (not offline_unlocked and active_account is not None
                     and active_account.get("type") == "offline"):
                 active_account = None
             items = [self._summary(item) for item in self.instances]
@@ -172,8 +174,8 @@ class ProfilesApi:
                 "dns": self.dns,
                 "accounts": [self._account_public(account)
                              for account in self._accounts
-                             if OFFLINE_ACCOUNTS_ENABLED
-                             or account["type"] != "offline"],
+                             if account["type"] != "offline"
+                             or offline_unlocked],
                 "active_account": (self._active_account_id
                                    if active_account is not None else ""),
                 "offline_enabled": OFFLINE_ACCOUNTS_ENABLED,

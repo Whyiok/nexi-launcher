@@ -619,6 +619,11 @@ class BaseApi:
     def _active_account(self):
         return self._account_by_id(self._active_account_id)
 
+    def _offline_unlocked(self):
+        """Offline accounts are only offered after a Microsoft sign-in."""
+        return any(account.get("type") == "microsoft"
+                   for account in getattr(self, "_accounts", []) or [])
+
     def _account_for_profile(self, kind, profile_id):
         profile_id = str(profile_id or "")
         for account in self._accounts:
