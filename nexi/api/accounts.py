@@ -76,6 +76,11 @@ class AccountsApi:
                             "error": ("Offline accounts are disabled in "
                                       "this build."),
                             "state": self.state()}
+                if not self._offline_unlocked():
+                    return {"ok": False,
+                            "error": ("Sign in with Microsoft before using "
+                                      "an offline account."),
+                            "state": self.state()}
                 self.player = account["name"]
             self._save()
         return {"ok": True, "state": self.state()}
@@ -93,8 +98,7 @@ class AccountsApi:
                               "Sign in with Microsoft instead."),
                     "state": self.state()}
         with self._lock:
-            if not any(item.get("type") == "microsoft"
-                       for item in self._accounts):
+            if not self._offline_unlocked():
                 return {"ok": False,
                         "error": ("Sign in with Microsoft before adding "
                                   "an offline account."),

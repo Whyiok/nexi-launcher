@@ -799,6 +799,12 @@ class LaunchApi:
                        "accounts are disabled in this build.")
             self._event("play", ok=False, slug=slug, message=message)
             return {"ok": False, "error": message}
+        if (account is not None and account.get("type") == "offline"
+                and not self._offline_unlocked()):
+            message = ("Sign in with Microsoft before playing with an "
+                       "offline account.")
+            self._event("play", ok=False, slug=slug, message=message)
+            return {"ok": False, "error": message}
         if account is not None and account["type"] == "microsoft":
             token = self._ms_refresh(account)
             if not token:
