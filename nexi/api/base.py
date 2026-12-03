@@ -10,14 +10,14 @@ import uuid
 from functools import wraps
 from pathlib import Path
 
-from .. import config, curseforge
+from .. import config
 from ..config import (DATA_DIR, ELY_OAUTH_REDIRECT_DEFAULT, MC,
                       NEXI_BASE_URL_DEFAULT, NEXI_BASE_URL_LEGACY, app_dir)
 from ..game_options import normalize_defaults
 from ..logging_setup import log
 from ..net import (MIRROR_MODES, normalize_proxy, set_dns, set_mirror_mode,
                    set_mirror_notifier, set_proxy)
-from ..secret_store import (encrypt_secret, protect_account,
+from ..secret_store import (protect_account,
                             store_needs_encryption, unprotect_store)
 from ..util import _read_json, open_in_system, pick_file
 
@@ -38,7 +38,7 @@ class BaseApi:
         "shared_sync": "shared", "shared_auto_sync": "shared",
         "modpack_install": "modpack",
     }
-    THEMES = ("mint", "orange", "indigo")
+    THEMES = ("mint", "orange", "indigo", "white", "red", "yellow", "custom")
 
     @property
     def busy(self):
@@ -81,6 +81,8 @@ class BaseApi:
                                      if isinstance(defaults, dict) else None)
         theme = str(self._saved("theme", "mint") or "mint").strip().lower()
         self.theme = theme if theme in self.THEMES else "mint"
+        # Custom accent color for the "custom" theme
+        self.custom_color = str(self._saved("custom_color", "#5cd6a4") or "#5cd6a4")
         # "classic" is Nexi's own look; "material" applies Google's Material 3
         # shapes, tonal surfaces and typography on top of the same accents.
         design = str(self._saved("design", "classic") or "classic").strip().lower()
@@ -140,16 +142,11 @@ class BaseApi:
         ms = self._saved("ms", {})
         if not isinstance(ms, dict):
             ms = {}
-        self._ms_client_id = str(ms.get("client_id", "") or "").strip()
-        # Account tokens and the Ely.by client secret live in accounts.json,
-        # never in settings.json — and only as encrypted blobs (secret_store),
-        # so that file is safe to copy or share.
+        # Account tokens live in accounts.json, never in settings.json, and
+        # only as encrypted blobs (secret_store), so that file is safe to copy
+        # or share. No third-party API keys are stored at all.
         stored = self._read_accounts_file()
         self._accounts = self._load_accounts(ms, stored)
-        stored_cf = (stored or {}).get("curseforge")
-        stored_cf = stored_cf if isinstance(stored_cf, dict) else {}
-        self._curseforge_key = str(stored_cf.get("api_key", "") or "").strip()
-        curseforge.set_api_key(self._curseforge_key)
         ids = {account["id"] for account in self._accounts}
         saved_active = str((stored or {}).get("active_account")
                            or self._saved("active_account", "") or "")
@@ -248,13 +245,13 @@ class BaseApi:
         """Log every bridged call: if the UI hangs, the log shows the culprit."""
         for name, func in inspect.getmembers(type(self), inspect.isfunction):
             if name.startswith("_") or name in {
-                    "poll", "log_js", "ely_login", "set_ely_oauth",
+                    "poll", "log_js", "ely_login",
                     "nexi_login", "nexi_verify", "nexi_handle_link",
                     "nexi_link_start", "nexi_link_account",
-                    "set_proxy", "set_curseforge_key",
+                    "set_proxy",
                     "logs_open", "logs_read", "network_log"}:
-                # ely_login/nexi_login receive a password and set_ely_oauth a
-                # secret; never write any of them to the log. nexi_verify takes
+                # ely_login/nexi_login receive a password; never write it to
+                # the log. nexi_verify takes
                 # the e-mail code; the nexi_link* calls carry a short-lived
                 # one-time link token. logs_read/network_log are polled every
                 # second: tracing them would grow launcher.log forever with
@@ -433,7 +430,7 @@ class BaseApi:
         return DATA_DIR / "accounts.json"
 
     def _read_accounts_file(self):
-        """The token store: accounts and the Ely.by client secret.
+        """The account store: one entry per signed-in account.
 
         Secrets are decrypted on the way in; if the file still holds plaintext
         values (an older build, or a store written before encryption was
@@ -453,8 +450,6 @@ class BaseApi:
                  if not key.startswith("_")}
                 for account in self._accounts],
             "active_account": self._active_account_id,
-            "ely": {"client_secret": encrypt_secret(self._ely_oauth_secret)},
-            "curseforge": {"api_key": encrypt_secret(self._curseforge_key)},
         }
         try:
             path = Path(self._accounts_path())
@@ -682,11 +677,12 @@ class BaseApi:
         return stored
 
     def _save(self):
-        # settings.json keeps preferences only; account tokens and the Ely.by
-        # client secret go to accounts.json (_save_accounts), encrypted.
+        # settings.json keeps preferences only; account tokens go to
+        # accounts.json (_save_accounts), encrypted.
         data = {"player": self.player, "ram": int(self.ram),
                 "default_ram": int(self.default_ram),
                 "theme": self.theme,
+                "custom_color": self.custom_color,
                 "design": self.design,
                 "color_mode": self.color_mode,
                 "language": self.language,
@@ -703,7 +699,6 @@ class BaseApi:
                 "zapret": {"path": self._zapret_path,
                            "preset": self._zapret_preset,
                            "auto": bool(self._zapret_auto)},
-                "ms": {"client_id": self._ms_client_id},
                 "nexi": {"base_url": self.nexi_base_url},
                 "ely": {"oauth": {
                     "client_id": self._ely_oauth_client_id,
@@ -739,6 +734,18 @@ class BaseApi:
             self.theme = theme
             self._save()
         log.info("Theme: %s", theme)
+        return {"ok": True, "state": self.state()}
+
+    def set_custom_color(self, color):
+        color = str(color or "").strip()
+        # Basic hex color validation
+        if not color.startswith("#") or len(color) not in (4, 7):
+            return {"ok": False, "error": "Invalid color format.",
+                    "state": self.state()}
+        with self._lock:
+            self.custom_color = color
+            self._save()
+        log.info("Custom color: %s", color)
         return {"ok": True, "state": self.state()}
 
     def set_design(self, design):
@@ -863,3 +870,66 @@ class BaseApi:
             events.append({"t": "game", "line": line})
         return {"events": events, "busy": self.busy,
                 "launching": bool(self._launching)}
+
+    def save_ui_cache(self, cache_data):
+        """Save UI cache (skin state, profile contents, etc.) to disk.
+
+        The cache is written to a temporary file and swapped in, so a crash or
+        a window closed mid-write can never leave a truncated JSON file behind.
+        Oversized payloads are dropped instead of filling the disk.
+        """
+        from ..config import UI_CACHE_FILE, UI_CACHE_MAX_BYTES
+        temp = UI_CACHE_FILE.with_suffix(".tmp")
+        try:
+            UI_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            payload = json.dumps(cache_data, ensure_ascii=False, indent=2)
+            size = len(payload.encode("utf-8"))
+            if size > UI_CACHE_MAX_BYTES:
+                log.warning("UI cache is too large (%s bytes); skipping save",
+                            size)
+                if UI_CACHE_FILE.is_file():
+                    UI_CACHE_FILE.unlink(missing_ok=True)
+                return {"ok": False, "error": "Cache payload is too large."}
+            with temp.open("w", encoding="utf-8") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp, UI_CACHE_FILE)
+            return {"ok": True, "size": size}
+        except (OSError, TypeError, ValueError) as exc:
+            log.warning("Could not save UI cache: %s", exc)
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return {"ok": False, "error": str(exc)}
+
+    def load_ui_cache(self):
+        """Load UI cache from disk if it exists and is recent (< 1 hour old)."""
+        from ..config import UI_CACHE_FILE, UI_CACHE_MAX_BYTES
+        try:
+            if not UI_CACHE_FILE.is_file():
+                return {"ok": True, "cache": None}
+            stat = UI_CACHE_FILE.stat()
+            if stat.st_size > UI_CACHE_MAX_BYTES:
+                log.warning("UI cache is oversized (%s bytes); discarding",
+                            stat.st_size)
+                UI_CACHE_FILE.unlink(missing_ok=True)
+                return {"ok": True, "cache": None, "stale": True}
+            age = time.time() - stat.st_mtime
+            # Invalidate cache older than 1 hour (profiles/skins might have changed)
+            if age > 3600:
+                return {"ok": True, "cache": None, "stale": True}
+            with UI_CACHE_FILE.open("r", encoding="utf-8") as handle:
+                cache = json.load(handle)
+            if not isinstance(cache, dict):
+                raise ValueError("Cache root is not an object")
+            return {"ok": True, "cache": cache, "age": int(age)}
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            log.warning("Could not load UI cache: %s", exc)
+            # A corrupt cache must never block startup: remove it.
+            try:
+                UI_CACHE_FILE.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return {"ok": False, "error": str(exc), "cache": None}

@@ -64,11 +64,9 @@ function browserEmptyText() {
 function syncKindUi() {
   const meta = CONTENT_KINDS[mods.kind] || CONTENT_KINDS.mod;
   $("#mods-title").textContent = meta.title;
-  if (mods.source === "curseforge" && !S.curseforge_key_set) {
+  if (mods.source === "curseforge") {
     $("#mods-query").placeholder =
       "Paste a CurseForge link, ID or exact slug";
-  } else if (mods.source === "curseforge") {
-    $("#mods-query").placeholder = `Search CurseForge ${meta.plural} by name`;
   } else {
     $("#mods-query").placeholder = meta.placeholder;
   }

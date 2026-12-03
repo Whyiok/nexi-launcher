@@ -98,6 +98,9 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Range",
                              f"bytes {start}-{end}/{size}")
         self.send_header("Cache-Control", "max-age=86400, immutable")
+        # The map viewer reads these images with fetch() from the page origin,
+        # so the loopback server has to allow cross-origin reads.
+        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         try:
             with path.open("rb") as handle:

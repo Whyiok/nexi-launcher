@@ -81,6 +81,7 @@ function updateVersionText() {
 
 function syncUpdate() {
   const card = $("#update-card");
+  syncTitlebarUpdate();
   if (!card) return;
   const info = upd.info;
   const busy = updateBusy();
@@ -107,6 +108,30 @@ function syncUpdate() {
   else if (available) setUpdateSub(`${updVersionLabel(info.latest)} available`);
   else if (info) setUpdateSub("Up to date");
   else setUpdateSub("Not checked");
+}
+
+/* The pill in the title bar mirrors the update card: it exists only while a
+   newer release is actually available, so it never nags. Clicking it opens the
+   Settings card, where the install flow (and its progress) lives. */
+function syncTitlebarUpdate() {
+  const pill = $("#btn-topbar-update");
+  if (!pill) return;
+  const info = upd.info;
+  const show = !!(info && info.available) && !updateBusy() && !upd.checking;
+  const wasHidden = pill.classList.contains("hidden");
+  pill.classList.toggle("hidden", !show);
+  if (!show) return;
+  const version = updVersionLabel(info.latest);
+  const label = $("#topbar-update-label");
+  if (label) label.textContent = `Update ${version}`;
+  pill.title = `Nexi Launcher ${version} is available — open Settings to update`;
+  pill.setAttribute("aria-label", pill.title);
+  if (wasHidden) {
+    // Restart the entrance animation each time the button reappears.
+    pill.classList.remove("pop");
+    void pill.offsetWidth;
+    pill.classList.add("pop");
+  }
 }
 
 function fillUpdate() {
@@ -219,6 +244,16 @@ function bindUpdate() {
   on("btn-update-check", () => checkUpdates());
   on("btn-update-install", installUpdate);
   on("btn-update-cancel", cancelUpdate);
+  on("btn-topbar-update", () => {
+    setScreen("settings");
+    const card = $("#update-card");
+    if (!card) return;
+    card.scrollIntoView({ block: "center", behavior: "smooth" });
+    const install = $("#btn-update-install");
+    if (install && !install.classList.contains("hidden")) {
+      install.focus({ preventScroll: true });
+    }
+  });
   window.setTimeout(() => {
     if (!upd.info && !upd.checking) checkUpdates(true);
   }, 3000);

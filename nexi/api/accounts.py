@@ -7,7 +7,7 @@ import time
 import urllib.request
 import uuid
 
-from ..config import ELY_OAUTH_REDIRECT_DEFAULT
+from ..config import ELY_OAUTH_REDIRECT_DEFAULT, OFFLINE_ACCOUNTS_ENABLED
 from ..ely_auth import (
     ELY_INVALIDATE_URL, ELY_OAUTH_AUTHORIZE_URL, ELY_OAUTH_CLIENT_ID_DEFAULT,
     ELY_OAUTH_SCOPE, ElyAuthError, _ElyCallbackServer, ely_account_info,
@@ -16,9 +16,9 @@ from ..ely_auth import (
 )
 from ..logging_setup import log
 from ..ms_auth import (
-    MSRequestError, MS_CLIENT_ID_DEFAULT, MS_DEVICE_URL, MS_SCOPE,
+    MSRequestError, MS_CLIENT_ID_DEFAULT, MS_SCOPE,
     MS_TOKEN_URL, _http_json, minecraft_login, minecraft_profile,
-    xbox_authenticate, xbox_xsts,
+    ms_authorize_url, ms_exchange_code, xbox_authenticate, xbox_xsts,
 )
 from ..util import open_in_system
 
@@ -71,6 +71,11 @@ class AccountsApi:
                         "state": self.state()}
             self._active_account_id = str(account_id)
             if account["type"] == "offline":
+                if not OFFLINE_ACCOUNTS_ENABLED:
+                    return {"ok": False,
+                            "error": ("Offline accounts are disabled in "
+                                      "this build."),
+                            "state": self.state()}
                 self.player = account["name"]
             self._save()
         return {"ok": True, "state": self.state()}
@@ -82,7 +87,18 @@ class AccountsApi:
         """
         # Sanitize: only alphanumeric, spaces, underscores, hyphens
         name = re.sub(r'[^\w\s-]', '', str(name or "").strip())[:16] or "Player"
+        if not OFFLINE_ACCOUNTS_ENABLED:
+            return {"ok": False,
+                    "error": ("Offline accounts are disabled in this build. "
+                              "Sign in with Microsoft instead."),
+                    "state": self.state()}
         with self._lock:
+            if not any(item.get("type") == "microsoft"
+                       for item in self._accounts):
+                return {"ok": False,
+                        "error": ("Sign in with Microsoft before adding "
+                                  "an offline account."),
+                        "state": self.state()}
             account = next(
                 (item for item in self._accounts
                  if item["type"] == "offline"
@@ -143,19 +159,14 @@ class AccountsApi:
         self._event("refresh")
         return {"ok": True, "state": self.state()}
 
-    def set_ms_client_id(self, value):
-        value = str(value or "").strip()
-        if value and not re.fullmatch(r"[0-9a-fA-F][0-9a-fA-F-]{15,60}", value):
-            return {"ok": False,
-                    "error": "That does not look like an Application (client) "
-                             "ID — copy the value from Azure.",
-                    "state": self.state()}
-        self._ms_client_id = value
-        self._save()
-        return {"ok": True, "state": self.state()}
-
     def ms_login(self):
-        client_id = self._ms_client_id or MS_CLIENT_ID_DEFAULT
+        """Sign in through the user's own browser (authorization code + PKCE).
+
+        The launcher opens a normal browser window, receives the one-time
+        code on a loopback port and exchanges it itself. No password and no
+        client secret ever touch the launcher.
+        """
+        client_id = MS_CLIENT_ID_DEFAULT
         if not client_id:
             return {"ok": False,
                     "error": "Add your Azure Application (client) ID first."}
@@ -163,54 +174,32 @@ class AccountsApi:
                 and self._ms_device_thread.is_alive():
             return {"ok": False, "error": "Sign-in is already in progress."}
         self._ely_oauth_stop.set()
+
+        verifier, challenge = pkce_pair()
+        state = secrets.token_urlsafe(24)
         try:
-            data = _http_json(MS_DEVICE_URL,
-                              {"client_id": client_id, "scope": MS_SCOPE},
-                              form=True)
-        except MSRequestError as exc:
-            log.warning("MS device code request failed: %s", exc)
-            message = str(exc)
-            if "client" in message.lower() or \
-                    (exc.payload or {}).get("error") in ("invalid_client",
-                                                         "unauthorized_client"):
-                message = ("Microsoft rejected this Client ID. Check that the "
-                           "app is registered for personal Microsoft accounts "
-                           "and that public client flows are enabled.")
-            return {"ok": False, "error": message}
-        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+            server = _ElyCallbackServer(("localhost", 0), "/",
+                                        brand="Microsoft")
+        except OSError as exc:
             return {"ok": False,
-                    "error": f"Could not reach Microsoft: {exc}"}
-        device_code = str(data.get("device_code", ""))
-        user_code = str(data.get("user_code", ""))
-        verification = str(data.get("verification_uri")
-                           or "https://microsoft.com/link")
-        try:
-            interval = max(1, int(data.get("interval") or 5))
-        except (TypeError, ValueError):
-            interval = 5
-        try:
-            expires = int(data.get("expires_in") or 900)
-        except (TypeError, ValueError):
-            expires = 900
-        if not device_code or not user_code:
-            return {"ok": False,
-                    "error": "Microsoft returned an incomplete sign-in code."}
+                    "error": f"Could not open a local sign-in port: {exc}"}
+        port = server.server_address[1]
+        # Microsoft treats http://localhost as a native redirect and ignores
+        # the port, so one loopback URI covers every run.
+        redirect_uri = f"http://localhost:{port}/"
+        url = ms_authorize_url(client_id, redirect_uri, state, challenge)
+
         self._ms_device_stop = threading.Event()
         self._ms_device_thread = threading.Thread(
-            target=self._ms_login_worker,
-            args=(client_id, device_code, interval, expires),
+            target=self._ms_code_worker,
+            args=(server, client_id, redirect_uri, verifier, state),
             name="ms-login", daemon=True)
         self._ms_device_thread.start()
-        log.info("Microsoft device code issued: %s", user_code)
-        self._event("msauth", status="code", user_code=user_code,
-                    verification_uri=verification, expires_in=expires)
-        browser_url = verification
-        if "microsoft.com/link" in browser_url:
-            browser_url += ("&" if "?" in browser_url else "?") \
-                + "otc=" + urllib.parse.quote(user_code)
-        open_in_system(browser_url)
-        return {"ok": True, "user_code": user_code,
-                "verification_uri": verification, "expires_in": expires}
+
+        open_in_system(url)
+        log.info("Microsoft browser sign-in started on port %s", port)
+        self._event("msauth", status="browser", verification_uri=url)
+        return {"ok": True, "browser": True, "verification_uri": url}
 
     def ms_cancel_login(self):
         self._ms_device_stop.set()
@@ -228,45 +217,63 @@ class AccountsApi:
         log.info("Microsoft account removed")
         return {"ok": True, "state": self.state()}
 
-    def _ms_login_worker(self, client_id, device_code, interval, expires):
-        deadline = time.monotonic() + expires
-        while time.monotonic() < deadline:
-            if self._ms_device_stop.wait(interval):
-                self._event("msauth", status="cancelled")
-                return
+    def _ms_code_worker(self, server, client_id, redirect_uri, verifier,
+                        state):
+        """Wait for the browser redirect, then finish the sign-in."""
+        deadline = time.monotonic() + 300
+        server.timeout = 1.0
+        result = None
+        try:
+            while time.monotonic() < deadline:
+                if self._ms_device_stop.is_set():
+                    self._event("msauth", status="cancelled")
+                    return
+                server.handle_request()
+                if server.result is not None:
+                    result = server.result
+                    break
+        finally:
             try:
-                token = _http_json(MS_TOKEN_URL, {
-                    "client_id": client_id,
-                    "grant_type":
-                        "urn:ietf:params:oauth:grant-type:device_code",
-                    "device_code": device_code,
-                }, form=True)
-            except MSRequestError as exc:
-                error = (exc.payload or {}).get("error", "")
-                if error == "authorization_pending":
-                    continue
-                if error == "slow_down":
-                    interval += 5
-                    continue
-                if error == "authorization_declined":
-                    self._event("msauth", status="error",
-                                message="Sign-in was declined.")
-                    return
-                if error in ("expired_token", "bad_verification_code"):
-                    self._event("msauth", status="error",
-                                message="The sign-in code expired. "
-                                        "Start again.")
-                    return
-                log.warning("MS token poll failed: %s", exc)
-                self._event("msauth", status="error", message=str(exc))
-                return
-            except (urllib.error.URLError, OSError, TimeoutError) as exc:
-                log.warning("MS token poll network error: %s", exc)
-                continue
-            self._finish_ms_login(token)
+                server.server_close()
+            except OSError:
+                pass
+
+        if result is None:
+            self._event("msauth", status="error",
+                        message="The browser sign-in timed out. Start again.")
             return
-        self._event("msauth", status="error",
-                    message="The sign-in code expired. Start again.")
+        if result.get("error"):
+            description = (result.get("error_description") or [""])[0]
+            self._event("msauth", status="error",
+                        message=description or "Sign-in was cancelled.")
+            return
+        if (result.get("state") or [""])[0] != state:
+            self._event("msauth", status="error",
+                        message="The sign-in response did not match this "
+                                "request. Start again.")
+            return
+        code = (result.get("code") or [""])[0]
+        if not code:
+            self._event("msauth", status="error",
+                        message="Microsoft returned no authorization code.")
+            return
+        try:
+            token = ms_exchange_code(client_id, code, redirect_uri, verifier)
+        except MSRequestError as exc:
+            log.warning("MS code exchange failed: %s", exc)
+            message = str(exc)
+            if "redirect" in message.lower():
+                message = ("Microsoft rejected the local redirect URI. Add "
+                           "http://localhost to this app registration's "
+                           "Redirect URIs (platform: Mobile and desktop "
+                           "applications).")
+            self._event("msauth", status="error", message=message)
+            return
+        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+            self._event("msauth", status="error",
+                        message=f"Could not reach Microsoft: {exc}")
+            return
+        self._finish_ms_login(token)
 
     def _finish_ms_login(self, token):
         try:
@@ -314,7 +321,7 @@ class AccountsApi:
             if cached and time.time() < account.get("_exp", 0.0):
                 return cached
             refresh_token = account.get("refresh_token", "")
-            client_id = self._ms_client_id or MS_CLIENT_ID_DEFAULT
+            client_id = MS_CLIENT_ID_DEFAULT
         if not refresh_token or not client_id:
             return ""
         try:
@@ -470,31 +477,6 @@ class AccountsApi:
             self._save()
         return new_token
 
-    def set_ely_oauth(self, client_id, client_secret="", redirect_uri=""):
-        """Store the Ely.by OAuth2 application used for browser sign-in."""
-        client_id = str(client_id or "").strip()
-        client_secret = str(client_secret or "").strip()
-        redirect_uri = str(redirect_uri or "").strip() \
-            or ELY_OAUTH_REDIRECT_DEFAULT
-        with self._lock:
-            saved_id = self._ely_oauth_client_id
-            saved_secret = self._ely_oauth_secret
-        if client_id and not client_secret and client_id == saved_id:
-            client_secret = saved_secret
-        try:
-            loopback_redirect_target(redirect_uri)
-        except ValueError as exc:
-            return {"ok": False, "error": str(exc), "state": self.state()}
-        with self._lock:
-            self._ely_oauth_client_id = client_id
-            self._ely_oauth_secret = client_secret
-            self._ely_oauth_redirect = redirect_uri
-            self._save()
-        log.info("Ely.by OAuth settings saved: client_id=%r redirect=%r "
-                 "secret=%s", client_id, redirect_uri,
-                 "set" if client_secret else "empty")
-        return {"ok": True, "state": self.state()}
-
     def ely_browser_login(self):
         if self._ely_oauth_thread is not None \
                 and self._ely_oauth_thread.is_alive():
@@ -508,11 +490,9 @@ class AccountsApi:
             redirect_uri = self._ely_oauth_redirect \
                 or ELY_OAUTH_REDIRECT_DEFAULT
         if not client_id:
-            return {"ok": False, "setup": True,
-                    "error": "Browser sign-in is not configured yet. Open "
-                             "“Advanced: browser sign-in (OAuth) setup” and "
-                             "add the Ely.by Client ID (the Client Secret is "
-                             "only needed for “Website” apps)."}
+            return {"ok": False,
+                    "error": "Ely.by browser sign-in is unavailable right "
+                             "now. Use the password form instead."}
         try:
             address, path = loopback_redirect_target(redirect_uri)
         except ValueError as exc:

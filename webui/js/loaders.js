@@ -167,11 +167,16 @@ async function installLoader() {
 function appendLoaderLog(line) {
   loaderLogLines.push(line);
   const log = $("#loader-log");
+  log.classList.remove("hidden");
   log.appendChild(canvasText(line));
   log.scrollTop = log.scrollHeight;
 }
 
 function clearLoaderLog() {
   loaderLogLines.length = 0;
-  $("#loader-log").replaceChildren();
+  const log = $("#loader-log");
+  if (log) {
+    log.replaceChildren();
+    log.classList.add("hidden");
+  }
 }

@@ -9,6 +9,12 @@ from pathlib import Path
 
 APP_NAME = "Nexi Launcher"
 
+# Offline ("pirate") accounts. Keep ``True`` for normal builds; set to
+# ``False`` for store / Mojang review builds, where only Microsoft sign-in is
+# accepted. The flag hides the Offline method in the UI, rejects adding and
+# selecting offline accounts, and blocks launching without a Microsoft account.
+OFFLINE_ACCOUNTS_ENABLED = True
+
 
 def app_dir() -> Path:
     """Folder that holds the exe (frozen) or this script."""
@@ -45,6 +51,14 @@ BACKGROUNDS_DIR = DATA_DIR / "backgrounds"
 
 
 INSTANCES_DIR = DATA_DIR / "instances"
+
+
+UI_CACHE_FILE = DATA_DIR / "ui_cache.json"
+
+# The UI cache is a convenience, never the source of truth. Cap it so a long
+# session cannot turn it into a multi-megabyte file that is slow to parse and
+# easy to corrupt on shutdown.
+UI_CACHE_MAX_BYTES = 6 * 1024 * 1024
 
 
 def migrate_legacy_files():

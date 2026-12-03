@@ -13,7 +13,8 @@ from ..game_options import normalize_defaults
 from ..instances import (
     backup_instance_worlds, create_instance, delete_instance,
     download_profile_icon, duplicate_instance, instance_base_version,
-    instance_game_dir, profile_loader_version, write_instance,
+    instance_game_dir, profile_loader_version, set_profile_banner_file,
+    set_profile_icon_file, write_instance,
 )
 from ..java_runtime import ensure_java
 from ..loaders import (
@@ -72,7 +73,8 @@ class CreateApi:
                            for value, label in pairs], "error": "",
                 "note": notes[-1] if notes else ""}
 
-    def create(self, name, version_id, loader_key=None, loader_version=None):
+    def create(self, name, version_id, loader_key=None, loader_version=None,
+               icon_path=None, banner_path=None):
         version_id = str(version_id or "").strip()
         if not version_id:
             return {"ok": False, "error": "Select a Minecraft version first."}
@@ -114,6 +116,17 @@ class CreateApi:
                 raise InstallCancelled()
             instance = create_instance(name, version_id, ram=self.default_ram)
             self._inherit_setup(instance)
+            # Apply icon and banner if provided.
+            if icon_path:
+                try:
+                    set_profile_icon_file(instance["_root"], icon_path)
+                except Exception as exc:
+                    log(f"WARNING: Could not set icon: {exc}")
+            if banner_path:
+                try:
+                    set_profile_banner_file(instance["_root"], banner_path)
+                except Exception as exc:
+                    log(f"WARNING: Could not set banner: {exc}")
             log(f'Created profile "{instance["name"]}" — {instance["_root"]}')
             if not loader_key:
                 message = f'Created "{instance["name"]}".'

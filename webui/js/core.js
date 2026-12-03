@@ -69,13 +69,12 @@ const CONTENT_KINDS = {
 
 let S = {
   instances: [], selected: "", instance: null,
-  player: "", ram: 2, default_ram: 2, java: "", ms: {}, ely: {}, nexi: {},
+  player: "", ram: 2, default_ram: 2, java: "", nexi: {},
   accounts: [], active_account: "", account: "offline", paths: {},
   busy: "", launching: false, launching_slugs: [], game_running: false,
   game_instance: "", running: [], theme: "mint",
   design: "classic",
   color_mode: "dark", language: "en", pet: "axi", version: "",
-  curseforge_key_set: false,
 };
 let screen = "home";
 let booted = false;
@@ -92,8 +91,10 @@ const versions = {
      list to snapshots, old betas and old alphas. */
   showAll: false,
 };
-let loaderSel = "None";
+let loaderSel = "Vanilla";
 let editSlug = "";
+let createIconPath = "";
+let createBannerPath = "";
 const builds = { list: [], selected: -1, loading: false, request: 0 };
 /* Version & loader editor in the profile settings pane. */
 const vedit = { key: "", mc: "", loader: "any", build: "", origMc: "",

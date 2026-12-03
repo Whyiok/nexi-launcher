@@ -8,6 +8,16 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div class="boot-splash" id="boot-splash">
+  <div class="boot-splash-inner">
+    <img class="boot-splash-logo" src="star_icon.svg" alt="">
+    <div class="boot-splash-brand">
+      <span class="boot-splash-name">NEXI</span>
+      <span class="boot-splash-sub">launcher</span>
+    </div>
+    <div class="boot-splash-bar"><span class="boot-splash-bar-fill"></span></div>
+  </div>
+</div>
 <svg class="sprite" aria-hidden="true">
   <symbol id="i-profile" viewBox="0 0 24 24">
     <circle cx="12" cy="8" r="3.4"/><path d="M5.2 19.4c.6-3.3 3.5-5.2 6.8-5.2s6.2 1.9 6.8 5.2"/>
@@ -55,8 +65,19 @@
   <symbol id="i-folder" viewBox="0 0 24 24">
     <path d="M3.6 7.4c0-1 .8-1.8 1.8-1.8h3.4l2 2.2h7.8c1 0 1.8.8 1.8 1.8v6.8c0 1-.8 1.8-1.8 1.8H5.4c-1 0-1.8-.8-1.8-1.8V7.4Z"/>
   </symbol>
+  <symbol id="i-file" viewBox="0 0 24 24">
+    <path d="M6.4 4.4h7l4.2 4.2v11c0 1-.8 1.8-1.8 1.8H6.4c-1 0-1.8-.8-1.8-1.8V6.2c0-1 .8-1.8 1.8-1.8Z"/>
+    <path d="M13.4 4.4v4.2h4.2"/>
+  </symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24">
     <path d="M19 12a7 7 0 1 1-2.05-4.95M19 4.6V9h-4.4"/>
+  </symbol>
+  <symbol id="i-spinner" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="7.6" opacity=".28"/>
+    <path d="M19.6 12A7.6 7.6 0 0 0 12 4.4"/>
+  </symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24">
+    <path d="M5 12a7 7 0 1 0 2.05-4.95M5 4.6V9h4.4"/>
   </symbol>
   <symbol id="i-play" viewBox="0 0 24 24">
     <path d="M8 5.4v13.2L19 12 8 5.4Z"/>
@@ -103,6 +124,10 @@
   <symbol id="i-chev" viewBox="0 0 24 24">
     <path d="m6.5 9.5 5.5 5.5 5.5-5.5"/>
   </symbol>
+  <symbol id="i-search" viewBox="0 0 24 24">
+    <circle cx="11" cy="11" r="6.6"/>
+    <path d="m16 16 4.2 4.2"/>
+  </symbol>
   <symbol id="i-import" viewBox="0 0 24 24">
     <path d="M12 4v10.4M7.6 10.4 12 14.8l4.4-4.4"/>
     <path d="M5 16.6v1.8c0 1 .8 1.8 1.8 1.8h10.4c1 0 1.8-.8 1.8-1.8v-1.8"/>
@@ -111,6 +136,10 @@
     <rect x="3.6" y="4.8" width="16.8" height="14.4" rx="2.6"/>
     <circle cx="9" cy="9.6" r="1.5"/>
     <path d="m5.4 16.6 4.4-4 3.1 2.7 2.3-2.1 3.4 3.4"/>
+  </symbol>
+  <symbol id="i-banner" viewBox="0 0 24 24">
+    <rect x="3" y="6" width="18" height="12" rx="2"/>
+    <path d="M3 10h18"/>
   </symbol>
   <symbol id="i-palette" viewBox="0 0 24 24">
     <path d="M12 3.6a8.4 8.4 0 1 0 0 16.8c.94 0 1.7-.76 1.7-1.7 0-.43-.16-.82-.43-1.12-.28-.3-.43-.68-.43-1.13 0-.94.76-1.7 1.7-1.7h1.67a3.98 3.98 0 0 0 3.98-3.98c0-3.62-3.68-7.17-8.19-7.17Z"/>
@@ -168,7 +197,20 @@
         </button>
       </span>
     </div>
-    <nav class="tabs" id="tabs" aria-label="Sections">
+    <div class="topbar-right">
+      <div class="topbar-search" id="topbar-search">
+        <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+        <input id="search-quick" type="text" placeholder="Search"
+               autocomplete="off" spellcheck="false"
+               aria-label="Search (Ctrl+K)">
+        <kbd>Enter</kbd>
+      </div>
+      <button class="topbar-update hidden" id="btn-topbar-update" type="button"
+              title="Update available" aria-label="Update available">
+        <svg class="icon"><use href="#i-import"/></svg>
+        <span id="topbar-update-label">Update</span>
+      </button>
+      <nav class="tabs" id="tabs" aria-label="Sections">
       <button class="tab" data-screen="home" type="button">
         <svg class="icon"><use href="#i-home"/></svg><span>Home</span>
       </button>
@@ -191,6 +233,7 @@
         <span class="site-skin">?</span>
       </button>
     </nav>
+    </div>
   </header>
   <div class="rule"></div>
 
@@ -204,12 +247,10 @@
       </div>
       <div class="profile-list" id="profile-list"></div>
       <button class="btn primary" id="btn-new-profile" type="button"
-              title="New profile" aria-label="New profile">
+              title="New profile or import a modpack"
+              aria-label="New profile or import a modpack"
+              aria-haspopup="dialog">
         <svg class="icon"><use href="#i-plus"/></svg>
-      </button>
-      <button class="btn ghost" id="btn-import-modpack" type="button"
-              title="Import modpack" aria-label="Import modpack">
-        <svg class="icon"><use href="#i-import"/></svg>
       </button>
       <button class="btn ghost" id="btn-browse-modpacks" type="button"
               title="Browse modpacks" aria-label="Browse modpacks">
@@ -249,14 +290,13 @@
           <svg class="icon home-play-go" aria-hidden="true"><use href="#i-chev"/></svg>
         </button>
         <div class="home-scroll">
-          <section class="home-section">
+          <section class="home-section" id="home-servers-section" hidden>
             <div class="home-section-head">
-              <span class="eyebrow">BUILDS</span>
-              <button class="home-link" id="home-new-build" type="button">
-                <svg class="icon"><use href="#i-plus"/></svg>New build
-              </button>
+              <span class="eyebrow">RECENT SERVERS</span>
+              <button class="home-link hidden" id="home-servers-toggle"
+                      type="button">All</button>
             </div>
-            <div class="home-builds" id="home-builds"></div>
+            <div class="home-servers" id="home-servers"></div>
           </section>
           <section class="home-section">
             <div class="home-section-head">
@@ -432,6 +472,10 @@
                 <span class="detail-tab-label">Screenshots</span>
                 <span class="tab-count" id="count-screenshots">0</span>
               </button>
+              <button class="detail-tab" data-pane="files" type="button">
+                <svg class="icon"><use href="#i-file"/></svg>
+                <span class="detail-tab-label">Files</span>
+              </button>
               <button class="detail-tab" data-pane="logs" type="button">
                 <svg class="icon"><use href="#i-logs"/></svg>
                 <span class="detail-tab-label">Logs</span>
@@ -557,6 +601,75 @@
                 </div>
               </section>
 
+              <section class="detail-pane" data-pane="files">
+                <div class="pane-head">
+                  <div class="pane-heading">
+                    <div class="pane-title">Profile files</div>
+                    <div class="pane-sub" id="pane-files-sub">—</div>
+                  </div>
+                  <div class="pane-actions">
+                    <button class="btn ghost" id="btn-files-new-folder" type="button">
+                      <svg class="icon"><use href="#i-folder"/></svg>New folder
+                    </button>
+                    <button class="btn ghost" id="btn-files-open-folder" type="button">
+                      <svg class="icon"><use href="#i-folder"/></svg>Open folder
+                    </button>
+                    <button class="btn ghost" id="btn-files-refresh" type="button">
+                      <svg class="icon"><use href="#i-refresh"/></svg>Refresh
+                    </button>
+                    <button class="btn ghost" id="btn-files-undo" type="button"
+                            title="Undo the last change (Ctrl+Z)" disabled>
+                      <svg class="icon"><use href="#i-undo"/></svg>Undo
+                    </button>
+                  </div>
+                </div>
+                <nav class="files-crumbs" id="files-crumbs"
+                     aria-label="File path"></nav>
+                <div class="files-list" id="files-list"></div>
+                <div class="file-viewer hidden" id="file-viewer">
+                  <div class="file-viewer-head">
+                    <button class="btn ghost sm" id="btn-file-back" type="button">
+                      <svg class="icon"><use href="#i-chev"/></svg>Back
+                    </button>
+                    <span class="file-viewer-name" id="file-viewer-name"></span>
+                    <span class="count" id="file-viewer-meta"></span>
+                    <div class="pane-actions">
+                      <button class="btn ghost sm" id="btn-file-save" type="button"
+                              hidden>Save</button>
+                      <button class="btn ghost sm" id="btn-file-cancel" type="button"
+                              hidden>Cancel</button>
+                      <button class="btn ghost sm" id="btn-file-edit" type="button">
+                        Edit
+                      </button>
+                      <button class="btn ghost sm" id="btn-file-copy" type="button">
+                        <svg class="icon"><use href="#i-copy"/></svg>Copy
+                      </button>
+                      <button class="btn ghost sm" id="btn-file-open-external"
+                              type="button">
+                        <svg class="icon"><use href="#i-folder"/></svg>Open externally
+                      </button>
+                    </div>
+                  </div>
+                  <pre class="file-viewer-body" id="file-viewer-body"></pre>
+                  <textarea class="file-editor hidden" id="file-editor"
+                            spellcheck="false" wrap="off"></textarea>
+                </div>
+                <div class="files-dialog hidden" id="files-dialog">
+                  <div class="files-dialog-card">
+                    <div class="files-dialog-title" id="files-dialog-title"></div>
+                    <p class="files-dialog-text" id="files-dialog-text"></p>
+                    <input class="input" id="files-dialog-input" type="text"
+                           spellcheck="false" autocomplete="off" />
+                    <div class="files-dialog-actions">
+                      <button class="btn ghost" id="files-dialog-cancel"
+                              type="button">Cancel</button>
+                      <button class="btn" id="files-dialog-ok"
+                              type="button">Save</button>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
               <section class="detail-pane" data-pane="logs">
                 <div class="pane-head">
                   <div class="pane-heading">
@@ -566,11 +679,13 @@
                   <div class="pane-actions">
                     <button class="btn ghost" id="btn-open-game-log-folder"
                             type="button"><svg class="icon"><use href="#i-folder"/></svg>Folder</button>
-                    <button class="btn ghost" id="btn-clear-game-logs"
-                            type="button"><svg class="icon"><use href="#i-trash"/></svg>Clear view</button>
+                    <button class="btn ghost" id="btn-copy-game-logs"
+                            type="button" data-copy-log="#game-log-console">
+                      <svg class="icon"><use href="#i-copy"/></svg>Copy logs
+                    </button>
                   </div>
                 </div>
-                <div class="log console" id="game-log-console"></div>
+                <div class="log console hidden" id="game-log-console"></div>
               </section>
 
               <section class="detail-pane" data-pane="settings">
@@ -614,6 +729,32 @@
                         <input type="checkbox" id="pane-auto-backup">
                         Back up worlds before each launch
                       </label>
+                    </div>
+                    <div class="setting-block" id="pane-jvm-block">
+                      <span class="field-label">PERFORMANCE</span>
+                      <div class="pane-actions">
+                        <button class="btn ghost" id="btn-pane-optimize"
+                                type="button"
+                                title="Choose memory and Aikar's flags automatically">
+                          <svg class="icon"><use href="#i-spark"/></svg>Optimize
+                        </button>
+                        <button class="btn ghost" id="btn-pane-export"
+                                type="button"
+                                title="Save this profile as a .mrpack archive">
+                          <svg class="icon"><use href="#i-archive"/></svg>Export profile
+                        </button>
+                      </div>
+                      <label class="mini-field">
+                        <span class="hint">JVM preset</span>
+                        <select class="input" id="pane-jvm-preset"
+                                aria-label="JVM preset">
+                          <option value="aikar">Aikar's flags</option>
+                          <option value="g1">G1GC (light)</option>
+                          <option value="none">Launcher default</option>
+                          <option value="custom" disabled>Custom</option>
+                        </select>
+                      </label>
+                      <span class="hint" id="pane-jvm-hint">—</span>
                     </div>
                     <div class="setting-row">
                       <div class="setting-text">
@@ -790,66 +931,109 @@
             <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
           </button>
         </div>
-        <div class="create-layout">
-          <div class="create-main">
-            <label class="field">
-            <span class="field-label">PROFILE NAME</span>
-            <input class="input" id="new-name" maxlength="48"
-                   placeholder="My build" spellcheck="false" autocomplete="off">
-          </label>
-
-          <div class="row-head">
-            <span class="field-label">MINECRAFT VERSION</span>
-            <div class="version-tools">
-              <button class="btn ghost sm" id="btn-show-all-versions"
-                      type="button">Show all versions</button>
-              <button class="link" id="btn-refresh-versions" type="button">
-                <svg class="icon"><use href="#i-refresh"/></svg>Refresh
-              </button>
-            </div>
-          </div>
-          <input class="input" id="version-search" placeholder="Search versions"
-                 spellcheck="false" autocomplete="off">
-          <div class="list-box versions" id="version-list"></div>
-
-          <div class="row-head">
-            <span class="field-label">MOD LOADER</span>
-            <button class="link" id="btn-refresh-builds" type="button">
-              <svg class="icon"><use href="#i-refresh"/></svg>Refresh
+        <div class="create-body">
+          <div class="create-media-row">
+            <button class="btn ghost create-media-btn create-icon-btn" id="btn-create-icon"
+                    type="button" title="Set icon">
+              <svg class="icon"><use href="#i-image"/></svg>
+              <span>Icon</span>
+            </button>
+            <button class="btn ghost create-media-btn create-banner-btn" id="btn-create-banner"
+                    type="button" title="Set background">
+              <svg class="icon"><use href="#i-banner"/></svg>
+              <span>Background</span>
             </button>
           </div>
-          <div class="seg" id="loader-seg">
-            <button data-loader="None" class="on" type="button">None</button>
-            <button data-loader="Fabric" type="button">Fabric</button>
-            <button data-loader="Forge" type="button">Forge</button>
-            <button data-loader="NeoForge" type="button">NeoForge</button>
-          </div>
-          <div class="list-box builds" id="build-list"></div>
-        </div>
 
-        <aside class="create-side">
-          <section class="card log-card">
-            <div class="log-head">
-              <span class="eyebrow">LOG</span>
-              <button class="link" id="btn-clear-create-log" type="button">
-                Clear
+          <label class="field">
+            <input class="input" id="new-name" maxlength="48"
+                   placeholder="Profile name" spellcheck="false" autocomplete="off">
+          </label>
+
+          <div class="field">
+            <div class="vsel vsel-create" id="version-select">
+              <button class="vsel-btn" id="version-select-btn" type="button"
+                      aria-haspopup="listbox" aria-expanded="false"
+                      aria-label="Minecraft version">
+                <span class="vsel-label" id="version-select-label">Minecraft version</span>
+                <svg class="icon"><use href="#i-chev"/></svg>
               </button>
+              <div class="vsel-menu vsel-menu-fit" id="version-select-menu"
+                   role="listbox" aria-label="Minecraft versions">
+                <div class="vsel-search">
+                  <input class="input" id="version-search"
+                         placeholder="Search versions" spellcheck="false"
+                         autocomplete="off">
+                  <button class="btn ghost sm" id="btn-show-all-versions"
+                          type="button">Show all</button>
+                </div>
+                <div class="vsel-options list-box versions" id="version-list"></div>
+                <div class="vsel-foot">
+                  <button class="link" id="btn-refresh-versions" type="button">
+                    <svg class="icon"><use href="#i-refresh"/></svg>Refresh
+                  </button>
+                  <span class="hint">Releases first</span>
+                </div>
+              </div>
             </div>
-            <div class="log small" id="create-log"></div>
-          </section>
-          <div class="progress"><div class="bar" id="create-progress"></div></div>
+          </div>
+
+          <div class="field">
+            <div class="seg loader-seg" id="loader-seg">
+              <button data-loader="Vanilla" class="on" type="button">Vanilla</button>
+              <button data-loader="Fabric" type="button">Fabric</button>
+              <button data-loader="Forge" type="button">Forge</button>
+              <button data-loader="NeoForge" type="button">NeoForge</button>
+            </div>
+          </div>
+
+          <div class="create-build-field" id="create-build-field">
+            <div class="create-build-inner">
+              <div class="field">
+                <div class="vsel vsel-create" id="build-select">
+                  <button class="vsel-btn" id="build-select-btn" type="button"
+                          aria-haspopup="listbox" aria-expanded="false"
+                          aria-label="Loader version" disabled>
+                    <span class="vsel-label" id="build-select-label">Loader version</span>
+                    <svg class="icon"><use href="#i-chev"/></svg>
+                  </button>
+                  <div class="vsel-menu vsel-menu-fit" id="build-select-menu"
+                       role="listbox" aria-label="Loader versions">
+                    <div class="vsel-options list-box builds" id="build-list"></div>
+                    <div class="vsel-foot">
+                      <button class="link" id="btn-refresh-builds" type="button">
+                        <svg class="icon"><use href="#i-refresh"/></svg>Refresh
+                      </button>
+                      <span class="hint" id="build-select-hint"></span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="progress-row">
+            <div class="progress"><div class="bar" id="create-progress"></div></div>
+            <span class="progress-files" id="create-progress-files"></span>
+          </div>
           <div class="status-line" id="create-status">Pick a version to begin.</div>
-          <div class="side-actions">
+          <div class="log small hidden" id="create-log"></div>
+          <div class="create-actions">
+            <button class="btn ghost sm hidden" id="btn-copy-create-log" type="button"
+                    data-copy-log="#create-log">
+              <svg class="icon"><use href="#i-copy"/></svg>Copy logs
+            </button>
+          </div>
+          <div class="create-footer">
+            <button class="btn ghost hidden" id="btn-cancel-create"
+                    type="button">Cancel</button>
             <button class="btn primary" id="btn-create" type="button">
               Create profile
             </button>
-            <button class="btn ghost hidden" id="btn-cancel-create"
-                    type="button">Cancel</button>
           </div>
-        </aside>
         </div>
       </div>
-    </div>
+      </div>
 
     <!-- Mods ----------------------------------------------------------- -->
     <section class="screen" id="screen-mods">
@@ -954,16 +1138,20 @@
         </section>
 
         <aside class="loaders-side">
-          <section class="card log-card">
-            <div class="log-head">
-              <span class="eyebrow">LOG</span>
-              <button class="link" id="btn-clear-loader-log" type="button">
-                Clear
+          <section class="card console-actions">
+            <div class="console-action-row">
+              <span class="eyebrow">INSTALL LOG</span>
+              <button class="btn ghost sm" id="btn-copy-loader-log" type="button"
+                      data-copy-log="#loader-log">
+                <svg class="icon"><use href="#i-copy"/></svg>Copy logs
               </button>
             </div>
-            <div class="log small" id="loader-log"></div>
+            <div class="log small hidden" id="loader-log"></div>
           </section>
-          <div class="progress"><div class="bar" id="loader-progress"></div></div>
+          <div class="progress-row">
+            <div class="progress"><div class="bar" id="loader-progress"></div></div>
+            <span class="progress-files" id="loader-progress-files"></span>
+          </div>
           <div class="status-line" id="loaders-status">Pick a loader build.</div>
           <div class="side-actions">
             <button class="btn primary" id="btn-install-loader" type="button">
@@ -988,20 +1176,6 @@
       </div>
       <div class="account-layout">
         <section class="card settings-card" id="skin-card">
-          <div class="card-head">
-            <span class="eyebrow">SKIN</span>
-            <div class="pane-actions">
-              <span class="count" id="skin-sub">Sign in to manage your
-                 skin.</span>
-              <button class="btn ghost" id="btn-skin-choose" type="button">
-                Choose PNG…
-              </button>
-              <button class="btn primary" id="btn-skin-apply" type="button">
-                Apply to account
-              </button>
-            </div>
-          </div>
-
           <div class="skin-screen">
             <div class="skin-preview">
               <canvas id="skin-canvas" width="260" height="340"
@@ -1011,12 +1185,12 @@
             </div>
             <div class="skin-side">
               <div>
-                <span class="field-label">ACCOUNT</span>
+                <span class="field-label">Account</span>
                 <select class="input" id="skin-account-select"
                         aria-label="Account whose skin is shown"></select>
               </div>
               <div>
-                <span class="field-label">MODEL</span>
+                <span class="field-label">Model</span>
                 <div class="seg" id="skin-seg">
                   <button type="button" data-skin-variant="classic">Classic</button>
                   <button type="button" data-skin-variant="slim">Slim</button>
@@ -1028,17 +1202,23 @@
                   <span class="hint" id="skin-account-hint">—</span>
                 </div>
               </div>
+              <div class="skin-actions">
+                <span class="count" id="skin-sub">Sign in to manage your
+                   skin.</span>
+                <button class="btn ghost" id="btn-skin-choose" type="button">
+                  Choose PNG…
+                </button>
+                <button class="btn primary" id="btn-skin-apply" type="button">
+                  Apply to account
+                </button>
+              </div>
               <p class="hint" id="skin-note">A skin is a 64×64 or 64×32 PNG. The
                  file is stored by the launcher and never sent anywhere except the
                  account you apply it to.</p>
               <div class="path" id="skin-path" title=""></div>
-              <a class="skin-ely-link hidden" id="skin-ely-link"
-                 href="https://ely.by/skins" target="_blank" rel="noreferrer">
-                Change skin on ely.by →
-              </a>
               <div class="skin-history hidden" id="skin-history">
                 <div class="skin-history-head">
-                  <span class="field-label">SKIN HISTORY</span>
+                  <span class="field-label">Skin history</span>
                   <button class="link skin-history-clear"
                           id="btn-skin-history-clear" type="button">
                     Clear
@@ -1053,9 +1233,9 @@
           </div>
         </section>
 
-        <section class="card settings-card">
+        <section class="card settings-card account-card">
           <div class="card-head">
-            <span class="eyebrow">ACCOUNT</span>
+            <span class="eyebrow">Account</span>
             <span class="count" id="account-status">offline</span>
           </div>
 
@@ -1063,15 +1243,16 @@
           <p class="hint">Drag an account with the mouse to change its order.</p>
 
           <div class="account-add">
-            <span class="field-label">ADD ACCOUNT</span>
+            <span class="field-label">Add account</span>
             <div class="seg account-methods" id="account-methods">
             <button class="account-method" id="btn-method-microsoft"
                     data-method="microsoft" type="button">Microsoft</button>
-            <button class="account-method" id="btn-method-ely"
-                    data-method="ely" type="button">Ely.by</button>
             <button class="account-method" id="btn-method-offline"
                     data-method="offline" type="button">Offline</button>
           </div>
+
+          <p class="hint hidden" id="offline-locked">Offline accounts unlock
+             after you sign in with Microsoft.</p>
 
           <div class="account-panel hidden" id="panel-microsoft">
             <div class="account-row" id="account-signed-out">
@@ -1129,110 +1310,11 @@
                      only</strong>, then press <strong>Register</strong>.</li>
                   <li>Copy the <strong>Application (client) ID</strong> from the
                      overview page.</li>
-                  <li>Open <strong>Authentication</strong>, set <strong>Allow
-                     public client flows</strong> to <strong>Yes</strong> and
-                     save.</li>
+                  <li>Open <strong>Authentication → Add a platform → Mobile
+                     and desktop applications</strong>, tick
+                     <strong>http://localhost</strong>, then press
+                     <strong>Configure</strong> and save.</li>
                   <li>Paste the ID above, press Save, then Sign in.</li>
-                </ol>
-              </details>
-            </details>
-          </div>
-
-          <div class="account-panel hidden" id="panel-ely">
-            <button class="btn primary" id="btn-ely-browser" type="button">
-              Sign in with browser
-            </button>
-            <p class="hint" id="ely-browser-hint">A browser page opens on
-               ely.by — sign in there and the launcher picks your account up
-               automatically. No password to type here.</p>
-
-            <div class="account-row hidden" id="ely-wait">
-              <span class="account-avatar">
-                <svg class="icon"><use href="#i-profile"/></svg>
-              </span>
-              <div class="setting-text">
-                <span class="account-name">Waiting for the browser…</span>
-                <span class="hint" id="ely-wait-hint">Finish signing in on
-                   the ely.by page that just opened.</span>
-              </div>
-              <button class="btn ghost" id="btn-ely-cancel" type="button">
-                Cancel
-              </button>
-            </div>
-
-            <details class="ms-help" id="ely-password-box">
-              <summary>Sign in with password instead</summary>
-              <div class="ely-form">
-                <label class="field">
-                  <span class="field-label">ELY.BY EMAIL OR USERNAME</span>
-                  <input class="input" id="ely-username" spellcheck="false"
-                         autocomplete="username">
-                </label>
-                <label class="field">
-                  <span class="field-label">PASSWORD</span>
-                  <input class="input" id="ely-password" type="password"
-                         autocomplete="current-password">
-                </label>
-                <label class="field hidden" id="ely-totp-field">
-                  <span class="field-label">TWO-FACTOR CODE</span>
-                  <input class="input" id="ely-totp" inputmode="numeric"
-                         maxlength="6" autocomplete="one-time-code"
-                         placeholder="6-digit code">
-                </label>
-                <button class="btn primary" id="btn-ely-login" type="button">
-                  Sign in with Ely.by
-                </button>
-                <p class="hint">The password goes only to ely.by and is never
-                   stored. First launch downloads authlib-injector, which signs
-                   the game in and loads Ely.by skins.</p>
-              </div>
-            </details>
-
-            <details class="ms-help" id="ely-oauth-help">
-              <summary>Advanced: browser sign-in (OAuth) setup</summary>
-              <p class="hint" id="ely-oauth-status">Browser sign-in only needs
-                 an Ely.by Client ID for a “Desktop application” (PKCE, no
-                 secret). A “Website” app also works — then paste its Client
-                 Secret too. Enter them here once; everyone using this copy of
-                 the launcher can then sign in with the button above.</p>
-              <label class="field">
-                <span class="field-label">OAUTH CLIENT ID</span>
-                <input class="input" id="ely-oauth-client-id"
-                       spellcheck="false" autocomplete="off">
-              </label>
-              <label class="field">
-                <span class="field-label">OAUTH CLIENT SECRET (OPTIONAL)</span>
-                <input class="input" id="ely-oauth-client-secret"
-                       type="password" autocomplete="off"
-                       placeholder="Only for Website apps — leave blank for PKCE">
-              </label>
-              <label class="field">
-                <span class="field-label">REDIRECT URI</span>
-                <div class="input-row">
-                  <input class="input" id="ely-oauth-redirect"
-                         spellcheck="false" autocomplete="off">
-                  <button class="btn ghost" id="btn-save-ely-oauth"
-                          type="button">
-                    Save
-                  </button>
-                </div>
-              </label>
-              <details class="ms-help nested">
-                <summary>How to get a Client ID (and a Secret)</summary>
-                <ol>
-                  <li>Open <strong>account.ely.by</strong> and sign in.</li>
-                  <li>Open your applications page and create a new
-                     application. <strong>Desktop application</strong> is the
-                     simplest choice: it uses PKCE, so only a Client ID is
-                     needed. <strong>Website</strong> also works but then the
-                     Client Secret is required.</li>
-                  <li>Add the exact <strong>Redirect URI</strong> shown above
-                     (by default <strong>http://localhost:26206/ely-callback</strong>)
-                     to that application.</li>
-                  <li>Copy the application's <strong>Client ID</strong> — and
-                     its <strong>Client Secret</strong> if it has one — into
-                     the fields above and press Save.</li>
-                  <li>Press <strong>Sign in with browser</strong>.</li>
                 </ol>
               </details>
             </details>
@@ -1698,8 +1780,11 @@
                 <button type="button" data-pet-option="axi">
                   <img class="seg-thumb" src="axi.png" alt="">Axi
                 </button>
-                <button type="button" data-pet-option="clawd">
-                  <img class="seg-thumb" src="clawd.png" alt="">Clawd
+                <button class="pet-add-btn" id="btn-add-pet" type="button">
+                  <svg class="icon"><use href="#i-plus"/></svg>Add
+                </button>
+                <button class="pet-add-btn" id="btn-add-pet" type="button">
+                  <svg class="icon"><use href="#i-plus"/></svg>Add
                 </button>
               </div>
             </div>
@@ -1919,14 +2004,15 @@
           </p>
           <div class="progress"><div class="bar" id="zapret-progress"></div></div>
           <p class="hint" id="zapret-status">Not checked yet.</p>
-          <div class="log console settings-log" id="zapret-console"></div>
+          <div class="log console settings-log hidden" id="zapret-console"></div>
           <div class="row-head tight">
             <p class="hint">Adds the launcher's hosts to the general list
                (list-general-user.txt) and turns the bypass on. Existing entries
                are never duplicated.</p>
             <div class="pane-actions">
-              <button class="btn ghost" id="btn-zapret-clear" type="button">
-                <svg class="icon"><use href="#i-trash"/></svg>Clear log
+              <button class="btn ghost" id="btn-zapret-copy" type="button"
+                      data-copy-log="#zapret-console">
+                <svg class="icon"><use href="#i-copy"/></svg>Copy logs
               </button>
               <button class="btn ghost" id="btn-zapret-site" type="button">
                 Project page
@@ -1962,11 +2048,13 @@
                         type="button"><svg class="icon"><use href="#i-folder"/></svg>Folder</button>
                 <button class="btn ghost" id="btn-open-log-file"
                         type="button"><svg class="icon"><use href="#i-logs"/></svg>File</button>
-                <button class="btn ghost" id="btn-clear-logs"
-                        type="button"><svg class="icon"><use href="#i-trash"/></svg>Clear view</button>
+                <button class="btn ghost" id="btn-copy-launcher-logs"
+                        type="button" data-copy-log="#log-console">
+                  <svg class="icon"><use href="#i-copy"/></svg>Copy logs
+                </button>
               </div>
             </div>
-            <div class="log console settings-log" id="log-console"></div>
+            <div class="log console settings-log hidden" id="log-console"></div>
             <p class="hint">Diagnostic log of the launcher itself. It rotates
                automatically and never contains passwords or account tokens.</p>
           </div>
@@ -1977,11 +2065,13 @@
               <div class="pane-actions">
                 <button class="btn ghost" id="btn-net-copy"
                         type="button"><svg class="icon"><use href="#i-copy"/></svg>Copy report</button>
-                <button class="btn ghost" id="btn-net-clear"
-                        type="button"><svg class="icon"><use href="#i-trash"/></svg>Clear log</button>
+                <button class="btn ghost" id="btn-copy-net-logs"
+                        type="button" data-copy-log="#net-console">
+                  <svg class="icon"><use href="#i-copy"/></svg>Copy logs
+                </button>
               </div>
             </div>
-            <div class="log console settings-log" id="net-console"></div>
+            <div class="log console settings-log hidden" id="net-console"></div>
             <p class="hint">Downloads and what came back. When something fails,
                copy this report — it shows exactly which host is blocked on this
                network.</p>
@@ -2099,8 +2189,53 @@
   </figure>
 </div>
 
-<!-- Shown once when a blocked host falls back to a mirror: the user picks a
-     permanent policy (mirror or bypass) or closes it and decides later. -->
+<!-- World map: a rendered top-down view of a save that can be panned and
+     zoomed. The PNG comes from nexi/worldmap.py and is cached on disk. -->
+<div class="map-viewer hidden" id="world-map" role="dialog" aria-modal="true"
+     aria-labelledby="world-map-title">
+  <div class="map-viewer-backdrop" data-map-close></div>
+  <div class="map-viewer-card">
+    <header class="map-viewer-head">
+      <div class="map-viewer-title">
+        <span class="eyebrow">WORLD MAP</span>
+        <h2 id="world-map-title">World</h2>
+        <span class="map-viewer-meta" id="world-map-meta"></span>
+      </div>
+      <div class="map-viewer-tools">
+        <button class="btn ghost map-tool" id="btn-map-zoom-out" type="button"
+                title="Zoom out" aria-label="Zoom out">
+          <svg class="icon"><use href="#i-min"/></svg>
+        </button>
+        <button class="btn ghost map-tool" id="btn-map-zoom-reset" type="button"
+                title="Fit the map" aria-label="Fit the map">
+          <svg class="icon"><use href="#i-max"/></svg>
+        </button>
+        <button class="btn ghost map-tool" id="btn-map-zoom-in" type="button"
+                title="Zoom in" aria-label="Zoom in">
+          <svg class="icon"><use href="#i-plus"/></svg>
+        </button>
+        <button class="btn ghost map-tool" id="btn-map-close" type="button"
+                title="Close the map" aria-label="Close the map">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+    </header>
+    <div class="map-stage" id="map-stage">
+      <iframe class="map-frame" id="map-frame" hidden
+              title="BlueMap world view"></iframe>
+      <img class="map-image" id="map-image" alt="" draggable="false" hidden>
+      <div class="map-state" id="map-state">
+        <span class="map-spinner" aria-hidden="true"></span>
+        <span id="map-state-text">Reading the world…</span>
+      </div>
+    </div>
+    <footer class="map-viewer-foot">
+      <span id="map-hint">Click to look · WASD to fly · Space/Shift up-down · Wheel — speed</span>
+      <span class="map-coords" id="map-coords"></span>
+    </footer>
+  </div>
+</div>
+
 <div class="mirror-modal hidden" id="mirror-modal" role="dialog"
      aria-modal="true" aria-labelledby="mirror-title">
   <div class="mirror-backdrop" data-mirror-close></div>
@@ -2233,6 +2368,65 @@
           Fix automatically
         </button>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- New build chooser. A centred dialog, because the two choices are a
+     decision, not a list of actions on the profile rail. -->
+<div class="choice-modal hidden" id="new-build-modal" role="dialog"
+     aria-modal="true" aria-labelledby="new-build-title">
+  <div class="choice-backdrop" data-new-build-close></div>
+  <div class="choice-card">
+    <div class="choice-head">
+      <div>
+        <span class="eyebrow">NEW BUILD</span>
+        <h2 class="choice-title" id="new-build-title">What do you want to do?</h2>
+        <p class="choice-sub">Start from scratch or bring in a modpack.</p>
+      </div>
+      <button class="choice-close" type="button" data-new-build-close
+              title="Close" aria-label="Close">
+        <svg class="icon"><use href="#i-x"/></svg>
+      </button>
+    </div>
+    <div class="choice-options">
+      <button class="choice-option" type="button" data-new-build="create">
+        <span class="choice-icon"><svg class="icon"><use href="#i-plus"/></svg></span>
+        <span class="choice-text">
+          <span class="choice-option-title">New profile</span>
+          <span class="choice-option-sub">Pick a Minecraft version and a mod loader.</span>
+        </span>
+        <svg class="icon choice-arrow"><use href="#i-chev"/></svg>
+      </button>
+      <button class="choice-option" type="button" data-new-build="import">
+        <span class="choice-icon"><svg class="icon"><use href="#i-import"/></svg></span>
+        <span class="choice-text">
+          <span class="choice-option-title">Import modpack</span>
+          <span class="choice-option-sub">Open a .mrpack or .zip archive from disk.</span>
+        </span>
+        <svg class="icon choice-arrow"><use href="#i-chev"/></svg>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Quick search (Ctrl+K): one field over builds, mods, versions, screens
+     and settings. Keyboard driven; results are rebuilt from the live state. -->
+<div class="search-overlay hidden" id="search-overlay" role="dialog"
+     aria-modal="true" aria-labelledby="search-input">
+  <div class="search-backdrop" data-search-close></div>
+  <div class="search-card">
+    <div class="search-field">
+      <svg class="icon"><use href="#i-search"/></svg>
+      <input id="search-input" type="text" autocomplete="off" spellcheck="false"
+             placeholder="Search builds, mods, versions and settings…"
+             aria-label="Search the launcher">
+      <kbd>Esc</kbd>
+    </div>
+    <div class="search-results" id="search-results" role="listbox"></div>
+    <div class="search-foot">
+      <span>↑ ↓ to move · Enter to open</span>
+      <span id="search-count"></span>
     </div>
   </div>
 </div>
@@ -2532,9 +2726,13 @@
 <!-- Classic scripts (not ES modules: WebView2 loads the page from file://).
      Order matters: earlier files declare shared state and helpers. -->
 <script src="js/core.js"></script>
+<script src="js/cache.js"></script>
 <script src="js/screens.js"></script>
 <script src="js/profiles.js"></script>
+<script src="js/files.js"></script>
 <script src="js/home.js"></script>
+<script src="js/worldmap.js"></script>
+<script src="js/map3d.js"></script>
 <script src="js/settings.js"></script>
 <script src="js/friends.js"></script>
 <script src="js/shared.js"></script>
@@ -2551,6 +2749,7 @@
 <script src="js/skin.js"></script>
 <script src="js/crash.js"></script>
 <script src="js/events.js"></script>
+<script src="js/search.js"></script>
 <script src="js/welcome.js"></script>
 <script src="js/main.js"></script>
 </body>

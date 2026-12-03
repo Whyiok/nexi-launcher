@@ -5,14 +5,8 @@
 /* The main menu: a slowly panning block landscape with the builds, the
    recent worlds and a big Play button for the most recent build. */
 
-const home = { worlds: [], loaded: false, request: 0, reloadTimer: 0,
+const home = { worlds: [], servers: [], loaded: false, request: 0, reloadTimer: 0,
                chosen: "", bgFailed: "" };
-
-function homeBuildsSorted() {
-  return [...S.instances].sort((a, b) =>
-    (Number(b.last_played) || 0) - (Number(a.last_played) || 0)
-    || String(a.name || "").localeCompare(String(b.name || "")));
-}
 
 function homeProfile(slug) {
   return S.instances.find((inst) => inst.slug === slug) || null;
@@ -78,6 +72,7 @@ function renderHome() {
   renderHomeBadges(last);
   renderHomePlay();
   renderHomeBuilds();
+  renderHomeServers();
   renderHomeWorlds();
 }
 
@@ -196,6 +191,70 @@ function renderHomeBuilds() {
   }
 }
 
+/* Servers come from each profile's servers.dat, so the list is the player's
+   own multiplayer book, filtered to what the Play button can start. The
+   section starts collapsed so the recent worlds stay on screen. */
+const HOME_SERVERS_PREVIEW = 3;
+let homeServersExpanded = false;
+
+function renderHomeServers() {
+  const list = $("#home-servers");
+  if (!list) return;
+  const section = $("#home-servers-section");
+  const toggle = $("#home-servers-toggle");
+  const servers = home.servers || [];
+  if (section) section.hidden = !servers.length;
+  if (!servers.length) {
+    list.replaceChildren();
+    if (toggle) toggle.classList.add("hidden");
+    return;
+  }
+  const expanded = homeServersExpanded
+    || servers.length <= HOME_SERVERS_PREVIEW;
+  const shown = expanded ? servers : servers.slice(0, HOME_SERVERS_PREVIEW);
+  if (toggle) {
+    toggle.classList.toggle("hidden", servers.length <= HOME_SERVERS_PREVIEW);
+    toggle.textContent = expanded
+      ? "Show less" : `All ${servers.length}`;
+    toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+    toggle.title = expanded
+      ? "Collapse the server list" : "Show every saved server";
+  }
+  list.replaceChildren();
+  for (const server of shown) {
+    const row = elem("button", "home-world home-server");
+    row.type = "button";
+    row.dataset.slug = server.profile_slug || "";
+    row.dataset.server = server.ip || "";
+    row.title = `Join "${server.name}" — ${server.ip}`;
+    const icon = elem("span", "home-world-icon");
+    if (server.icon) {
+      const img = new Image();
+      img.alt = "";
+      img.decoding = "async";
+      img.src = server.icon;
+      img.addEventListener("error", () => {
+        img.remove();
+        icon.appendChild(iconNode("i-builds"));
+      });
+      icon.appendChild(img);
+    } else {
+      icon.appendChild(iconNode("i-builds"));
+    }
+    row.appendChild(icon);
+    const text = elem("span", "home-world-text");
+    text.appendChild(elem("span", "home-world-name",
+      server.name || server.ip));
+    text.appendChild(elem("span", "home-world-meta",
+      `${server.ip}${server.profile_name ? ` · ${server.profile_name}` : ""}`));
+    row.appendChild(text);
+    const go = iconNode("i-play");
+    go.classList.add("home-world-go");
+    row.appendChild(go);
+    list.appendChild(row);
+  }
+}
+
 function renderHomeWorlds() {
   const list = $("#home-worlds");
   if (!list) return;
@@ -209,6 +268,7 @@ function renderHomeWorlds() {
     return;
   }
   for (const world of home.worlds) {
+    const slot = elem("div", "home-world-slot");
     const row = elem("button", "home-world");
     row.type = "button";
     row.dataset.slug = world.profile_slug;
@@ -216,11 +276,12 @@ function renderHomeWorlds() {
     row.title = `Continue in "${world.world}"`;
     const icon = elem("span", "home-world-icon");
     const inst = homeProfile(world.profile_slug);
-    if (inst && inst.icon) {
+    const src = world.icon || (inst && inst.icon) || "";
+    if (src) {
       const img = new Image();
       img.alt = "";
       img.decoding = "async";
-      img.src = inst.icon;
+      img.src = src;
       img.addEventListener("error", () => {
         img.remove();
         icon.appendChild(iconNode("i-world"));
@@ -239,7 +300,21 @@ function renderHomeWorlds() {
     const go = iconNode("i-play");
     go.classList.add("home-world-go");
     row.appendChild(go);
-    list.appendChild(row);
+    slot.appendChild(row);
+
+    // A separate button, so opening the map never launches the game.
+    const map = elem("button", "home-world-map");
+    map.type = "button";
+    map.dataset.slug = world.profile_slug;
+    map.dataset.world = world.world;
+    map.dataset.name = world.world;
+    map.dataset.profile = world.profile_name || "";
+    map.title = `View the map of "${world.world}"`;
+    map.setAttribute("aria-label", map.title);
+    map.appendChild(iconNode("i-world"));
+    slot.appendChild(map);
+
+    list.appendChild(slot);
   }
 }
 
@@ -249,13 +324,29 @@ function syncHome() {
 }
 
 async function loadHome() {
+  // Show cached data immediately if available
+  if (uiCache.homeState && !home.loaded) {
+    home.loaded = true;
+    home.worlds = uiCache.homeState.worlds || [];
+    home.servers = uiCache.homeState.servers || [];
+    if (screen === "home") renderHome();
+  }
+  
   const seq = ++home.request;
   const result = await call("home_state");
   if (seq !== home.request) return;
   home.loaded = true;
   home.worlds = (result && result.ok && Array.isArray(result.worlds))
     ? result.worlds : [];
-  if (screen === "home") renderHomeWorlds();
+  home.servers = (result && result.ok && Array.isArray(result.servers))
+    ? result.servers : [];
+  
+  // Update cache
+  if (result && result.ok) {
+    uiCache.homeState = { worlds: home.worlds, servers: home.servers };
+  }
+  
+  if (screen === "home") renderHome();
 }
 
 function maybeReloadHome() {

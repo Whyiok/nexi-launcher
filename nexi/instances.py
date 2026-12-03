@@ -335,6 +335,46 @@ BANNER_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm"}
 BANNER_VIDEO_SUFFIXES = {".mp4", ".webm"}
 
 
+def set_profile_icon_file(root, source_path):
+    """Copy an image file to the profile's icon."""
+    source = Path(source_path)
+    suffix = source.suffix.lower()
+    if suffix not in ICON_SUFFIXES:
+        raise ValueError("Invalid icon format")
+    if not source.is_file():
+        raise FileNotFoundError("Source file not found")
+    target = Path(root) / f"icon{suffix}"
+    for old in Path(root).glob("icon.*"):
+        if old.is_file() and old.suffix.lower() in ICON_SUFFIXES and old != target:
+            old.unlink(missing_ok=True)
+    if source.resolve() != target.resolve():
+        shutil.copyfile(source, target)
+    data = read_instance(root)
+    if data is not None:
+        data["icon"] = target.name
+        write_instance(root, data)
+
+
+def set_profile_banner_file(root, source_path):
+    """Copy an image/video file to the profile's banner."""
+    source = Path(source_path)
+    suffix = source.suffix.lower()
+    if suffix not in BANNER_SUFFIXES:
+        raise ValueError("Invalid banner format")
+    if not source.is_file():
+        raise FileNotFoundError("Source file not found")
+    target = Path(root) / f"banner{suffix}"
+    for old in Path(root).glob("banner.*"):
+        if old.is_file() and old.suffix.lower() in BANNER_SUFFIXES and old != target:
+            old.unlink(missing_ok=True)
+    if source.resolve() != target.resolve():
+        shutil.copyfile(source, target)
+    data = read_instance(root)
+    if data is not None:
+        data["banner"] = target.name
+        write_instance(root, data)
+
+
 def profile_banner_path(root, name):
     """The profile's banner file, or None when the record is stale."""
     filename = safe_filename(str(name or ""))

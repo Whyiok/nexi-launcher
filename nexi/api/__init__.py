@@ -12,6 +12,7 @@ from .content import ContentApi
 from .loaders import LoadersApi
 from .skins import SkinsApi
 from .diagnostics import DiagnosticsApi
+from .files import FilesApi
 from .home import HomeApi
 from .background import BackgroundApi
 from .launch import LaunchApi
@@ -33,6 +34,7 @@ class LauncherApi(
     LoadersApi,
     SkinsApi,
     DiagnosticsApi,
+    FilesApi,
     HomeApi,
     BackgroundApi,
     LaunchApi,

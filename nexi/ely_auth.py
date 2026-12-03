@@ -148,11 +148,14 @@ def loopback_redirect_target(redirect_uri):
 
 
 class _ElyCallbackServer(http.server.HTTPServer):
+    """Loopback receiver for an OAuth redirect (Ely.by and Microsoft alike)."""
+
     allow_reuse_address = True
 
-    def __init__(self, address, callback_path):
+    def __init__(self, address, callback_path, brand="Ely.by"):
         super().__init__(address, _ElyCallbackHandler)
         self.callback_path = callback_path.rstrip("/") or "/"
+        self.brand = brand
         self.result = None
         self.event = threading.Event()
 
@@ -168,12 +171,12 @@ class _ElyCallbackHandler(http.server.BaseHTTPRequestHandler):
         self.server.result = urllib.parse.parse_qs(parsed.query)
         self.server.event.set()
         self._reply(200, "<!doctype html><meta charset='utf-8'>"
-                         "<title>Ely.by</title>"
+                         f"<title>{self.server.brand}</title>"
                          "<body style='font:16px Segoe UI,sans-serif;"
                          "background:#0a0a0a;color:#f4f4f4;display:grid;"
                          "place-items:center;height:100vh;margin:0'>"
-                         "<p>Ely.by sign-in complete — you can close this "
-                         "tab and return to the launcher.</p>")
+                         f"<p>{self.server.brand} sign-in complete — you can "
+                         "close this tab and return to the launcher.</p>")
 
     def _reply(self, status, html):
         body = html.encode("utf-8")

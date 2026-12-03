@@ -6,6 +6,11 @@ let settingsTab = "game";
 /* The Logs section keeps its own small rail for each log source. */
 let logsTab = "launcher";
 
+/* Cache signatures to skip redundant DOM rebuilds. */
+let settingsSignature = "";
+let backgroundSignature = "";
+let themeSignature = "";
+
 function setSettingsTab(name, instant = false) {
   const bar = $("#settings-tabs");
   if (!bar) return;
@@ -149,6 +154,10 @@ function fillSettings() {
 function fillBackground() {
   const bg = S.background || {};
   const active = !!(bg && bg.active);
+  const sig = JSON.stringify([active, bg.name, bg.file, bg.history, bg.defaults]);
+  if (sig === backgroundSignature) return;
+  backgroundSignature = sig;
+
   const name = $("#background-name");
   if (name) name.textContent = active
     ? (bg.name || "Background") : "Panorama";
@@ -195,6 +204,10 @@ function renderBackgroundGallery(selector, items, source, emptyText, activeFile)
 
 function fillTheme() {
   const theme = THEMES.includes(S.theme) ? S.theme : "mint";
+  const sig = `${theme}|${S.custom_color || ""}`;
+  if (sig === themeSignature) return;
+  themeSignature = sig;
+
   $$("#theme-grid [data-theme-option]").forEach((button) => {
     const on = button.dataset.themeOption === theme;
     button.classList.toggle("on", on);
@@ -202,6 +215,22 @@ function fillTheme() {
   });
   const label = $("#theme-name");
   if (label) label.textContent = THEME_NAMES[theme];
+
+  // Show/hide custom color picker based on theme
+  const picker = $("#custom-color-picker");
+  if (picker) {
+    picker.style.display = theme === "custom" ? "block" : "none";
+    // Load saved custom color if available
+    const colorInput = $("#custom-color-input");
+    if (colorInput && S.custom_color) {
+      colorInput.value = S.custom_color;
+      // Update the custom theme swatch color
+      const customOption = $("[data-theme-option='custom']");
+      if (customOption) {
+        customOption.style.setProperty("--swatch", S.custom_color);
+      }
+    }
+  }
 
   const design = DESIGNS.includes(S.design) ? S.design : "classic";
   $$("#design-grid [data-design-option]").forEach((button) => {
@@ -345,29 +374,28 @@ function renderAccountList(accounts) {
 }
 
 function setAccountMethod(method) {
-  if (!["microsoft", "ely", "offline"].includes(method)) return;
+  if (!["microsoft", "offline"].includes(method)) return;
+  const hasMicrosoft = (S.accounts || [])
+    .some((account) => account.type === "microsoft");
+  if (method === "offline" && (!hasMicrosoft || S.offline_enabled === false)) {
+    setStatus(S.offline_enabled === false
+      ? "Offline accounts are disabled in this build."
+      : "Sign in with Microsoft before adding an offline account.", true);
+    method = "microsoft";
+  }
   accountMethod = method;
   fillAccount();
-  if (method === "ely") {
-    const field = $("#ely-username");
-    if (field) field.focus();
-  }
 }
 
 function fillAccount() {
   const ms = S.ms || {};
-  const ely = S.ely || {};
   const accounts = S.accounts || [];
   const gameAccounts = accounts.filter((account) => account.type !== "nexi");
   const activeAccount = gameAccounts.find((account) => account.active) || null;
   const provider = activeAccount ? activeAccount.type : "offline";
-
-  const input = $("#ms-client-id");
-  if (input && !m3FieldActive(input)) {
-    input.value = ms.client_id || "";
-    input.placeholder = ms.built_in
-      ? "Built-in Client ID is used" : "Application (client) ID";
-  }
+  const hasMicrosoft = gameAccounts
+    .some((account) => account.type === "microsoft");
+  const offlineAllowed = S.offline_enabled !== false && hasMicrosoft;
 
   $("#account-status").textContent =
     provider === "microsoft" ? "microsoft"
@@ -379,55 +407,28 @@ function fillAccount() {
   // The Nexi card and the site profile button belong to the site module.
   if (typeof fillNexiAccount === "function") fillNexiAccount(accounts);
 
+  // Offline accounts are only offered after a Microsoft sign-in, and never in
+  // review builds where the feature is disabled outright.
+  if (accountMethod === "offline" && !offlineAllowed) accountMethod = "microsoft";
+
   $("#account-signed-out").classList.toggle("hidden", msFlow.active);
   $("#ms-code").classList.toggle("hidden", !msFlow.active);
-  $("#ely-wait").classList.toggle("hidden", !elyFlow.active);
-  $("#btn-ely-browser").disabled = elyFlow.active;
-  for (const method of ["microsoft", "ely", "offline"]) {
+  for (const method of ["microsoft", "offline"]) {
     $("#panel-" + method).classList.toggle(
       "hidden", method !== accountMethod);
     $("#btn-method-" + method).classList.toggle(
       "on", accountMethod === method);
   }
-
-  const oauth = ely.oauth || {};
-  const oauthId = $("#ely-oauth-client-id");
-  if (oauthId && !m3FieldActive(oauthId)) {
-    oauthId.value = oauth.client_id || "";
-    oauthId.placeholder = oauth.built_in
-      ? "Built-in Client ID is used" : "Client ID from account.ely.by";
+  const offlineBtn = $("#btn-method-offline");
+  if (offlineBtn) offlineBtn.classList.toggle("hidden", !offlineAllowed);
+  const offlineLocked = $("#offline-locked");
+  if (offlineLocked) {
+    offlineLocked.classList.toggle(
+      "hidden", S.offline_enabled === false || hasMicrosoft);
   }
-  const oauthRedirect = $("#ely-oauth-redirect");
-  if (oauthRedirect && !m3FieldActive(oauthRedirect)) {
-    oauthRedirect.value = oauth.redirect_uri
-      || "http://localhost:26206/ely-callback";
-  }
-  const oauthSecret = $("#ely-oauth-client-secret");
-  if (oauthSecret) {
-    if (!m3FieldActive(oauthSecret)) oauthSecret.value = "";
-    oauthSecret.placeholder = oauth.pkce
-      ? "Leave blank to use PKCE (no secret)"
-      : "Saved — leave blank to keep";
-  }
-  $("#ely-browser-hint").textContent = oauth.configured
-    ? "A browser page opens on ely.by — sign in there and the launcher "
-      + "adds that account automatically. No password to type here."
-    : "Browser sign-in is not configured yet. Open “Advanced: browser "
-      + "sign-in (OAuth) setup” below and add an Ely.by Client ID — a "
-      + "“Desktop application” app (PKCE) needs no secret — or use the "
-      + "password form.";
-  $("#ely-oauth-status").textContent = oauth.configured
-    ? (oauth.built_in && !oauth.client_id
-      ? "Browser sign-in is ready — a built-in Ely.by Client ID is used "
-        + "(PKCE, no secret). You can override it below."
-      : "Browser sign-in is configured. You can change the credentials below "
-        + "at any time.")
-    : "Browser sign-in only needs an Ely.by Client ID for a “Desktop "
-      + "application” (PKCE, no secret). A “Website” app also works — then "
-      + "paste its Client Secret too. Enter them here once; everyone using "
-      + "this copy of the launcher can then sign in with the button above.";
   updateSegFill($("#account-methods"));
 }
+
 
 async function elyLogin() {
   const username = $("#ely-username").value.trim();
@@ -463,12 +464,6 @@ async function elyBrowserLogin() {
   if (!result || !result.ok) {
     setStatus((result && result.error)
       || "Could not start Ely.by browser sign-in.", true);
-    if (result && result.setup) {
-      const box = $("#ely-oauth-help");
-      if (box) box.open = true;
-      const field = $("#ely-oauth-client-id");
-      if (field) field.focus();
-    }
     return;
   }
   elyFlow.active = true;
@@ -650,6 +645,37 @@ async function changeTheme(theme) {
   }
   if (result.state) applyState(result.state);
   setStatus(`Theme: ${THEME_NAMES[theme] || theme}.`);
+}
+
+async function applyCustomColor() {
+  const input = $("#custom-color-input");
+  if (!input) return;
+  
+  const hex = input.value;
+  
+  // Apply the custom color using the shared function
+  applyCustomColorToTheme(hex);
+  
+  // Save to backend
+  const result = await call("set_custom_color", hex);
+  if (!result || !result.ok) {
+    setStatus((result && result.error) || "Could not save custom colour.", true);
+    return;
+  }
+  
+  if (result.state) {
+    applyState(result.state);
+    // Update the swatch color for the custom theme option
+    const customOption = $("[data-theme-option='custom']");
+    if (customOption) {
+      customOption.style.setProperty("--swatch", hex);
+    }
+  }
+  setStatus(`Custom colour applied: ${hex}`);
+  
+  // Refresh orb and panorama
+  if (typeof startOrb === "function") startOrb();
+  if (typeof refreshHomePanorama === "function") refreshHomePanorama();
 }
 
 async function changeDesign(design) {

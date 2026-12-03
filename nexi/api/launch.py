@@ -14,6 +14,7 @@ import uuid
 import zlib
 from pathlib import Path
 
+from ..config import OFFLINE_ACCOUNTS_ENABLED
 from ..crash import diagnose_crash
 from ..ely_auth import ensure_authlib_injector
 from ..game_options import write_game_options
@@ -90,24 +91,29 @@ def _normalize_server_icon(encoded):
     return "data:image/png;base64," + base64.b64encode(raw_icon).decode("ascii")
 
 
-def _server_list_entry(game_dir, host, port):
-    """Read the saved server name and icon from Minecraft's servers.dat."""
+def _read_servers_dat(game_dir):
+    """Parse Minecraft's servers.dat into ``[{"name", "ip", "icon"}]``.
+
+    The file is a gzipped (or plain, in newer versions) NBT tree whose
+    ``servers`` list keeps the order the player last saw in the multiplayer
+    screen. Any malformed data yields an empty list.
+    """
     path = Path(game_dir) / "servers.dat"
     try:
         file_data = path.read_bytes()
         if len(file_data) > 2 * 1024 * 1024:
-            return "", ""
+            return []
         if file_data.startswith(b"\x1f\x8b"):
             decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
             raw = decompressor.decompress(file_data, 8 * 1024 * 1024 + 1)
             if (len(raw) > 8 * 1024 * 1024
                     or decompressor.unconsumed_tail or not decompressor.eof):
-                return "", ""
+                return []
         else:
             # Newer Minecraft versions may store servers.dat as plain NBT.
             raw = file_data
             if len(raw) > 8 * 1024 * 1024:
-                return "", ""
+                return []
         offset = 0
 
         def take(size):
@@ -161,21 +167,35 @@ def _server_list_entry(game_dir, host, port):
 
         root_tag = struct.unpack(">b", take(1))[0]
         if root_tag != 10:
-            return "", ""
+            return []
         read_string()
         root = read_payload(root_tag)
         servers = root.get("servers", []) if isinstance(root, dict) else []
+        entries = []
         for entry in servers if isinstance(servers, list) else []:
             if not isinstance(entry, dict):
                 continue
-            saved_ip = str(entry.get("ip", "")).lower()
-            if saved_ip not in (host.lower(), f"{host}:{port}".lower()):
+            ip = " ".join(str(entry.get("ip", "")).split())[:200]
+            if not ip:
                 continue
-            name = " ".join(str(entry.get("name", "")).split())[:120]
-            return name, _normalize_server_icon(entry.get("icon", ""))
+            entries.append({
+                "name": " ".join(str(entry.get("name", "")).split())[:120],
+                "ip": ip,
+                "icon": _normalize_server_icon(entry.get("icon", "")),
+            })
+        return entries
     except (OSError, EOFError, ValueError, UnicodeError, struct.error,
             zlib.error):
-        return "", ""
+        return []
+
+
+def _server_list_entry(game_dir, host, port):
+    """Read the saved server name and icon from Minecraft's servers.dat."""
+    for entry in _read_servers_dat(game_dir):
+        saved_ip = entry["ip"].lower()
+        if saved_ip not in (host.lower(), f"{host}:{port}".lower()):
+            continue
+        return entry["name"], entry["icon"]
     return "", ""
 
 
@@ -185,6 +205,41 @@ def world_for_quick_play(game_dir, world: str) -> str:
     if not name or name in (".", "..") or Path(name).name != name:
         return ""
     return name if (Path(game_dir) / "saves" / name).is_dir() else ""
+
+
+def _split_server_address(address: str) -> tuple[str, int]:
+    """Split ``host[:port]`` (IPv6 in brackets allowed) into host and port."""
+    text = str(address or "").strip()
+    if not text or any(ch.isspace() for ch in text):
+        return "", 25565
+    host, port = text, 25565
+    if text.startswith("["):
+        closing = text.find("]")
+        if closing < 0:
+            return "", 25565
+        host = text[1:closing]
+        rest = text[closing + 1:]
+        if rest.startswith(":"):
+            try:
+                port = int(rest[1:])
+            except ValueError:
+                return "", 25565
+        elif rest:
+            return "", 25565
+    elif text.count(":") == 1:
+        host, raw_port = text.split(":", 1)
+        try:
+            port = int(raw_port)
+        except ValueError:
+            return "", 25565
+    elif text.count(":") > 1:
+        # A bare IPv6 address without a port.
+        host = text
+    if not host or not 1 <= port <= 65535:
+        return "", 25565
+    if not re.fullmatch(r"[A-Za-z0-9._\-\[\]:]+", host):
+        return "", 25565
+    return host, port
 
 
 def _server_status(host, port):
@@ -704,7 +759,7 @@ class LaunchApi:
         self.game_stop()
         return self.play()
 
-    def play(self, world=""):
+    def play(self, world="", server=""):
         instance = self.active_instance()
         slug = str(instance.get("_slug", "")) if instance is not None else ""
         if instance is None:
@@ -738,6 +793,12 @@ class LaunchApi:
                 nexi_offline_name = mc_name
                 nexi_linked_type = mc_type
         auth = None
+        if not OFFLINE_ACCOUNTS_ENABLED and (
+                account is None or account.get("type") != "microsoft"):
+            message = ("Sign in with a Microsoft account to play. Offline "
+                       "accounts are disabled in this build.")
+            self._event("play", ok=False, slug=slug, message=message)
+            return {"ok": False, "error": message}
         if account is not None and account["type"] == "microsoft":
             token = self._ms_refresh(account)
             if not token:
@@ -835,16 +896,28 @@ class LaunchApi:
                 auth["authlib"] = str(ensure_authlib_injector())
             # Home's recent worlds launch straight into a save when the
             # version supports Quick Play (1.20+); older versions just open
-            # the main menu.
+            # the main menu. Recent servers use Quick Play multiplayer, or
+            # the classic --server/--port pair on older versions.
             extra_args = []
-            target_world = world_for_quick_play(game_dir, world)
-            if target_world:
-                if quick_play_supported(game_version_of(meta)):
-                    extra_args = ["--quickPlaySingleplayer", target_world]
+            target_server = str(server or "").strip()
+            if target_server:
+                host, port = _split_server_address(target_server)
+                if not host:
+                    self._game_line("Ignoring an invalid server address.")
+                elif quick_play_supported(game_version_of(meta)):
+                    extra_args = ["--quickPlayMultiplayer",
+                                  host if port == 25565 else f"{host}:{port}"]
                 else:
-                    self._game_line(
-                        "This version cannot open a world directly — "
-                        "starting the main menu.")
+                    extra_args = ["--server", host, "--port", str(port)]
+            else:
+                target_world = world_for_quick_play(game_dir, world)
+                if target_world:
+                    if quick_play_supported(game_version_of(meta)):
+                        extra_args = ["--quickPlaySingleplayer", target_world]
+                    else:
+                        self._game_line(
+                            "This version cannot open a world directly — "
+                            "starting the main menu.")
             try:
                 java_args = parse_java_args(instance.get("java_args"))
             except ValueError:

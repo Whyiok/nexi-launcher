@@ -27,3 +27,6 @@ skins/
 .idea/
 Thumbs.db
 Desktop.ini
+
+# Local debugging scratch
+_probe/
