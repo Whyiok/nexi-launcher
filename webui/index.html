@@ -2744,6 +2744,15 @@
   </div>
 </div>
 
+<!-- Drop target: dragging a .mrpack or .zip onto the window imports it. -->
+<div class="drop-overlay hidden" id="drop-overlay" aria-hidden="true">
+  <div class="drop-overlay-card">
+    <svg class="icon"><use href="#i-import"/></svg>
+    <div class="drop-overlay-title">Drop a modpack to install</div>
+    <div class="drop-overlay-sub">.mrpack or .zip — it becomes a new profile</div>
+  </div>
+</div>
+
 <!-- Crashes and failed actions appear as small cards in the lower-right
      corner instead of only as a line in the status bar. -->
 <div class="toast-stack" id="toast-stack" aria-live="assertive"
