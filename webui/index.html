@@ -635,6 +635,15 @@
                 </div>
                 <nav class="files-crumbs" id="files-crumbs"
                      aria-label="File path"></nav>
+                <div class="files-search">
+                  <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+                  <input class="files-search-input" id="files-search-input"
+                         type="text" placeholder="Search names and text…"
+                         spellcheck="false" autocomplete="off"
+                         aria-label="Search profile files" />
+                  <button class="link hidden" id="btn-files-search-clear"
+                          type="button">Clear</button>
+                </div>
                 <div class="files-list" id="files-list"></div>
                 <div class="file-viewer hidden" id="file-viewer">
                   <div class="file-viewer-head">

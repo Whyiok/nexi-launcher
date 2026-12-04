@@ -7735,6 +7735,36 @@ body.crash-open .app { filter: blur(10px); }
 .files-crumb.current { color: var(--fg); font-weight: 500; }
 .files-crumb-sep { color: var(--faint); font-size: 11px; }
 
+/* Search row under the breadcrumbs: filters both names and text content. */
+.files-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 0 4px;
+}
+.files-search .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+  flex: none;
+}
+.files-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+  cursor: text;
+}
+.files-search-input::placeholder { color: var(--faint); }
+.files-search:focus-within .icon { color: var(--accent); }
+
 .files-list {
   display: flex;
   flex-direction: column;
