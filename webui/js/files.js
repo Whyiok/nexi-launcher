@@ -226,7 +226,8 @@ function clearFilesSearch() {
   renderFiles();
 }
 
-function renderFileViewer(file) {  const name = $("#file-viewer-name");
+function renderFileViewer(file) {
+  const name = $("#file-viewer-name");
   const meta = $("#file-viewer-meta");
   const body = $("#file-viewer-body");
   const editor = $("#file-editor");
@@ -237,16 +238,21 @@ function renderFileViewer(file) {  const name = $("#file-viewer-name");
   const cancel = $("#btn-file-cancel");
   if (!name || !meta || !body) return;
 
-  const editable = !file.loading && !file.error && file.kind === "text";
+  const editable = !file.loading && !file.error && file.kind === "text"
+    && !file.partial;
   name.textContent = file.name;
   meta.textContent = file.loading
     ? "Reading…"
     : (file.error ? "Not readable"
-      : `${formatFileSize(file.size)}${filesView.editing ? " · editing" : " · text"}`);
+      : `${formatFileSize(file.size)}${filesView.editing ? " · editing" : (file.partial ? " · preview (read-only)" : " · text")}`);
   body.classList.toggle("error", !!file.error);
+  const notice = file.partial
+    ? `Showing the first ${formatFileSize(file.limit || 0)} of `
+      + `${formatFileSize(file.size)} — open externally to see all of it.`
+    : "";
   body.textContent = file.loading
     ? "Reading…"
-    : (file.error || file.text || "");
+    : (file.error || (notice ? notice + "\n\n" : "") + (file.text || ""));
   body.classList.toggle("hidden", filesView.editing);
   if (editor) {
     editor.classList.toggle("hidden", !filesView.editing);
@@ -332,6 +338,8 @@ async function readProfileFile(entry) {
     text: "",
     error: "",
     loading: true,
+    partial: false,
+    limit: 0,
   };
   renderFiles();
   let result = null;
@@ -348,6 +356,8 @@ async function readProfileFile(entry) {
   } else {
     filesView.file.text = String(result.text || "");
     filesView.file.size = Number(result.size) || filesView.file.size;
+    filesView.file.partial = !!result.partial;
+    filesView.file.limit = Number(result.limit) || 0;
   }
   renderFiles();
 }
@@ -906,6 +916,17 @@ function bindFiles() {
   if (trashClose) trashClose.addEventListener("click", closeFilesTrash);
   const trashEmpty = $("#btn-files-trash-empty");
   if (trashEmpty) trashEmpty.addEventListener("click", emptyFilesTrash);
+  const trashPanel = $("#files-trash");
+  if (trashPanel) {
+    trashPanel.addEventListener("click", (event) => {
+      if (event.target === trashPanel) closeFilesTrash();
+    });
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    const panel = $("#files-trash");
+    if (panel && !panel.classList.contains("hidden")) closeFilesTrash();
+  });
 
   const back = $("#btn-file-back");
   if (back) {

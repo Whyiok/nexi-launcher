@@ -169,13 +169,21 @@ class FilesApi:
         except OSError as exc:
             return {"ok": False, "error": str(exc)}
         if size > MAX_TEXT_BYTES:
-            return {"ok": False, "size": size,
-                    "error": "This file is too large to preview here. "
-                             "Open it externally."}
-        try:
-            data = target.read_bytes()
-        except OSError as exc:
-            return {"ok": False, "error": str(exc)}
+            # Large files (Modrinth caches, big logs) are shown from the top
+            # instead of being refused; editing them stays disabled because a
+            # partial file must never be written back.
+            try:
+                with target.open("rb") as handle:
+                    data = handle.read(MAX_TEXT_BYTES)
+            except OSError as exc:
+                return {"ok": False, "error": str(exc)}
+            partial = True
+        else:
+            try:
+                data = target.read_bytes()
+            except OSError as exc:
+                return {"ok": False, "error": str(exc)}
+            partial = False
         if b"\x00" in data[:8192]:
             return {"ok": False, "size": size,
                     "error": "This is a binary file. Open it externally."}
@@ -183,7 +191,7 @@ class FilesApi:
         text = None
         for encoding in ("utf-8-sig", "cp1251"):
             try:
-                text = data.decode(encoding)
+                text = data.decode(encoding, "replace" if partial else "strict")
                 break
             except UnicodeDecodeError:
                 continue
@@ -192,7 +200,8 @@ class FilesApi:
                     "error": "This file is not readable text. "
                              "Open it externally."}
         return {"ok": True, "path": rel, "name": target.name,
-                "size": size, "kind": _file_kind(target), "text": text}
+                "size": size, "kind": _file_kind(target), "text": text,
+                "partial": partial, "limit": MAX_TEXT_BYTES}
 
     # -- editing -----------------------------------------------------------
 
@@ -212,6 +221,14 @@ class FilesApi:
         old_bytes = None
         encoding = "utf-8"
         if target.exists():
+            try:
+                size = target.stat().st_size
+            except OSError as exc:
+                return {"ok": False, "error": str(exc)}
+            if size > MAX_TEXT_BYTES:
+                return {"ok": False,
+                        "error": ("This file is too large to edit safely. "
+                                  "Open it externally instead.")}
             try:
                 old_bytes = target.read_bytes()
             except OSError as exc:
@@ -372,8 +389,12 @@ class FilesApi:
                     target = current_path / name
                     matched = needle in name.lower()
                     snippet = ""
+                    try:
+                        size = target.stat().st_size
+                    except OSError:
+                        size = MAX_SEARCH_FILE_BYTES + 1
                     if (not matched and target.suffix.lower() in TEXT_SUFFIXES
-                            and target.stat().st_size <= MAX_SEARCH_FILE_BYTES):
+                            and size <= MAX_SEARCH_FILE_BYTES):
                         try:
                             content = target.read_text(encoding="utf-8",
                                                        errors="replace")
