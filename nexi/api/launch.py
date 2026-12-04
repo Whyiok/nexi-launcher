@@ -932,8 +932,7 @@ class LaunchApi:
         if account is not None and account["type"] == "microsoft":
             token = self._ms_refresh(account)
             if not token:
-                message = ("This Microsoft account needs to sign in again. "
-                           "Remove it and add it from Settings.")
+                message = self._refresh_failed_message(account, "Microsoft")
                 self._event("play", ok=False, slug=slug, message=message)
                 return {"ok": False, "error": message}
             auth = {"name": account["name"],
@@ -944,8 +943,7 @@ class LaunchApi:
         elif account is not None and account["type"] == "ely":
             token = self._ely_refresh(account)
             if not token:
-                message = ("This Ely.by account needs to sign in again. "
-                           "Remove it and add it from Settings.")
+                message = self._refresh_failed_message(account, "Ely.by")
                 self._event("play", ok=False, slug=slug, message=message)
                 return {"ok": False, "error": message}
             auth = {"name": account["name"],

@@ -327,6 +327,7 @@ class AccountsApi:
             refresh_token = account.get("refresh_token", "")
             client_id = MS_CLIENT_ID_DEFAULT
         if not refresh_token or not client_id:
+            account["_reauth"] = True
             return ""
         try:
             data = _http_json(MS_TOKEN_URL, {
@@ -339,12 +340,23 @@ class AccountsApi:
             xsts, xuid = xbox_xsts(xbl)
             mc_token, expires = minecraft_login(xsts, uhs)
             profile = minecraft_profile(mc_token)
+        except MSRequestError as exc:
+            log.warning("Microsoft token refresh failed: %s", exc)
+            payload = getattr(exc, "payload", {}) or {}
+            # Only these mean the stored refresh token is dead; a timeout or
+            # a 5xx must not tell the user to remove the account.
+            if str(payload.get("error") or "") in (
+                    "invalid_grant", "interaction_required",
+                    "consent_required", "unauthorized_client"):
+                account["_reauth"] = True
+            return ""
         except Exception as exc:
             log.warning("Microsoft token refresh failed: %s", exc)
             return ""
         with self._lock:
             account["_access"] = mc_token
             account["_exp"] = time.time() + max(60, expires - 60)
+            account["_reauth"] = False
             if data.get("refresh_token"):
                 account["refresh_token"] = str(data["refresh_token"])
             account["name"] = str(profile.get("name", "") or "")[:16]
@@ -352,6 +364,14 @@ class AccountsApi:
             account["xuid"] = xuid
             self._save()
         return mc_token
+
+    def _refresh_failed_message(self, account, service="Microsoft"):
+        """Explain a failed token refresh without blaming flaky Wi-Fi."""
+        if account.get("_reauth"):
+            return (f"This {service} account needs to sign in again. "
+                    "Remove it and add it from Settings.")
+        return (f"Could not refresh the {service} sign-in. Check your "
+                "internet connection and try again.")
 
     def ely_login(self, username, password, totp=""):
         """Sign in to Ely.by. The password is used once and never stored.
@@ -445,9 +465,11 @@ class AccountsApi:
                 or ELY_OAUTH_CLIENT_ID_DEFAULT
             client_secret = self._ely_oauth_secret
         if not token:
+            account["_reauth"] = True
             return ""
         if kind == "oauth":
             if not refresh_token or not client_id:
+                account["_reauth"] = True
                 return ""
             try:
                 data = ely_oauth_refresh(refresh_token, client_id,
@@ -457,9 +479,11 @@ class AccountsApi:
                 return ""
             new_token = str(data.get("access_token", ""))
             if not new_token:
+                account["_reauth"] = True
                 return ""
             with self._lock:
                 account["access_token"] = new_token
+                account["_reauth"] = False
                 if data.get("refresh_token"):
                     account["refresh_token"] = str(data["refresh_token"])
                 self._save()
@@ -471,10 +495,12 @@ class AccountsApi:
             return ""
         new_token = str(data.get("accessToken", ""))
         if not new_token:
+            account["_reauth"] = True
             return ""
         profile = data.get("selectedProfile") or {}
         with self._lock:
             account["access_token"] = new_token
+            account["_reauth"] = False
             if profile.get("id") and profile.get("name"):
                 account["name"] = str(profile["name"])[:16]
                 account["uuid"] = str(profile["id"])

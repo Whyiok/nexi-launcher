@@ -341,8 +341,8 @@ class SkinsApi:
                 token = self._ms_refresh(account)
                 if not token:
                     return {"ok": False,
-                            "error": "This Microsoft account needs to sign "
-                                     "in again."}
+                            "error": self._refresh_failed_message(account,
+                                                                  "Microsoft")}
                 _upload_skin(MC_SKIN_URL, token,
                              [("variant", variant)], data)
             elif account["type"] == "ely":
