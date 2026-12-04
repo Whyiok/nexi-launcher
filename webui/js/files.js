@@ -22,6 +22,7 @@ const filesView = {
 let filesMenu = null;
 let filesMenuEntry = null;
 let filesDialog = null;
+let filesImportTarget = null;
 
 function formatFileSize(bytes) {
   const size = Number(bytes) || 0;
@@ -239,7 +240,7 @@ function readFileAsBase64(file) {
   });
 }
 
-async function importPickedFiles(files) {
+async function importPickedFiles(files, folder = filesView.path) {
   const picked = Array.from(files || []);
   if (!picked.length) return;
   if (!S.instance) {
@@ -261,8 +262,8 @@ async function importPickedFiles(files) {
       failed.push(`${file.name}: could not be read`);
       continue;
     }
-    const result = await filesCall("profile_file_import", filesView.path,
-                                   file.name, data);
+    const result = await filesCall("profile_file_import", folder, file.name,
+                                   data);
     if (result.ok) added += 1;
     else failed.push(`${file.name}: ${result.error || "failed"}`);
   }
@@ -560,6 +561,14 @@ function showFilesMenu(x, y, entry) {
         label: "New file here", icon: "i-file",
         onClick: () => createFile(entry.path),
       }));
+      menu.appendChild(filesMenuItem({
+        label: "Add files here…", icon: "i-import",
+        onClick: () => {
+          filesImportTarget = entry.path;
+          const input = $("#files-add-input");
+          if (input) input.click();
+        },
+      }));
     } else {
       menu.appendChild(filesMenuItem({
         label: entry.kind === "text" ? "Open" : "Open externally",
@@ -604,6 +613,14 @@ function showFilesMenu(x, y, entry) {
     menu.appendChild(filesMenuItem({
       label: "New file", icon: "i-file",
       onClick: () => createFile(filesView.path),
+    }));
+    menu.appendChild(filesMenuItem({
+      label: "Add files here…", icon: "i-import",
+      onClick: () => {
+        filesImportTarget = filesView.path;
+        const input = $("#files-add-input");
+        if (input) input.click();
+      },
     }));
     menu.appendChild(elem("div", "ctx-sep"));
     menu.appendChild(filesMenuItem({
@@ -961,9 +978,15 @@ function bindFiles() {
   const addBtn = $("#btn-files-add");
   const addInput = $("#files-add-input");
   if (addBtn && addInput) {
-    addBtn.addEventListener("click", () => addInput.click());
+    addBtn.addEventListener("click", () => {
+      filesImportTarget = null;
+      addInput.click();
+    });
     addInput.addEventListener("change", () => {
-      importPickedFiles(addInput.files);
+      const folder = filesImportTarget === null
+        ? filesView.path : filesImportTarget;
+      filesImportTarget = null;
+      importPickedFiles(addInput.files, folder);
       addInput.value = "";
     });
   }
