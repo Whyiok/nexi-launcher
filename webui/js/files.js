@@ -226,6 +226,54 @@ function clearFilesSearch() {
   renderFiles();
 }
 
+/* Copy picked files from the computer into the folder open in the Files tab. */
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const url = String(reader.result || "");
+      resolve(url.slice(url.indexOf(",") + 1));
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+async function importPickedFiles(files) {
+  const picked = Array.from(files || []);
+  if (!picked.length) return;
+  if (!S.instance) {
+    setStatus("Select a profile first.", true);
+    return;
+  }
+  const limit = 128 * 1024 * 1024;
+  const failed = [];
+  let added = 0;
+  for (const file of picked) {
+    if (file.size > limit) {
+      failed.push(`${file.name}: larger than 128 MB`);
+      continue;
+    }
+    let data = "";
+    try {
+      data = await readFileAsBase64(file);
+    } catch (error) {
+      failed.push(`${file.name}: could not be read`);
+      continue;
+    }
+    const result = await filesCall("profile_file_import", filesView.path,
+                                   file.name, data);
+    if (result.ok) added += 1;
+    else failed.push(`${file.name}: ${result.error || "failed"}`);
+  }
+  await afterFilesChange();
+  if (failed.length) {
+    setStatus(`Added ${added} file(s). ${failed[0]}`, true);
+  } else {
+    setStatus(`Added ${added} file(s).`);
+  }
+}
+
 function renderFileViewer(file) {
   const name = $("#file-viewer-name");
   const meta = $("#file-viewer-meta");
@@ -909,6 +957,15 @@ function bindFiles() {
   const newFolder = $("#btn-files-new-folder");
   if (newFolder) {
     newFolder.addEventListener("click", () => createFolder(filesView.path));
+  }
+  const addBtn = $("#btn-files-add");
+  const addInput = $("#files-add-input");
+  if (addBtn && addInput) {
+    addBtn.addEventListener("click", () => addInput.click());
+    addInput.addEventListener("change", () => {
+      importPickedFiles(addInput.files);
+      addInput.value = "";
+    });
   }
   const trashBtn = $("#btn-files-trash");
   if (trashBtn) trashBtn.addEventListener("click", openFilesTrash);

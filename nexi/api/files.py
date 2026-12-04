@@ -1,6 +1,7 @@
 """File browser and safe file operations for the active profile."""
 
 import base64
+import binascii
 import json
 import os
 import shutil
@@ -18,6 +19,7 @@ MAX_ENTRIES = 800
 MAX_UNDO = 30
 MAX_SEARCH_RESULTS = 60
 MAX_SEARCH_FILE_BYTES = 512 * 1024
+MAX_IMPORT_BYTES = 128 * 1024 * 1024
 TRASH_DIR = DATA_DIR / "trash"
 
 TEXT_SUFFIXES = {
@@ -600,6 +602,67 @@ class FilesApi:
             "label": f"create {name}",
         })
         return {"ok": True, "path": new_rel}
+
+    def profile_file_import(self, path="", name="", data=""):
+        """Copy a file chosen in the launcher into the profile folder.
+
+        The page can only read the bytes of a picked file, never its path, so
+        the browser sends base64 and the launcher writes it next to the
+        current folder. Existing names are never overwritten: a `` (2)``
+        suffix is added instead.
+        """
+        root = self._files_root()
+        if root is None:
+            return {"ok": False, "error": "Select a profile first."}
+        parent, rel = self._files_target(root, path)
+        if parent is None:
+            return {"ok": False, "error": "That path is not inside the profile."}
+        if not parent.is_dir():
+            return {"ok": False, "error": "That folder no longer exists."}
+        name = str(name or "").strip()
+        if (not name or name in (".", "..") or len(name) > 200
+                or any(char in INVALID_NAME_CHARS for char in name)):
+            return {"ok": False, "error": "That name is not valid."}
+        try:
+            raw = base64.b64decode(str(data or ""), validate=True)
+        except (binascii.Error, ValueError):
+            return {"ok": False, "error": "That file could not be read."}
+        if not raw:
+            return {"ok": False, "error": "That file is empty."}
+        if len(raw) > MAX_IMPORT_BYTES:
+            return {"ok": False,
+                    "error": (f"That file is larger than "
+                              f"{MAX_IMPORT_BYTES // (1024 ** 2)} MB.")}
+        base = parent / name
+        target = base
+        index = 2
+        while target.exists():
+            if index > 999:
+                return {"ok": False,
+                        "error": "Too many files with that name already."}
+            target = base.with_name(f"{base.stem} ({index}){base.suffix}")
+            index += 1
+        part = target.with_name(target.name + ".part")
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            part.write_bytes(raw)
+            os.replace(part, target)
+        except OSError as exc:
+            try:
+                part.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return {"ok": False, "error": f"Could not write the file: {exc}"}
+        new_rel = target.relative_to(root).as_posix()
+        self._files_push_undo({
+            "kind": "write",
+            "path": new_rel,
+            "bytes": None,
+            "text": None,
+            "label": f"add {target.name}",
+        })
+        return {"ok": True, "path": new_rel, "name": target.name,
+                "size": len(raw)}
 
     # -- undo --------------------------------------------------------------
 
