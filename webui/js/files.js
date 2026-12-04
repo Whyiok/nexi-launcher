@@ -287,21 +287,16 @@ function renderFileViewer(file) {
   const cancel = $("#btn-file-cancel");
   if (!name || !meta || !body) return;
 
-  const editable = !file.loading && !file.error && file.kind === "text"
-    && !file.partial;
+  const editable = !file.loading && !file.error && file.kind === "text";
   name.textContent = file.name;
   meta.textContent = file.loading
     ? "Reading…"
     : (file.error ? "Not readable"
-      : `${formatFileSize(file.size)}${filesView.editing ? " · editing" : (file.partial ? " · preview (read-only)" : " · text")}`);
+      : `${formatFileSize(file.size)}${filesView.editing ? " · editing" : " · text"}`);
   body.classList.toggle("error", !!file.error);
-  const notice = file.partial
-    ? `Showing the first ${formatFileSize(file.limit || 0)} of `
-      + `${formatFileSize(file.size)} — open externally to see all of it.`
-    : "";
   body.textContent = file.loading
     ? "Reading…"
-    : (file.error || (notice ? notice + "\n\n" : "") + (file.text || ""));
+    : (file.error || file.text || "");
   body.classList.toggle("hidden", filesView.editing);
   if (editor) {
     editor.classList.toggle("hidden", !filesView.editing);
@@ -387,8 +382,6 @@ async function readProfileFile(entry) {
     text: "",
     error: "",
     loading: true,
-    partial: false,
-    limit: 0,
   };
   renderFiles();
   let result = null;
@@ -405,8 +398,6 @@ async function readProfileFile(entry) {
   } else {
     filesView.file.text = String(result.text || "");
     filesView.file.size = Number(result.size) || filesView.file.size;
-    filesView.file.partial = !!result.partial;
-    filesView.file.limit = Number(result.limit) || 0;
   }
   renderFiles();
 }

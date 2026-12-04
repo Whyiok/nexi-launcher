@@ -113,7 +113,8 @@ class TrashTests(unittest.TestCase):
         self.assertEqual(target.read_text(encoding="utf-8"), "fov:70")
         self.assertEqual(self.api.profile_trash()["items"], [])
 
-    def test_restore_does_not_overwrite(self):        target = self.root / "a.txt"
+    def test_restore_does_not_overwrite(self):
+        target = self.root / "a.txt"
         target.write_text("old", encoding="utf-8")
         self.api.profile_file_delete("a.txt")
         item = self.api.profile_trash()["items"][0]
@@ -137,6 +138,7 @@ class TrashTests(unittest.TestCase):
         target.write_text("old", encoding="utf-8")
         self.api.profile_file_delete("a.txt")
         item = self.api.profile_trash()["items"][0]
+        target.write_text("new", encoding="utf-8")
         for index in range(2, 100):
             (self.root / f"a (restored {index}).txt").write_text(
                 "x", encoding="utf-8")

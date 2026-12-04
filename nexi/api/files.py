@@ -14,7 +14,6 @@ from ..logging_setup import log
 from ..util import open_in_system
 
 
-MAX_TEXT_BYTES = 1024 * 1024
 MAX_ENTRIES = 800
 MAX_UNDO = 30
 MAX_SEARCH_RESULTS = 60
@@ -170,54 +169,27 @@ class FilesApi:
             size = target.stat().st_size
         except OSError as exc:
             return {"ok": False, "error": str(exc)}
-        if size > MAX_TEXT_BYTES:
-            # Large files (Modrinth caches, big logs) are shown from the top
-            # instead of being refused; editing them stays disabled because a
-            # partial file must never be written back.
-            try:
-                with target.open("rb") as handle:
-                    data = handle.read(MAX_TEXT_BYTES)
-            except OSError as exc:
-                return {"ok": False, "error": str(exc)}
-            partial = True
-        else:
-            try:
-                data = target.read_bytes()
-            except OSError as exc:
-                return {"ok": False, "error": str(exc)}
-            partial = False
+        try:
+            data = target.read_bytes()
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
         if b"\x00" in data[:8192]:
             return {"ok": False, "size": size,
                     "error": "This is a binary file. Open it externally."}
 
         text = None
-        if partial:
-            # A truncated read can end in the middle of a multibyte character,
-            # so try dropping up to three tail bytes before giving up on
-            # UTF-8. Only then fall back to Windows-1251.
-            for trim in range(0, min(3, len(data) - 1) + 1):
-                candidate = data[:len(data) - trim] if trim else data
-                try:
-                    text = candidate.decode("utf-8-sig")
-                    break
-                except UnicodeDecodeError:
-                    continue
-            if text is None:
-                text = data.decode("cp1251", "replace")
-        else:
-            for encoding in ("utf-8-sig", "cp1251"):
-                try:
-                    text = data.decode(encoding)
-                    break
-                except UnicodeDecodeError:
-                    continue
+        for encoding in ("utf-8-sig", "cp1251"):
+            try:
+                text = data.decode(encoding)
+                break
+            except UnicodeDecodeError:
+                continue
         if text is None:
             return {"ok": False, "size": size,
                     "error": "This file is not readable text. "
                              "Open it externally."}
         return {"ok": True, "path": rel, "name": target.name,
-                "size": size, "kind": _file_kind(target), "text": text,
-                "partial": partial, "limit": MAX_TEXT_BYTES}
+                "size": size, "kind": _file_kind(target), "text": text}
 
     # -- editing -----------------------------------------------------------
 
@@ -237,14 +209,6 @@ class FilesApi:
         old_bytes = None
         encoding = "utf-8"
         if target.exists():
-            try:
-                size = target.stat().st_size
-            except OSError as exc:
-                return {"ok": False, "error": str(exc)}
-            if size > MAX_TEXT_BYTES:
-                return {"ok": False,
-                        "error": ("This file is too large to edit safely. "
-                                  "Open it externally instead.")}
             try:
                 old_bytes = target.read_bytes()
             except OSError as exc:
@@ -270,9 +234,6 @@ class FilesApi:
             # cannot represent; UTF-8 is the safe fallback.
             encoding = "utf-8"
             data = str(text if text is not None else "").encode(encoding)
-        if len(data) > MAX_TEXT_BYTES:
-            return {"ok": False,
-                    "error": "The file is too large to save from here."}
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
@@ -281,8 +242,7 @@ class FilesApi:
         self._files_push_undo({
             "kind": "write",
             "path": rel,
-            "bytes": (base64.b64encode(old_bytes).decode("ascii")
-                      if old_bytes is not None else None),
+            "bytes": old_bytes,
             "label": f"edit {target.name}",
         })
         return {"ok": True, "path": rel, "size": len(data)}
@@ -700,14 +660,13 @@ class FilesApi:
                     return {"ok": False, "error": "That path is not valid."}
                 old_bytes = entry.get("bytes")
                 if old_bytes is None and entry.get("text") is not None:
-                    old_bytes = base64.b64encode(
-                        str(entry["text"]).encode("utf-8")).decode("ascii")
+                    old_bytes = str(entry["text"]).encode("utf-8")
                 if old_bytes is None:
                     if target.exists() and target.is_file():
                         target.unlink()
                 else:
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(base64.b64decode(old_bytes))
+                    target.write_bytes(old_bytes)
             elif kind == "rename":
                 current, _ = self._files_target(root, entry.get("from"))
                 original, _ = self._files_target(root, entry.get("to"))
