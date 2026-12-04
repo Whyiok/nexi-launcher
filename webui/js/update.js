@@ -103,6 +103,12 @@ function syncUpdate() {
   card.classList.toggle("has-update", available && !busy);
   card.classList.toggle("is-busy", busy);
 
+  const notesWrap = $("#update-notes-wrap");
+  const notes = $("#update-notes");
+  const showNotes = !!(available && !busy && info && info.notes);
+  if (notesWrap) notesWrap.classList.toggle("hidden", !showNotes);
+  if (notes && showNotes) notes.textContent = String(info.notes);
+
   if (busy) setUpdateSub("Updating…");
   else if (upd.checking && !upd.silent) setUpdateSub("Checking…");
   else if (available) setUpdateSub(`${updVersionLabel(info.latest)} available`);
