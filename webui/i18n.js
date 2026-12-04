@@ -964,6 +964,7 @@
     "Copy history": "Копировать историю",
     "Copied": "Скопировано",
     "Copy failed": "Не удалось скопировать",
+    "What's new": "Что нового",
 
     /* Files tab, search and trash */
     "Profile files": "Файлы сборки",
