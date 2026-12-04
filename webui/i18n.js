@@ -964,6 +964,30 @@
     "Copy history": "Копировать историю",
     "Copied": "Скопировано",
     "Copy failed": "Не удалось скопировать",
+
+    /* Files tab, search and trash */
+    "Profile files": "Файлы сборки",
+    "New folder": "Новая папка",
+    "Search names and text…": "Поиск по именам и тексту…",
+    "Search profile files": "Поиск файлов сборки",
+    "Recently deleted": "Недавно удалённые",
+    "Empty trash": "Очистить корзину",
+    "The trash is empty. Deleted files stay here for 7 days.": "Корзина пуста. Удалённые файлы хранятся здесь 7 дней.",
+    "Deleted files are kept for 7 days and can be restored to where they were. Restoring a file whose name is taken adds a “(restored)” suffix.": "Удалённые файлы хранятся 7 дней, их можно вернуть на прежнее место. Если имя занято, к нему добавится «(restored)».",
+    "Not readable": "Не читается",
+    "Reading…": "Чтение…",
+    "This folder is empty.": "Эта папка пуста.",
+    "View": "Просмотр",
+    "Open externally": "Открыть извне",
+    "Drop a modpack to install": "Перетащите модпак для установки",
+    ".mrpack or .zip — it becomes a new profile": ".mrpack или .zip — он станет новой сборкой",
+
+    /* Offline accounts are gated behind a Microsoft sign-in */
+    "Offline accounts unlock after you sign in with Microsoft.": "Оффлайн-аккаунты станут доступны после входа через Microsoft.",
+    "Sign in with Microsoft before adding an offline account.": "Войдите через Microsoft, чтобы добавить оффлайн-аккаунт.",
+    "Sign in with Microsoft before using an offline account.": "Войдите через Microsoft, чтобы использовать оффлайн-аккаунт.",
+    "Sign in with Microsoft before playing with an offline account.": "Войдите через Microsoft, чтобы играть с оффлайн-аккаунтом.",
+    "Offline accounts are disabled in this build.": "Оффлайн-аккаунты отключены в этой сборке.",
   };
 
   const ATTRS = ["placeholder", "title", "aria-label"];
