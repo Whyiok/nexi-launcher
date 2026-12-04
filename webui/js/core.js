@@ -870,28 +870,50 @@ function upgradeSelect(select) {
       menu.scrollTop = Math.max(0,
         selected.offsetTop - menu.clientHeight / 2);
     }
+    // Move focus into the list so arrows work right away, unless the menu
+    // owns a search field that must keep the caret.
+    if (!menu.querySelector("input")) {
+      (selected || menu.querySelector(".vsel-option"))?.focus();
+    }
   });
   menu.addEventListener("click", (event) => {
     const item = event.target.closest(".vsel-option");
     closeVsel(wrap);
     if (!item || select.disabled) return;
+    btn.focus();
     if (item.dataset.value !== select.value) {
       select.value = item.dataset.value;
       select.dispatchEvent(new Event("change", { bubbles: true }));
     }
   });
   wrap.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      if (wrap.classList.contains("open")) {
+        event.preventDefault();
+        closeVsel(wrap);
+        btn.focus();
+      }
+      return;
+    }
     if (!wrap.classList.contains("open")) return;
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (event.key === "Tab") {
+      closeVsel(wrap);
+      return;
+    }
     const items = [...menu.querySelectorAll(".vsel-option")];
     if (!items.length) return;
-    event.preventDefault();
-    const index = items.indexOf(document.activeElement);
-    const step = event.key === "ArrowDown" ? 1 : -1;
-    const next = index < 0
-      ? items[0]
-      : items[(index + step + items.length) % items.length];
-    next.focus();
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const index = items.indexOf(document.activeElement);
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      const next = index < 0
+        ? items[0]
+        : items[(index + step + items.length) % items.length];
+      next.focus();
+    } else if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      (event.key === "Home" ? items[0] : items[items.length - 1]).focus();
+    }
   });
 
   new MutationObserver(() => renderVselMenu(select)).observe(select, {
