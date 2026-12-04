@@ -1,5 +1,6 @@
 """Third-party modpack archives (.zip / .mrpack)."""
 
+import hashlib
 import re
 import shutil
 import stat
@@ -178,6 +179,40 @@ def _curseforge_loader(manifest: dict):
     return "", ""
 
 
+def _file_digest(path: Path, algorithm: str) -> str:
+    digest = hashlib.new(algorithm)
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _hash_verifier(hashes, label=""):
+    """Build a checksum check for a Modrinth file entry, or None.
+
+    ``hashes`` maps algorithms to hex digests; the strongest one that looks
+    valid is used, so packs published with either sha1 or sha512 both work.
+    """
+    if not isinstance(hashes, dict):
+        return None
+    for algorithm, length in (("sha512", 128), ("sha256", 64),
+                              ("sha1", 40), ("md5", 32)):
+        expected = str(hashes.get(algorithm) or "").strip().lower()
+        if len(expected) != length:
+            continue
+
+        def verify(path, expected=expected, algorithm=algorithm,
+                   label=label):
+            actual = _file_digest(Path(path), algorithm)
+            if actual != expected:
+                raise ValueError(
+                    "The downloaded file does not match the modpack "
+                    f"checksum: {label or Path(path).name}")
+
+        return verify
+    return None
+
+
 def _download_modpack_files(files, game_dir: Path, log, progress,
                             cancel) -> int:
     jobs = []
@@ -192,7 +227,8 @@ def _download_modpack_files(files, game_dir: Path, log, progress,
         if target is None:
             log(f"SKIP unsafe modpack path: {item.get('path')}")
             continue
-        jobs.append((urls[0], target, item.get("fileSize")))
+        verify = _hash_verifier(item.get("hashes"), str(item.get("path")))
+        jobs.append((urls[0], target, item.get("fileSize"), verify))
     _download_many(jobs, log, progress, cancel)
     return len(jobs)
 
