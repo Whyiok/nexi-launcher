@@ -430,6 +430,8 @@ class FilesApi:
     def _trash_entry(folder: Path):
         """Return (item_path, meta) for one trash folder, or (None, None)."""
         meta = {}
+        if not folder.is_dir():
+            return None, meta
         meta_path = folder / "meta.json"
         if meta_path.is_file():
             try:
@@ -442,8 +444,11 @@ class FilesApi:
         if not item.exists():
             # Entries written by older builds kept the item directly in the
             # folder, next to no metadata.
-            candidates = [entry for entry in folder.iterdir()
-                          if entry.name != "meta.json"]
+            try:
+                candidates = [entry for entry in folder.iterdir()
+                              if entry.name != "meta.json"]
+            except OSError:
+                candidates = []
             item = candidates[0] if candidates else None
         return item, meta
 
@@ -492,8 +497,10 @@ class FilesApi:
                                for char in trash_id.lower()):
             return {"ok": False, "error": "That trash item is not valid."}
         folder = TRASH_DIR / trash_id
+        if not folder.is_dir():
+            return {"ok": False, "error": "That item is no longer in the trash."}
         item, meta = self._trash_entry(folder)
-        if item is None or not folder.is_dir():
+        if item is None:
             return {"ok": False, "error": "That item is no longer in the trash."}
         rel = str(meta.get("path") or item.name)
         target, rel = self._files_target(root, rel)
