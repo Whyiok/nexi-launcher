@@ -965,6 +965,8 @@
     "Copied": "Скопировано",
     "Copy failed": "Не удалось скопировать",
     "What's new": "Что нового",
+    "Add files": "Добавить файлы",
+    "Copy files from your computer into this folder": "Скопировать файлы с компьютера в эту папку",
 
     /* Files tab, search and trash */
     "Profile files": "Файлы сборки",

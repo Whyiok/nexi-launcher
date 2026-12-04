@@ -169,6 +169,52 @@ class ModpackHashTests(unittest.TestCase):
         self.assertIsNone(modpacks._hash_verifier({"sha512": "short"}))
 
 
+class ImportFileTests(unittest.TestCase):
+    def setUp(self):
+        import base64
+        import shutil
+        self.tmp = Path(tempfile.mkdtemp(prefix="nexi-import-"))
+        self.root = self.tmp / "profile"
+        self.root.mkdir()
+        self._shutil = shutil
+        self._b64 = base64
+
+        class _Profile(FilesApi):
+            def _files_root(self_inner):
+                return self.root
+
+        self.api = _Profile()
+
+    def tearDown(self):
+        self._shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_imports_file_and_undo_removes_it(self):
+        payload = self._b64.b64encode(b"mod bytes").decode("ascii")
+        (self.root / "mods").mkdir()
+        result = self.api.profile_file_import("mods", "example.jar", payload)
+        self.assertTrue(result["ok"], result)
+        target = self.root / "mods" / "example.jar"
+        self.assertEqual(target.read_bytes(), b"mod bytes")
+        self.assertTrue(self.api.profile_file_undo()["ok"])
+        self.assertFalse(target.exists())
+
+    def test_never_overwrites(self):
+        payload = self._b64.b64encode(b"new").decode("ascii")
+        first = self.api.profile_file_import("", "notes.txt", payload)
+        second = self.api.profile_file_import("", "notes.txt", payload)
+        self.assertTrue(first["ok"] and second["ok"])
+        self.assertEqual(first["path"], "notes.txt")
+        self.assertEqual(second["path"], "notes (2).txt")
+
+    def test_rejects_unsafe_name_and_bad_payload(self):
+        bad_name = self.api.profile_file_import("", "../../evil.txt", "QA==")
+        self.assertFalse(bad_name["ok"])
+        bad_payload = self.api.profile_file_import("", "a.txt", "%%%")
+        self.assertFalse(bad_payload["ok"])
+        empty = self.api.profile_file_import("", "b.txt", "")
+        self.assertFalse(empty["ok"])
+
+
 class AtomicWriteTests(unittest.TestCase):
     def test_replaces_and_leaves_no_temp(self):
         with tempfile.TemporaryDirectory() as tmp:
