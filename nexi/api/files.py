@@ -191,12 +191,26 @@ class FilesApi:
                     "error": "This is a binary file. Open it externally."}
 
         text = None
-        for encoding in ("utf-8-sig", "cp1251"):
-            try:
-                text = data.decode(encoding, "replace" if partial else "strict")
-                break
-            except UnicodeDecodeError:
-                continue
+        if partial:
+            # A truncated read can end in the middle of a multibyte character,
+            # so try dropping up to three tail bytes before giving up on
+            # UTF-8. Only then fall back to Windows-1251.
+            for trim in range(0, min(3, len(data) - 1) + 1):
+                candidate = data[:len(data) - trim] if trim else data
+                try:
+                    text = candidate.decode("utf-8-sig")
+                    break
+                except UnicodeDecodeError:
+                    continue
+            if text is None:
+                text = data.decode("cp1251", "replace")
+        else:
+            for encoding in ("utf-8-sig", "cp1251"):
+                try:
+                    text = data.decode(encoding)
+                    break
+                except UnicodeDecodeError:
+                    continue
         if text is None:
             return {"ok": False, "size": size,
                     "error": "This file is not readable text. "
@@ -517,6 +531,10 @@ class FilesApi:
                     if not candidate.exists():
                         target = candidate
                         break
+                else:
+                    return {"ok": False,
+                            "error": ("Too many copies of that file already "
+                                      "exist.")}
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(item), str(target))
             shutil.rmtree(folder, ignore_errors=True)
