@@ -4,7 +4,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from nexi.api import files as files_module
 from nexi.api.files import FilesApi
 
 
@@ -26,41 +25,40 @@ class PreviewTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_small_utf8_file(self):
-        (self.root / "a.txt").write_text("Привет, мир", encoding="utf-8")
+        (self.root / "a.txt").write_text("привет, мир", encoding="utf-8")
         result = self.api.profile_file_read("a.txt")
         self.assertTrue(result["ok"], result)
-        self.assertEqual(result["text"], "Привет, мир")
-        self.assertFalse(result["partial"])
+        self.assertEqual(result["text"], "привет, мир")
 
     def test_small_cp1251_file(self):
-        (self.root / "b.txt").write_bytes("Привет".encode("cp1251"))
+        (self.root / "b.txt").write_bytes("привет".encode("cp1251"))
         result = self.api.profile_file_read("b.txt")
         self.assertTrue(result["ok"], result)
-        self.assertEqual(result["text"], "Привет")
+        self.assertEqual(result["text"], "привет")
 
-    def test_large_file_is_partial_and_read_only(self):
-        text = "€" * 400_000  # 1.2 MB of three-byte characters
+    def test_large_file_is_read_in_full(self):
+        text = "т" * 400_000  # 1.2 MB of three-byte characters
         (self.root / "big.txt").write_text(text, encoding="utf-8")
         result = self.api.profile_file_read("big.txt")
         self.assertTrue(result["ok"], result)
-        self.assertTrue(result["partial"])
-        self.assertLessEqual(len(result["text"].encode("utf-8")),
-                             files_module.MAX_TEXT_BYTES)
-        # The 1 MB cut can land inside a character; it must not produce
-        # replacement characters in an otherwise valid UTF-8 file.
-        self.assertNotIn("\ufffd", result["text"])
-        self.assertTrue(result["text"].startswith("€€€"))
+        self.assertEqual(result["text"], text)
+        self.assertEqual(result["size"], len(text.encode("utf-8")))
+        self.assertNotIn("partial", result)
 
     def test_binary_file_is_refused(self):
         (self.root / "data.bin").write_bytes(b"\x00\x01\x02")
         result = self.api.profile_file_read("data.bin")
         self.assertFalse(result["ok"])
 
-    def test_large_file_cannot_be_edited(self):
-        (self.root / "big.txt").write_text("x" * (files_module.MAX_TEXT_BYTES + 1),
-                                           encoding="utf-8")
+    def test_large_file_can_be_edited(self):
+        text = "x" * (2 * 1024 * 1024)
+        target = self.root / "big.txt"
+        target.write_text(text, encoding="utf-8")
         result = self.api.profile_file_write("big.txt", "short")
-        self.assertFalse(result["ok"])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(target.read_text(encoding="utf-8"), "short")
+        self.assertTrue(self.api.profile_file_undo()["ok"])
+        self.assertEqual(target.read_text(encoding="utf-8"), text)
 
 
 if __name__ == "__main__":

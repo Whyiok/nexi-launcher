@@ -1,5 +1,248 @@
 # Nexi Launcher
 
+[Русский](#русский) · [English](#english) · [Сайт](https://whyiok.github.io/nexi-launcher)
+
+## Русский
+
+Лёгкий кастомный лаунчер Minecraft для Windows. Бэкенд написан на Python,
+интерфейс — обычные HTML/CSS/JS, которые рендерит
+[pywebview](https://pywebview.flowrl.com/) (Edge WebView2), а релизная сборка —
+это один `Nexi-Portable.exe`, собранный PyInstaller.
+
+> Неофициальный проект. Не связан с Mojang, Microsoft или Modrinth.
+> Для игры по сети у вас всё равно должна быть купленная копия Minecraft.
+
+### Скачать
+
+[![Скачать установщик](https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C_%D1%83%D1%81%D1%82%D0%B0%D0%BD%D0%BE%D0%B2%D1%89%D0%B8%D0%BA-6ee7b7?style=for-the-badge&logo=windows&logoColor=0a0a0a)](https://github.com/Whyiok/nexi-launcher/releases/latest/download/NexiLauncher-Setup.exe)
+[![Портативная версия](https://img.shields.io/badge/%D0%9F%D0%BE%D1%80%D1%82%D0%B0%D1%82%D0%B8%D0%B2%D0%BD%D0%B0%D1%8F_%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F-141414?style=for-the-badge&logo=windows&logoColor=6ee7b7)](https://github.com/Whyiok/nexi-launcher/releases/latest/download/Nexi-Portable.exe)
+[![Все релизы](https://img.shields.io/badge/%D0%92%D1%81%D0%B5_%D1%80%D0%B5%D0%BB%D0%B8%D0%B7%D1%8B-252525?style=for-the-badge&logo=github&logoColor=ffffff)](https://github.com/Whyiok/nexi-launcher/releases)
+[![Сайт](https://img.shields.io/badge/%D0%A1%D0%B0%D0%B9%D1%82-6ee7b7?style=for-the-badge&logo=googlechrome&logoColor=0a0a0a)](https://whyiok.github.io/nexi-launcher)
+
+Возьмите `Nexi-Portable.exe` на странице релизов и запустите — Python
+устанавливать не нужно. Если хотите установленную копию, скачайте
+`NexiLauncher-Setup.exe`: установщик ставит лаунчер для текущего пользователя
+в `%LOCALAPPDATA%\Programs\Nexi Launcher`, добавляет ярлыки в меню «Пуск» и
+(по желанию) на рабочий стол, а также запись в «Параметры Windows → Приложения»,
+и никогда не требует прав администратора. Нужны Windows 10/11 x64 и
+Microsoft Edge WebView2 Runtime (в Windows 11 он уже есть).
+
+### Скриншоты
+
+| Главное меню | Скины | Сборки |
+| :---: | :---: | :---: |
+| [![Главное меню](docs/screenshots/home.png)](docs/screenshots/home.png) | [![Скины](docs/screenshots/skins.png)](docs/screenshots/skins.png) | [![Сборки](docs/screenshots/builds.png)](docs/screenshots/builds.png) |
+
+### Возможности
+
+- **Изолированные профили** (как в Prism): у каждого профиля своя игровая папка
+  в `%APPDATA%\NexiLauncher\instances\<slug>\minecraft`, а версии, библиотеки
+  и ассеты Mojang общие. Ничего не копируется и не переносится из существующей
+  `.minecraft`. Несколько профилей могут работать одновременно, у каждого свои
+  кнопки Play / Stop / Restart.
+- **Управление версиями**: релизы, снапшоты, старые беты и альфы с фильтрами;
+  версию Minecraft, загрузчик и его сборку можно сменить у существующего
+  профиля, не создавая его заново.
+- **Загрузчики**: Fabric, Forge и NeoForge устанавливаются официальными
+  инсталляторами.
+- **Моды**: браузер Modrinth с явными фильтрами по версии Minecraft и
+  загрузчику, которые не зависят от выбранного профиля; бесконечная прокрутка
+  (страницы подгружаются заранее), пакетная установка нескольких модов,
+  отдельное состояние браузера для каждого профиля, названия и иконки
+  установленных модов берутся из Modrinth или прямо из jar-файлов (работает
+  офлайн). Обновления модов находятся в панели профиля, а не в браузере.
+- **Ресурспаки, шейдеры, датапаки и модпаки**: паки работают и на ванильных
+  профилях; моды требуют загрузчик. Датапаки профиля копируются в текущие миры
+  и синхронизируются перед запуском. У модпаков своя страница в верхней панели;
+  `.mrpack`, CurseForge `.zip` и обычные архивы можно импортировать как новые
+  профили.
+- **Аккаунты**: Microsoft (браузерный OAuth с PKCE), Ely.by (пароль Yggdrasil
+  или OAuth2 + PKCE) и офлайн-аккаунты — это список, который можно
+  переключать и сортировать. Каждый профиль может закрепить свой аккаунт в
+  настройках профиля; профили без закрепления используют активный аккаунт.
+- **Автоматическая Java**: подходящий рантайм Mojang переиспользуется или
+  скачивается по требованию.
+- **Инструменты профиля**: дублирование, автоматические и ручные бэкапы миров,
+  проверка файлов, своя иконка, JVM-аргументы, проверка совместимости и
+  конфликтов модов, живой просмотр лога Minecraft (`logs/latest.log` выбранного
+  профиля), панели миров и скриншотов, Play / Stop / Restart. Панель скриншотов
+  показывает живые миниатюры, обновляется, пока открыта, открывает скриншот в
+  лайтбоксе и копирует его в буфер обмена.
+- **Файлы**: встроенный браузер папки профиля — просмотр текстовых файлов
+  любого размера, редактор, поиск по имени и содержимому, корзина с
+  восстановлением и перетаскивание файлов и папок.
+- **Скины**: 3D-превью, которое поворачивается влево и вправо, переключатель
+  классической/тонкой модели, встроенный скин по умолчанию и выбор PNG. На
+  странице скинов свой выбор аккаунта; офлайн-аккаунты неактивны. Выбранный
+  скин применяется к выбранному аккаунту Microsoft, а аккаунт Ely.by показывает
+  скин, который сейчас отдаёт его сайт, и ссылается на
+  [ely.by/skins](https://ely.by/skins) для смены (у Ely.by нет API загрузки —
+  игра загружает скин через authlib-injector).
+- **Темы и языки**: три акцентные палитры в настройках — Mint (по умолчанию),
+  Soft orange и Indigo — перекрашивают кнопки, подсветку и свечение. Режим
+  тёмный/светлый (по умолчанию тёмный) переключает весь интерфейс между
+  чёрными и белыми поверхностями, а язык интерфейса меняется между английским и
+  русским без перезапуска (выбор запоминается).
+- **Главная / основное меню**: первая вкладка показывает медленно
+  панорамирующую блочную панораму, сборки в порядке последнего запуска,
+  недавно сыгранные миры всех профилей и одну большую кнопку Play для сборки по
+  умолчанию. Клик по сборке делает её основной, не покидая страницу. Фон можно
+  заменить в настройках статичной картинкой (PNG, JPG/JFIF, WebP, BMP, AVIF),
+  анимированным GIF или клипом MP4/WebM. На Minecraft 1.20+ мир можно запускать
+  сразу в игре (Quick Play).
+- **Своя рамка окна**: нативная рамка заменена титлбаром, который рисует
+  страница — логотип и имя NEXI, кнопки свернуть / развернуть / закрыть,
+  двойной клик для разворота и изменение размера за края окна.
+- **Лог лаунчера**: собственный ротируемый диагностический лог показывается в
+  настройках, с кнопками открыть файл или его папку.
+
+### Требования
+
+- Windows 10 или 11 (x64)
+- Microsoft Edge WebView2 Runtime (есть в Windows 11; иначе установите
+  Evergreen-рантайм от Microsoft)
+- Python 3.11+ для запуска из исходников (используется `tomllib`)
+
+### Запуск из исходников
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python launcher.py
+```
+
+### Сборка exe
+
+```powershell
+pip install -r requirements-dev.txt
+.\build.ps1
+```
+
+или вручную:
+
+```powershell
+python -m PyInstaller "build/Nexi Launcher.spec" `
+    --distpath _dist --workpath _build_tmp --noconfirm
+```
+
+Скрипт собирает два варианта одного лаунчера:
+
+- `_dist\Nexi-Portable.exe` — один файл без консольного окна, для
+  портативной загрузки;
+- `_dist\NexiLauncher\NexiLauncher.exe` — папочная сборка, которая загружает
+  runtime-файлы из `_internal` рядом с exe; упаковывается в
+  `_dist\NexiLauncher.zip` и используется установщиком. Установленные копии
+  обновляются из этого zip.
+
+Если настроен сертификат подписи (см. `sign.ps1`), оба exe подписываются
+перед упаковкой.
+
+#### Сборка установщика
+
+```powershell
+.\build_installer.ps1
+```
+
+Скрипт пересобирает папочную сборку, затем упаковывает её в
+`_dist\NexiLauncher-Setup.exe` (копия также кладётся в корень проекта).
+Установщик — тоже one-file PyInstaller exe: он несёт внутри папку лаунчера, а
+его копия становится `Uninstall.exe` в папке установки. Ставится для текущего
+пользователя, поэтому права администратора не нужны; также поддерживает
+`--silent`, `--silent-uninstall` и `--uninstall` в командной строке.
+
+### Структура проекта
+
+```
+launcher.py               точка входа (`python launcher.py`; цель PyInstaller)
+nexi/
+  config.py               пути, общие папки и константы
+  logging_setup.py        ротируемый лог, перенаправление вывода, обработчики падений
+  util.py                 небольшие общие помощники
+  net.py                  HTTP-загрузки, зеркало Mojang CDN, проверка сети
+  modrinth.py             поиск Modrinth и помощники зависимостей
+  versions.py             JSON версий, classpath и аргументы запуска
+  java_runtime.py         загрузка Java Runtime Mojang и поиск Java
+  instances.py            изолированные профили: файлы, моды, паки, иконки
+  loaders.py              сборка и установка Fabric / Forge / NeoForge
+  vanilla.py              ванильная установка и проверка файлов
+  modpacks.py             помощники импорта `.zip` / `.mrpack`
+  media.py                локальный сервер картинок/видео (превью, фоны)
+  ms_auth.py              Microsoft OAuth и вход в сервисы Minecraft
+  ely_auth.py             Ely.by Yggdrasil, OAuth2 PKCE, authlib-injector
+  skin_images.py          обработка и загрузка PNG-скинов
+  app.py                  логирование, создание окна и цикл pywebview
+  api/                    мост pywebview, собирается в `LauncherApi`
+    base.py               инфраструктура моста, настройки и хранение аккаунтов
+    profiles.py           выбор профиля, состояние и содержимое
+    accounts.py           потоки аккаунтов Microsoft и Ely.by
+    create.py             создание / изменение / импорт / проверка профилей
+    mods.py               установка, обновление и удаление модов
+    content.py            браузер контента (моды, паки, шейдеры, миры)
+    loaders.py            endpoint установки загрузчиков
+    skins.py              превью, выбор и загрузка скинов
+    diagnostics.py        панели логов лаунчера и сети
+    home.py               данные главного меню: недавно сыгранные миры
+    background.py         GIF / MP4 / WebM фон главного меню
+    launch.py             жизненный цикл игрового процесса
+    window.py             управление окном в своём титлбаре
+webui/index.html          одностраничный интерфейс
+webui/style.css           дизайн-токены и вёрстка
+webui/i18n.js             словарь интерфейса English/Russian и переводчик DOM
+webui/app.js              логика интерфейса, общается с Python через window.pywebview.api
+build/Nexi Launcher.spec  spec PyInstaller для одного файла (включает папку webui)
+build/Nexi App.spec       spec папочной (onedir) сборки для установщика
+build.ps1                 скрипт сборки обоих вариантов
+sign.ps1                  опциональная подпись Authenticode для собранных exe
+installer/installer.py    установщик и деинсталлятор для пользователя (Tk UI, тихий режим)
+build_installer.ps1       собирает оба варианта лаунчера и NexiLauncher-Setup.exe
+```
+
+Каждый модуль импортирует только нужное; миксины моста объединяются в
+`nexi/api/__init__.py` как `class LauncherApi(BaseApi, ProfilesApi, ...)`,
+поэтому каждый публичный метод по-прежнему доступен странице.
+
+### Локальные данные и приватность
+
+Runtime-файлы живут в `%APPDATA%\NexiLauncher` (не рядом с exe) и исключены из
+git:
+
+- `settings.json` — только настройки: игрок, RAM, Java, тема, язык;
+- `accounts.json` — список аккаунтов и их токены (refresh-токен Microsoft,
+  access/client/refresh-токены Ely.by) плюс OAuth client secret Ely.by;
+- `logs\launcher.log` — ротируемый диагностический лог;
+- `skins\` — PNG-скины, выбранные на экране скинов;
+- `instances\` — каждый профиль (свои моды, миры, конфиги и игровая папка);
+- `authlib-injector-*.jar` — скачивается автоматически для запусков Ely.by.
+
+Старые версии хранили настройки, логи, скины и профили в другом месте (рядом с
+exe или в `%APPDATA%\.minecraft\instances`). При первом запуске они
+автоматически переносятся в `%APPDATA%\NexiLauncher`; общие файлы Mojang в
+`.minecraft` не трогаются.
+
+Пароли и OAuth-секреты Ely.by никогда не пишутся в лог (соответствующие вызовы
+API исключены из трассировки). Держите `accounts.json` и `logs\` приватными —
+в них могут быть токены аккаунтов. Версии до 2026-11-15 хранили токены внутри
+`settings.json`; лаунчер переносит их в `accounts.json` при первом запуске и
+вычищает старый файл.
+
+### Примечания
+
+- Запросы к Modrinth идут напрямую из Python; в сетях, где
+  `api.modrinth.com` заблокирован, браузер показывает понятную ошибку вместо
+  зависания.
+- Лаунчер только для Windows: он опирается на WinForms/WebView2 через
+  pywebview. Выбор файлов и папок использует нативные диалоги Win32, поэтому
+  приложение не запускает скрытые процессы PowerShell.
+
+### Лицензия
+
+[MIT](LICENSE) © 2026 Whyiok
+
+---
+
+## English
+
 A lightweight custom Minecraft launcher for Windows. The backend is Python,
 the interface is plain HTML/CSS/JS rendered with
 [pywebview](https://pywebview.flowrl.com/) (Edge WebView2), and the release
@@ -8,9 +251,12 @@ build is a single `Nexi-Portable.exe` produced by PyInstaller.
 > Unofficial project. Not affiliated with Mojang, Microsoft or Modrinth.
 > You still need to own a copy of Minecraft to play online.
 
-## Download
+### Download
 
-[**Download the latest release →**](https://github.com/Whyiok/nexi-launcher/releases/latest)
+[![Download installer](https://img.shields.io/badge/Download_installer-6ee7b7?style=for-the-badge&logo=windows&logoColor=0a0a0a)](https://github.com/Whyiok/nexi-launcher/releases/latest/download/NexiLauncher-Setup.exe)
+[![Portable version](https://img.shields.io/badge/Portable_version-141414?style=for-the-badge&logo=windows&logoColor=6ee7b7)](https://github.com/Whyiok/nexi-launcher/releases/latest/download/Nexi-Portable.exe)
+[![All releases](https://img.shields.io/badge/All_releases-252525?style=for-the-badge&logo=github&logoColor=ffffff)](https://github.com/Whyiok/nexi-launcher/releases)
+[![Website](https://img.shields.io/badge/Website-6ee7b7?style=for-the-badge&logo=googlechrome&logoColor=0a0a0a)](https://whyiok.github.io/nexi-launcher)
 
 Get `Nexi-Portable.exe` from the Releases page and run it — no Python
 installation is needed. If you prefer an installed copy, download `NexiLauncher-Setup.exe`
@@ -19,13 +265,13 @@ adds Start Menu and (optionally) desktop shortcuts plus an entry in Windows
 Settings → Apps, and never asks for administrator rights. Windows 10/11 x64
 and the Microsoft Edge WebView2 Runtime are required (Windows 11 includes it).
 
-## Screenshots
+### Screenshots
 
 | Main menu | Skins | Builds |
 | :---: | :---: | :---: |
 | [![Main menu](docs/screenshots/home.png)](docs/screenshots/home.png) | [![Skins](docs/screenshots/skins.png)](docs/screenshots/skins.png) | [![Builds](docs/screenshots/builds.png)](docs/screenshots/builds.png) |
 
-## Features
+### Features
 
 - **Isolated profiles** (Prism-style): each profile has its own game directory
   under `%APPDATA%\NexiLauncher\instances\<slug>\minecraft`, while the Mojang
@@ -60,6 +306,9 @@ and the Microsoft Edge WebView2 Runtime are required (Windows 11 includes it).
   worlds and screenshots panes, Play / Stop / Restart. The screenshots pane
   shows live thumbnails, refreshes itself while it is open, previews a
   screenshot in a lightbox and copies it to the clipboard.
+- **Files**: a built-in browser for the profile folder — view text files of any
+  size, edit them, search by name and content, restore deleted items from the
+  trash, and drag files or folders in.
 - **Skins**: a 3D preview that turns left and right, the classic/slim model
   toggle, a built-in default skin, and a PNG chooser. The skin page has its own
   account picker; offline accounts are greyed out. The chosen skin is applied
@@ -85,14 +334,14 @@ and the Microsoft Edge WebView2 Runtime are required (Windows 11 includes it).
 - **Launcher log**: the launcher's own rotating diagnostic log is shown in
   Settings, with buttons to open the file or its folder.
 
-## Requirements
+### Requirements
 
 - Windows 10 or 11 (x64)
 - Microsoft Edge WebView2 Runtime (preinstalled on Windows 11; otherwise
   install the Evergreen runtime from Microsoft)
 - Python 3.11+ to run from source (`tomllib` is used)
 
-## Run from source
+### Run from source
 
 ```powershell
 python -m venv .venv
@@ -101,7 +350,7 @@ pip install -r requirements.txt
 python launcher.py
 ```
 
-## Build the executable
+### Build the executable
 
 ```powershell
 pip install -r requirements-dev.txt
@@ -127,7 +376,7 @@ The script builds two variants of the same launcher:
 If a signing certificate is configured (see `sign.ps1`), both executables are
 signed before packaging.
 
-### Build the installer
+#### Build the installer
 
 ```powershell
 .\build_installer.ps1
@@ -140,7 +389,7 @@ becomes `Uninstall.exe` in the install folder. It installs per user, so no
 administrator rights are needed, and it also accepts `--silent`,
 `--silent-uninstall` and `--uninstall` on the command line.
 
-## Project layout
+### Project layout
 
 ```
 launcher.py               entry point (`python launcher.py`; PyInstaller target)
@@ -191,7 +440,7 @@ Each module imports only what it needs; the bridge mixins are combined in
 `nexi/api/__init__.py` as `class LauncherApi(BaseApi, ProfilesApi, ...)`, so
 every public method is still exposed to the page exactly as before.
 
-## Local data and privacy
+### Local data and privacy
 
 Runtime files live in `%APPDATA%\NexiLauncher` (not next to the executable) and
 are excluded from git:
@@ -215,7 +464,7 @@ corresponding API calls are excluded from tracing). Keep `accounts.json` and
 kept the tokens inside `settings.json`; the launcher moves them into
 `accounts.json` on the first start and scrubs the old file.
 
-## Notes
+### Notes
 
 - Modrinth requests are made directly from Python; on networks where
   `api.modrinth.com` is blocked the browser shows a clear error instead of
@@ -224,6 +473,6 @@ kept the tokens inside `settings.json`; the launcher moves them into
   pywebview. File and folder pickers use the native Win32 common dialogs, so
   the app does not spawn hidden PowerShell processes.
 
-## License
+### License
 
 [MIT](LICENSE) © 2026 Whyiok
