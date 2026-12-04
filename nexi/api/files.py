@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import shutil
 import time
 import uuid
@@ -15,6 +16,8 @@ from ..util import open_in_system
 MAX_TEXT_BYTES = 1024 * 1024
 MAX_ENTRIES = 800
 MAX_UNDO = 30
+MAX_SEARCH_RESULTS = 60
+MAX_SEARCH_FILE_BYTES = 512 * 1024
 TRASH_DIR = DATA_DIR / "trash"
 
 TEXT_SUFFIXES = {
@@ -319,6 +322,86 @@ class FilesApi:
             "label": f"delete {target.name}",
         })
         return {"ok": True, "path": rel}
+
+    # -- search ------------------------------------------------------------
+
+    @staticmethod
+    def _files_search_entry(root: Path, target: Path, is_dir: bool):
+        try:
+            rel = target.relative_to(root).as_posix()
+            size = 0 if is_dir else target.stat().st_size
+        except (OSError, ValueError):
+            return None
+        return {"path": rel, "name": target.name, "dir": is_dir,
+                "kind": "folder" if is_dir else _file_kind(target),
+                "size": size}
+
+    def profile_files_search(self, query="", path=""):
+        """Find files by name and by text content under one profile folder."""
+        root = self._files_root()
+        if root is None:
+            return {"ok": False, "error": "Select a profile first."}
+        needle = str(query or "").strip().lower()
+        if len(needle) < 2:
+            return {"ok": False,
+                    "error": "Type at least two characters to search."}
+        start, _ = self._files_target(root, path)
+        if start is None:
+            return {"ok": False, "error": "That path is not inside the profile."}
+        if not start.is_dir():
+            return {"ok": False, "error": "That folder no longer exists."}
+        results = []
+        truncated = False
+        try:
+            for current, dirs, files in os.walk(start):
+                dirs[:] = sorted(name for name in dirs
+                                 if not name.startswith("."))
+                current_path = Path(current)
+                for name in dirs:
+                    if needle in name.lower():
+                        entry = self._files_search_entry(
+                            root, current_path / name, True)
+                        if entry:
+                            results.append(entry)
+                    if len(results) >= MAX_SEARCH_RESULTS:
+                        break
+                if len(results) >= MAX_SEARCH_RESULTS:
+                    truncated = True
+                    break
+                for name in files:
+                    target = current_path / name
+                    matched = needle in name.lower()
+                    snippet = ""
+                    if (not matched and target.suffix.lower() in TEXT_SUFFIXES
+                            and target.stat().st_size <= MAX_SEARCH_FILE_BYTES):
+                        try:
+                            content = target.read_text(encoding="utf-8",
+                                                       errors="replace")
+                        except OSError:
+                            content = ""
+                        index = content.lower().find(needle)
+                        if index >= 0:
+                            matched = True
+                            line_start = content.rfind("\n", 0, index) + 1
+                            line_end = content.find("\n", index)
+                            if line_end < 0:
+                                line_end = len(content)
+                            snippet = content[line_start:line_end].strip()[:160]
+                    if matched:
+                        entry = self._files_search_entry(root, target, False)
+                        if entry:
+                            if snippet:
+                                entry["snippet"] = snippet
+                            results.append(entry)
+                    if len(results) >= MAX_SEARCH_RESULTS:
+                        truncated = True
+                        break
+                if len(results) >= MAX_SEARCH_RESULTS:
+                    break
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "items": results, "truncated": truncated,
+                "query": str(query or "").strip()}
 
     # -- trash -------------------------------------------------------------
 

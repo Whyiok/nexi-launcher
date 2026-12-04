@@ -14,6 +14,7 @@ const filesView = {
   truncated: false,
   file: null,
   editing: false,
+  search: null,
   undo: { count: 0, label: "" },
   request: 0,
 };
@@ -122,6 +123,10 @@ function renderFiles() {
   }
 
   list.replaceChildren();
+  if (filesView.search) {
+    renderFilesSearch(list);
+    return;
+  }
   if (filesView.loading) {
     list.appendChild(elem("div", "pane-empty", "Reading the profile folder…"));
     return;
@@ -151,8 +156,77 @@ function renderFiles() {
   }
 }
 
-function renderFileViewer(file) {
-  const name = $("#file-viewer-name");
+function renderFilesSearch(list) {
+  const search = filesView.search;
+  if (!search) return;
+  if (search.loading) {
+    list.appendChild(elem("div", "pane-empty",
+      `Searching for “${search.query}”…`));
+    return;
+  }
+  if (search.error) {
+    list.appendChild(elem("div", "pane-empty", search.error));
+    return;
+  }
+  if (!search.items.length) {
+    list.appendChild(elem("div", "pane-empty",
+      `Nothing matches “${search.query}”.`));
+    return;
+  }
+  for (const entry of search.items) {
+    const row = elem("button", "file-row");
+    row.type = "button";
+    row.dataset.path = entry.path;
+    row.dataset.dir = entry.dir ? "1" : "0";
+    row.appendChild(iconNode(entry.dir ? "i-folder" : "i-file"));
+    const text = elem("div", "file-row-text");
+    text.appendChild(elem("span", "file-row-name", entry.name));
+    const where = entry.path.includes("/")
+      ? entry.path.slice(0, entry.path.lastIndexOf("/")) : "profile root";
+    text.appendChild(elem("span", "file-row-meta",
+      entry.snippet ? `${where} · ${entry.snippet}` : where));
+    row.appendChild(text);
+    row.appendChild(elem("span", "file-row-open",
+      entry.dir ? "Open" : (entry.kind === "text" ? "View" : "Open externally")));
+    list.appendChild(row);
+  }
+  if (search.truncated) {
+    list.appendChild(elem("div", "pane-empty",
+      "Showing the first results — narrow the search to see more."));
+  }
+}
+
+async function searchProfileFiles(query) {
+  const text = String(query || "").trim();
+  if (text.length < 2) {
+    filesView.search = null;
+    renderFiles();
+    return;
+  }
+  filesView.search = { query: text, items: [], loading: true, error: "" };
+  filesView.file = null;
+  filesView.editing = false;
+  renderFiles();
+  const result = await filesCall("profile_files_search", text, filesView.path);
+  if (!filesView.search || filesView.search.query !== text) return;
+  filesView.search.loading = false;
+  if (!result.ok) {
+    filesView.search.error = result.error || "Could not search the profile.";
+  } else {
+    filesView.search.items = Array.isArray(result.items) ? result.items : [];
+    filesView.search.truncated = !!result.truncated;
+  }
+  renderFiles();
+}
+
+function clearFilesSearch() {
+  filesView.search = null;
+  const input = $("#files-search-input");
+  if (input) input.value = "";
+  renderFiles();
+}
+
+function renderFileViewer(file) {  const name = $("#file-viewer-name");
   const meta = $("#file-viewer-meta");
   const body = $("#file-viewer-body");
   const editor = $("#file-editor");
@@ -283,6 +357,9 @@ function openProfileEntry(entry) {
   if (entry.dir) {
     filesView.file = null;
     filesView.editing = false;
+    filesView.search = null;
+    const input = $("#files-search-input");
+    if (input) input.value = "";
     loadFiles(entry.path);
     return;
   }
@@ -759,14 +836,16 @@ function bindFiles() {
   list.addEventListener("click", (event) => {
     const row = event.target.closest(".file-row");
     if (!row) return;
-    const entry = filesView.entries.find((item) => item.path === row.dataset.path);
+    const source = filesView.search ? filesView.search.items : filesView.entries;
+    const entry = source.find((item) => item.path === row.dataset.path);
     openProfileEntry(entry);
   });
   list.addEventListener("contextmenu", (event) => {
     event.preventDefault();
     const row = event.target.closest(".file-row");
+    const source = filesView.search ? filesView.search.items : filesView.entries;
     const entry = row
-      ? filesView.entries.find((item) => item.path === row.dataset.path)
+      ? source.find((item) => item.path === row.dataset.path)
       : null;
     showFilesMenu(event.clientX, event.clientY, entry || null);
   });
@@ -776,8 +855,38 @@ function bindFiles() {
     if (!button) return;
     filesView.file = null;
     filesView.editing = false;
+    filesView.search = null;
+    const input = $("#files-search-input");
+    if (input) input.value = "";
     loadFiles(button.dataset.filesPath || "");
   });
+
+  const searchInput = $("#files-search-input");
+  if (searchInput) {
+    searchInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        searchProfileFiles(searchInput.value);
+      } else if (event.key === "Escape") {
+        searchInput.value = "";
+        filesView.search = null;
+        renderFiles();
+      }
+    });
+    searchInput.addEventListener("input", () => {
+      const clear = $("#btn-files-search-clear");
+      if (clear) clear.classList.toggle("hidden", !searchInput.value);
+    });
+  }
+  const searchClear = $("#btn-files-search-clear");
+  if (searchClear) {
+    searchClear.addEventListener("click", () => {
+      const input = $("#files-search-input");
+      if (input) input.value = "";
+      searchClear.classList.add("hidden");
+      clearFilesSearch();
+    });
+  }
 
   const refresh = $("#btn-files-refresh");
   if (refresh) refresh.addEventListener("click", () => openFilesPane(true));
