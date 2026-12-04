@@ -14,7 +14,7 @@ import uuid
 import zlib
 from pathlib import Path
 
-from ..config import OFFLINE_ACCOUNTS_ENABLED
+from ..config import DATA_DIR, OFFLINE_ACCOUNTS_ENABLED
 from ..crash import diagnose_crash
 from ..ely_auth import ensure_authlib_injector
 from ..game_options import write_game_options
@@ -28,6 +28,7 @@ from ..logging_setup import log
 from ..vanilla import fetch_missing_libraries
 from ..versions import (build_command, game_version_of, load_version,
                         version_meta)
+from ..util import atomic_write_text
 
 
 def quick_play_supported(version_id: str) -> bool:
@@ -36,6 +37,90 @@ def quick_play_supported(version_id: str) -> bool:
     if not match:
         return False
     return (int(match.group(1)), int(match.group(2))) >= (1, 20)
+
+
+# The game session marker survives a launcher crash: on the next start the
+# launcher can see that Minecraft is still running and avoid launching a second
+# copy of the same profile.
+SESSION_MARKER = DATA_DIR / "game_session.json"
+
+
+def _read_sessions() -> dict:
+    try:
+        data = json.loads(SESSION_MARKER.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_sessions(data: dict) -> None:
+    if data:
+        atomic_write_text(SESSION_MARKER, json.dumps(data))
+        return
+    try:
+        SESSION_MARKER.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _remember_session(slug: str, name: str, pid: int) -> None:
+    data = _read_sessions()
+    data[str(slug)] = {"name": str(name or ""), "pid": int(pid),
+                       "started": time.time()}
+    _write_sessions(data)
+
+
+def _forget_session(slug: str, pid: int | None = None) -> None:
+    data = _read_sessions()
+    current = data.get(str(slug))
+    if not isinstance(current, dict):
+        return
+    if pid is not None and int(current.get("pid") or 0) != int(pid):
+        return
+    data.pop(str(slug), None)
+    _write_sessions(data)
+
+
+def _pid_alive(pid) -> bool:
+    """True while a Windows process with this pid is still running."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL,
+                                         wintypes.DWORD]
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE,
+                                                 wintypes.DWORD]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        synchronize = 0x00100000
+        handle = kernel32.OpenProcess(synchronize, False, pid)
+        if not handle:
+            return False
+        try:
+            return kernel32.WaitForSingleObject(handle, 0) == 0x102
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        return False
+
+
+class _ExternalProcess:
+    """A game that outlived the launcher; only its pid is known."""
+
+    def __init__(self, pid):
+        self.pid = int(pid)
+
+    def poll(self):
+        return None if _pid_alive(self.pid) else 0
 
 
 # Play time is persisted locally each minute and profile totals are reconciled
@@ -307,6 +392,41 @@ class LaunchApi:
     def _game_line(self, line):
         if self._log_queue.qsize() < 5000:
             self._log_queue.put(line)
+
+    def _adopt_previous_sessions(self):
+        """Re-attach games that were still running when the launcher died."""
+        if getattr(self, "_sessions_adopted", False):
+            return
+        self._sessions_adopted = True
+        data = _read_sessions()
+        changed = False
+        for slug, info in list(data.items()):
+            pid = int(info.get("pid") or 0) if isinstance(info, dict) else 0
+            if not _pid_alive(pid):
+                data.pop(slug, None)
+                changed = True
+                continue
+            with self._game_lock:
+                if slug in self._game_processes:
+                    continue
+                process = _ExternalProcess(pid)
+                self._game_processes[slug] = process
+            log.info("game %r is still running (pid %s) — reattached", slug, pid)
+            threading.Thread(target=self._watch_external,
+                             args=(process, slug), daemon=True).start()
+        if changed:
+            _write_sessions(data)
+
+    def _watch_external(self, process, slug):
+        """Watch a reattached game and announce its exit once it ends."""
+        while process.poll() is None:
+            time.sleep(2.0)
+        with self._game_lock:
+            if self._game_processes.get(slug) is process:
+                self._game_processes.pop(slug, None)
+        _forget_session(slug, process.pid)
+        self._event("gameproc", running=False, slug=slug,
+                    message="The game has closed.")
 
     def _running_slugs(self):
         """Slugs whose game process is still alive."""
@@ -704,6 +824,7 @@ class LaunchApi:
             self._game_processes.pop(slug, None)
             stopped = process.pid in self._game_stop_requested
             self._game_stop_requested.discard(process.pid)
+        _forget_session(slug, process.pid)
         if stopped:
             self._event("gameproc", running=False, slug=slug,
                         message="Game stopped.")
@@ -732,6 +853,8 @@ class LaunchApi:
             with self._game_lock:
                 if self._game_processes.get(slug) is process:
                     self._game_processes.pop(slug, None)
+            if process is not None:
+                _forget_session(slug, process.pid)
             self._event("gameproc", running=False, slug=slug,
                         message="Game stopped.")
             return {"ok": True, "message": "Game stopped."}
@@ -744,6 +867,7 @@ class LaunchApi:
             stopped = self._game_processes.get(slug) is process
             if stopped:
                 self._game_processes.pop(slug, None)
+        _forget_session(slug, process.pid)
         if stopped:
             self._event("gameproc", running=False, slug=slug,
                         message="Game stopped.")
@@ -996,6 +1120,7 @@ class LaunchApi:
                          daemon=True).start()
         with self._game_lock:
             self._game_processes[slug] = process
+        _remember_session(slug, instance.get("name", "Minecraft"), process.pid)
         threading.Thread(target=self._watch_game, args=(process, slug),
                          daemon=True).start()
         threading.Thread(target=self._track_playtime, args=(process, slug),

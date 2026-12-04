@@ -208,6 +208,7 @@ class BaseApi:
         if nexi_migrated:
             self._save()
         self.refresh_instances(select=self.selected_slug)
+        self._adopt_previous_sessions()
         self._install_trace()
         log.info("api ready: player=%r ram=%s default_ram=%s java=%r "
                  "instance=%r profiles=%d accounts=%d active=%r",
