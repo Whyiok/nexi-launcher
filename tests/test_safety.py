@@ -140,6 +140,35 @@ class TrashTests(unittest.TestCase):
                 self.assertFalse(result["ok"])
 
 
+class ModpackHashTests(unittest.TestCase):
+    def test_verifier_matches_sha512_and_sha1(self):
+        import hashlib
+        from nexi import modpacks
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mod.jar"
+            path.write_bytes(b"mod bytes")
+            sha512 = hashlib.sha512(b"mod bytes").hexdigest()
+            verify = modpacks._hash_verifier({"sha512": sha512})
+            self.assertIsNotNone(verify)
+            verify(path)
+
+            sha1 = hashlib.sha1(b"mod bytes").hexdigest()
+            verify_sha1 = modpacks._hash_verifier({"sha1": sha1})
+            verify_sha1(path)
+
+            bad = modpacks._hash_verifier({"sha512": "0" * 128})
+            with self.assertRaises(ValueError):
+                bad(path)
+
+    def test_no_hashes_means_no_check(self):
+        from nexi import modpacks
+
+        self.assertIsNone(modpacks._hash_verifier({}))
+        self.assertIsNone(modpacks._hash_verifier(None))
+        self.assertIsNone(modpacks._hash_verifier({"sha512": "short"}))
+
+
 class AtomicWriteTests(unittest.TestCase):
     def test_replaces_and_leaves_no_temp(self):
         with tempfile.TemporaryDirectory() as tmp:

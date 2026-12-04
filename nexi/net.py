@@ -944,6 +944,18 @@ def download_with_retry(url, target, size=None, cancel=None, on_progress=None,
                                 on_fallback)
 
 
+def _download_one(url, target, size, cancel, verify=None):
+    """Download one job and check its checksum before the file is accepted."""
+    _download_with_retry(url, target, size, cancel)
+    if verify is None:
+        return
+    try:
+        verify(Path(target))
+    except Exception:
+        Path(target).unlink(missing_ok=True)
+        raise
+
+
 def _download_many(jobs, log, progress, cancel):
     total = len(jobs)
     if not total:
@@ -953,11 +965,13 @@ def _download_many(jobs, log, progress, cancel):
     pool = ThreadPoolExecutor(max_workers=min(8, max(1, total)))
     try:
         futures = []
-        for url, target, size in jobs:
+        for job in jobs:
+            url, target, size = job[0], job[1], job[2]
+            verify = job[3] if len(job) > 3 else None
             if cancel is not None and cancel.is_set():
                 raise InstallCancelled()
-            futures.append(pool.submit(_download_with_retry, url, target,
-                                       size, cancel))
+            futures.append(pool.submit(_download_one, url, target,
+                                       size, cancel, verify))
         for future in as_completed(futures):
             future.result()
             done += 1
