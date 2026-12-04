@@ -85,9 +85,15 @@ function closeCreateModal(restoreFocus = true) {
 function closeCreateDropdown(id) {
   const wrap = $("#" + id);
   if (!wrap || !wrap.classList.contains("open")) return;
+  const inside = wrap.contains(document.activeElement);
   wrap.classList.remove("open", "up");
   const button = wrap.querySelector(".vsel-btn");
-  if (button) button.setAttribute("aria-expanded", "false");
+  if (button) {
+    button.setAttribute("aria-expanded", "false");
+    // Keyboard/click selection ends inside the list; put focus back on the
+    // trigger so Tab continues from a sensible place.
+    if (inside) button.focus();
+  }
 }
 
 function closeCreateDropdowns() {
@@ -112,8 +118,13 @@ function toggleCreateDropdown(id) {
   const rect = wrap.getBoundingClientRect();
   const below = window.innerHeight - rect.bottom;
   if (below < 280 && rect.top > below) wrap.classList.add("up");
-  const selected = wrap.querySelector(".selected");
+  const selected = wrap.querySelector(".vsel-options .row.selected");
   if (selected) selected.scrollIntoView({ block: "nearest" });
+  // Drop focus into the list for keyboard users, unless the menu has its own
+  // search field that needs the caret (the version picker does).
+  if (!wrap.querySelector("input")) {
+    (selected || wrap.querySelector(".vsel-options .row"))?.focus();
+  }
 }
 
 function syncCreateLoaderField() {
@@ -197,20 +208,40 @@ function initCreateModal() {
 
   /* Keep Tab inside the dialog; it floats over the whole application. */
   modal.addEventListener("keydown", (event) => {
-    if (event.key !== "Tab") return;
-    const nodes = [...modal.querySelectorAll(
-      "button, input, select, textarea, [href], [tabindex]:not([tabindex='-1'])")]
-      .filter((node) => !node.disabled && !node.hidden
-        && node.offsetParent !== null);
-    if (!nodes.length) return;
-    const first = nodes[0];
-    const last = nodes[nodes.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
+    if (event.key === "Tab") {
+      const nodes = [...modal.querySelectorAll(
+        "button, input, select, textarea, [href], [tabindex]:not([tabindex='-1'])")]
+        .filter((node) => !node.disabled && !node.hidden
+          && node.offsetParent !== null);
+      if (!nodes.length) return;
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+      return;
+    }
+    // Arrow keys walk the open version/build list; Enter on a focused row
+    // activates it like a native <select>.
+    const wrap = $("#screen-create .vsel-create.open");
+    if (!wrap) return;
+    const rows = [...wrap.querySelectorAll(".vsel-options .row")];
+    if (!rows.length) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
+      const index = rows.indexOf(document.activeElement);
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      const next = index < 0
+        ? rows[0]
+        : rows[(index + step + rows.length) % rows.length];
+      next.focus();
+    } else if (event.key === "Home" || event.key === "End") {
       event.preventDefault();
-      first.focus();
+      (event.key === "Home" ? rows[0] : rows[rows.length - 1]).focus();
     }
   });
 }
