@@ -155,6 +155,7 @@ async function installLoader() {
     lb.key = stateInstanceKey(result.state);
     applyState(result.state);
     if (result.message) setStatus(result.message);
+    showNotice(`${lb.label} ${build.version}`, { title: "Loader installed" });
     setLoaderStatus(result.message || lb.statusText);
   } else if (result.cancelled) {
     setLoaderStatus("Cancelled.");

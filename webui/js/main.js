@@ -68,6 +68,26 @@ async function toggleWindowMaximize() {
   if (result && result.ok) syncWindowMaximized(!!result.maximized);
 }
 
+/* Restarting is the quickest way to apply settings that are read at startup.
+   The window disappears first; the backend helper starts the new process once
+   this one has exited. */
+async function restartLauncher() {
+  const button = $("#btn-restart-launcher");
+  if (button) {
+    if (button.disabled) return;
+    button.disabled = true;
+  }
+  try {
+    const result = await call("launcher_restart");
+    if (!result || !result.ok) {
+      throw new Error((result && result.error) || "Could not restart the launcher.");
+    }
+  } catch (error) {
+    if (button) button.disabled = false;
+    setStatus(error && error.message ? error.message : String(error), true);
+  }
+}
+
 /* Maximizing through Win+Up or by dragging to the top of the screen never
    goes through our button, so the glyph is refreshed from the real window
    state whenever the window changes size. */
@@ -249,6 +269,7 @@ function bind() {
   $("#btn-win-min").addEventListener("click", () => call("window_minimize"));
   $("#btn-win-max").addEventListener("click", toggleWindowMaximize);
   $("#btn-win-close").addEventListener("click", () => call("window_close"));
+  $("#btn-restart-launcher").addEventListener("click", restartLauncher);
   const dragRegion = $(".titlebar-drag");
   if (dragRegion) dragRegion.addEventListener("dblclick", toggleWindowMaximize);
   $$("[data-window-resize]").forEach((node) => {
@@ -259,7 +280,9 @@ function bind() {
       call("window_resize", node.dataset.windowResize);
     });
   });
-  $(".topbar").addEventListener("click", (event) => {
+  // Delegated on the document: the main tabs can live in the top bar or in
+  // the left builds rail depending on Appearance → Tab position.
+  document.addEventListener("click", (event) => {
     const tab = event.target.closest(".tab[data-screen]");
     if (tab && !tab.disabled) {
       if (editSlug) resetCreateMode();
@@ -278,6 +301,7 @@ function bind() {
     const action = item.dataset.newBuild;
     closeNewBuildModal();
     if (action === "import") importModpack();
+    else if (action === "browse") openBrowser("modpack");
     else {
       resetCreateMode();
       setScreen("create");
@@ -339,8 +363,6 @@ function bind() {
     resetCreateMode();
     setScreen("create");
   });
-  $("#btn-browse-modpacks").addEventListener("click",
-    () => openBrowser("modpack"));
   $("#profile-list").addEventListener("scroll", () => {
     hideProfileTip();
     hideProfileMenu();
@@ -397,7 +419,19 @@ function bind() {
     const option = event.target.closest("[data-lang-option]");
     if (option) changeLanguage(option.dataset.langOption);
   });
+  $("#nav-seg").addEventListener("click", (event) => {
+    const option = event.target.closest("[data-nav-option]");
+    if (option) changeNavPosition(option.dataset.navOption);
+  });
+  $("#builds-seg").addEventListener("click", (event) => {
+    const option = event.target.closest("[data-builds-option]");
+    if (option) changeBuildsPosition(option.dataset.buildsOption);
+  });
   $("#pet-seg").addEventListener("click", (event) => {
+    if (event.target.closest("#btn-add-pet")) {
+      addPet();
+      return;
+    }
     const option = event.target.closest("[data-pet-option]");
     if (option) changePet(option.dataset.petOption);
   });
@@ -484,6 +518,12 @@ function bind() {
   $("#btn-pane-backup").addEventListener("click", backupWorlds);
   $("#btn-pane-open-worlds").addEventListener("click", () =>
     call("open_instance", "worlds"));
+  $("#btn-pane-restore").addEventListener("click", openWorldBackups);
+  $("#btn-pane-import-world").addEventListener("click", importWorld);
+  $("#btn-pane-add-server").addEventListener("click", addServer);
+  $("#btn-pane-ping").addEventListener("click", refreshServerPings);
+  $("#btn-pane-modpack-update").addEventListener("click",
+    confirmModpackUpdate);
   $("#btn-pane-open-shots").addEventListener("click", () =>
     call("open_instance", "screenshots"));
   $("#shot-viewer").addEventListener("click", (event) => {
@@ -655,7 +695,6 @@ function bind() {
   });
   $("#btn-mod-install").addEventListener("click", installMod);
   $("#btn-mod-uninstall").addEventListener("click", uninstallMod);
-  $("#btn-mod-install-many").addEventListener("click", installSelected);
   $("#mod-list").addEventListener("scroll", maybeLoadMore);
   $("#btn-open-mods-folder").addEventListener("click", () => {
     if (mods.kind === "resourcepack") call("open_instance", "resourcepacks");
@@ -866,6 +905,9 @@ function startOrb() {
 const bootSplashWaiters = [];
 let bootSplashGone = false;
 let bootSplashHiding = false;
+/* The panorama and the pet are paused while the splash is on screen: starting
+   them during the fade made the end of the launch animation stutter. */
+let bootSplashBlocking = true;
 
 function flushBootSplashWaiters() {
   for (const fn of bootSplashWaiters.splice(0)) {
@@ -893,82 +935,108 @@ function whenBootSplashHidden(fn) {
    the overlay before the animation ever painted. The fade therefore waits for
    the document to be visible and for a real animation frame, and only a late
    safety timer (after the animation started) removes the overlay outright. */
+function finishBootSplash() {
+  if (bootSplashGone) return;
+  bootSplashGone = true;
+  bootSplashBlocking = false;
+  const splash = $("#boot-splash");
+  if (splash) splash.remove();
+  flushBootSplashWaiters();
+  // Home was rendered behind the splash without its animations; start them
+  // now that the overlay is gone.
+  if (screen === "home" && typeof startHomePanorama === "function") {
+    startHomePanorama();
+  }
+}
+
 function hideBootSplash() {
   if (bootSplashGone || bootSplashHiding) return;
   bootSplashHiding = true;
   const splash = $("#boot-splash");
   if (!splash) {
-    bootSplashGone = true;
-    flushBootSplashWaiters();
+    finishBootSplash();
     return;
   }
-  let started = false;
-  const finish = () => {
-    if (bootSplashGone) return;
-    bootSplashGone = true;
-    splash.remove();
-    flushBootSplashWaiters();
+  let removed = false;
+  const remove = () => {
+    if (removed) return;
+    removed = true;
+    finishBootSplash();
   };
+  // The CSS transition is the source of truth; `transitionend` removes the
+  // layer as soon as the fade is done, and a timer covers the case where the
+  // transition never fires (occluded window, reduced motion, WebView quirk).
+  splash.addEventListener("transitionend", (event) => {
+    if (event.target === splash && event.propertyName === "opacity") remove();
+  });
   const startFade = () => {
-    if (started || bootSplashGone) return;
-    started = true;
-    let anim = null;
-    try {
-      anim = splash.animate(
-        [{ opacity: 1 }, { opacity: 0 }],
-        { duration: 420, easing: "cubic-bezier(.22, .61, .36, 1)",
-          fill: "forwards" });
-    } catch (err) {
-      anim = null;
-    }
-    if (anim) anim.finished.then(finish, finish);
-    else splash.classList.add("done");
-    // Only a broken animation reaches this; give it plenty of room so a slow
-    // first frame can never cut the fade short.
-    window.setTimeout(finish, 2500);
+    if (removed) return;
+    splash.classList.add("done");
+    window.setTimeout(remove, 650);
   };
   /* WebView2 may not paint frames while the window is being created. Wait for
-     one real animation frame so the fade starts on a frame that is actually
-     shown, but never wait longer than a moment in case frames never come. */
-  const waitForFrame = (cb, deadline) => {
-    let done = false;
+     a real frame so the fade starts on screen, but never wait long: a hidden
+     window still has to get rid of the overlay. */
+  const hold = Math.max(0, 250 - performance.now());
+  window.setTimeout(() => {
+    let started = false;
     const run = () => {
-      if (done) return;
-      done = true;
-      cb();
+      if (started) return;
+      started = true;
+      startFade();
     };
-    requestAnimationFrame(run);
-    window.setTimeout(run, deadline);
-  };
-  const hold = Math.max(0, 300 - performance.now());
-  window.setTimeout(() => waitForFrame(startFade, 1200), hold);
+    requestAnimationFrame(() => requestAnimationFrame(run));
+    window.setTimeout(run, 350);
+  }, hold);
+}
+
+/* The splash must never wait on one slow bridge call forever: the UI can show
+   cached data and receive the real state when the call eventually resolves. */
+function bootTimeout(promise, ms) {
+  return Promise.race([
+    Promise.resolve(promise).catch((err) => {
+      console.error(err);
+      return false;
+    }),
+    new Promise((resolve) => setTimeout(resolve, ms)),
+  ]);
 }
 
 async function boot() {
   if (booted) return;
   if (!api()) return;
   booted = true;
-  bind();
-  bindSettingsTabs();
-  setSettingsTab(settingsTab, true);
-  bindLogsTabs();
-  setLogsTab(logsTab, true);
-  initSegHover();
-  
-  // Load UI cache first so we can show cached data immediately
-  await loadUICache();
-  
-  // Load state and show the first screen before starting heavy background work.
-  await refreshState();
-  setScreen("home");
-  
-  if (!S.instances.length) {
-    setStatus("Create a profile to get started.");
-  } else {
-    setStatus("Ready.");
+  try {
+    bind();
+    bindSettingsTabs();
+    setSettingsTab(settingsTab, true);
+    bindLogsTabs();
+    setLogsTab(logsTab, true);
+    initSegHover();
+    initSegResize();
+    initSideResize();
+    initPanelResizers();
+
+    // Load UI cache first so we can show cached data immediately.
+    await bootTimeout(loadUICache(), 2500);
+
+    // Load state and show the first screen before starting heavy background
+    // work. A hung call falls through after a few seconds; it still applies
+    // the state when it finishes in the background.
+    await bootTimeout(refreshState(), 5000);
+    setScreen("home");
+
+    if (!S.instances.length) {
+      setStatus("Create a profile to get started.");
+    } else {
+      setStatus("Ready.");
+    }
+  } catch (err) {
+    console.error(err);
+  } finally {
+    hideBootSplash();
   }
-  hideBootSplash();
-  
+
   // Warm the other tabs and start polling only once the splash is gone, so the
   // fade stays smooth.
   whenBootSplashHidden(() => {
@@ -977,7 +1045,7 @@ async function boot() {
     if (typeof maybeShowWelcome === "function") maybeShowWelcome();
     setInterval(pollOnce, 160);
   });
-  
+
   // Network check runs even later (only if no results cached).
   if (typeof autoNetworkCheck === "function") {
     setTimeout(autoNetworkCheck, 2000);

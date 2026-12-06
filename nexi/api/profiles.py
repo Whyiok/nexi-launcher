@@ -166,7 +166,13 @@ class ProfilesApi:
                 "design": self.design,
                 "color_mode": self.color_mode,
                 "language": self.language,
+                "nav_position": getattr(self, "nav_position", "top"),
+                "side_expanded": bool(getattr(self, "side_expanded", True)),
+                "side_width": int(getattr(self, "side_width", 232)),
+                "builds_position": getattr(self, "builds_position", "side"),
+                "vcs_folder": str(getattr(self, "vcs_folder", "") or ""),
                 "pet": self.pet,
+                "custom_pets": self._custom_pets_payload(),
                 "onboarded": bool(getattr(self, "_onboarded", False)),
                 "java": self.java_path,
                 "mirror": self.mirror,
@@ -579,6 +585,11 @@ class ProfilesApi:
                     item.setdefault("title", Path(
                         item.get("filename") or "pack").stem)
                     item.setdefault("icon_url", "")
+        try:
+            data["packs"] = self.packs_state(instance["_slug"])
+        except Exception as exc:
+            log.warning("profile_contents: pack config failed: %s", exc)
+            data["packs"] = {"ok": False}
         data["ok"] = True
         return data
 

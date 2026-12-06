@@ -44,7 +44,10 @@ from ctypes import wintypes
 from pathlib import Path
 
 APP_NAME = "Nexi Launcher"
-VERSION = "1.8.6"
+# File name (and therefore the label) of the shortcuts. The launcher's
+# wordmark is uppercase, and the setup keeps the shortcut in the same case.
+SHORTCUT_NAME = "NEXI Launcher"
+VERSION = "1.8.8"
 EXE_NAME = "NexiLauncher.exe"
 # The setup used to install a single-file build under this name; it is removed
 # on upgrade so a folder does not end up with two launchers in it.
@@ -150,11 +153,22 @@ def _known_folder(csidl: int) -> Path:
 
 
 def desktop_shortcut() -> Path:
-    return _known_folder(CSIDL_DESKTOPDIRECTORY) / f"{APP_NAME}.lnk"
+    return _known_folder(CSIDL_DESKTOPDIRECTORY) / f"{SHORTCUT_NAME}.lnk"
 
 
 def start_menu_shortcut() -> Path:
-    return _known_folder(CSIDL_PROGRAMS) / f"{APP_NAME}.lnk"
+    return _known_folder(CSIDL_PROGRAMS) / f"{SHORTCUT_NAME}.lnk"
+
+
+def legacy_shortcuts(desktop: bool = True) -> tuple[Path, ...]:
+    """Shortcut files written by versions that used the mixed-case name."""
+    if SHORTCUT_NAME == APP_NAME:
+        return ()
+    links = []
+    if desktop:
+        links.append(_known_folder(CSIDL_DESKTOPDIRECTORY) / f"{APP_NAME}.lnk")
+    links.append(_known_folder(CSIDL_PROGRAMS) / f"{APP_NAME}.lnk")
+    return tuple(links)
 
 
 def default_dir() -> Path:
@@ -505,6 +519,19 @@ def install(target: Path, desktop: bool, launch: bool,
         warnings.append(str(exc))
         log(str(exc))
 
+    # Older setups named the shortcut "Nexi Launcher"; drop those files so the
+    # upgrade leaves a single, uppercased shortcut behind.
+    try:
+        stale = legacy_shortcuts(desktop=desktop)
+    except InstallerError as exc:
+        log(f"could not resolve the old shortcut folders: {exc}")
+        stale = ()
+    for link in stale:
+        try:
+            link.unlink(missing_ok=True)
+        except OSError as exc:
+            log(f"could not remove the old shortcut {link}: {exc}")
+
     _progress(progress, 88)
     write_registry(target)
 
@@ -536,7 +563,8 @@ def remove_installation(target: Path, remove_data: bool, progress=None,
         time.sleep(0.6)
 
     _progress(progress, 10)
-    for link in (desktop_shortcut(), start_menu_shortcut()):
+    links = (desktop_shortcut(), start_menu_shortcut(), *legacy_shortcuts())
+    for link in links:
         try:
             link.unlink(missing_ok=True)
         except OSError as exc:

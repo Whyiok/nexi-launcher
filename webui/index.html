@@ -7,7 +7,7 @@
 <title>Nexi Launcher</title>
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="side-expanded">
 <div class="boot-splash" id="boot-splash">
   <div class="boot-splash-inner">
     <img class="boot-splash-logo" src="star_icon.svg" alt="">
@@ -85,6 +85,9 @@
   <symbol id="i-undo" viewBox="0 0 24 24">
     <path d="M5 12a7 7 0 1 0 2.05-4.95M5 4.6V9h4.4"/>
   </symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24">
+    <path d="M19 12a7 7 0 1 1-2.05-4.95M19 4.6V9h-4.4"/>
+  </symbol>
   <symbol id="i-play" viewBox="0 0 24 24">
     <path d="M8 5.4v13.2L19 12 8 5.4Z"/>
   </symbol>
@@ -130,6 +133,13 @@
   <symbol id="i-chev" viewBox="0 0 24 24">
     <path d="m6.5 9.5 5.5 5.5 5.5-5.5"/>
   </symbol>
+  <symbol id="i-arrow-left" viewBox="0 0 24 24">
+    <path d="M19 12H5.4M11 5.6 4.6 12l6.4 6.4"/>
+  </symbol>
+  <symbol id="i-external" viewBox="0 0 24 24">
+    <path d="M13.4 5H5.8c-.9 0-1.6.7-1.6 1.6v11.6c0 .9.7 1.6 1.6 1.6h11.6c.9 0 1.6-.7 1.6-1.6v-7.6"/>
+    <path d="M14.4 4.4h5.2v5.2M19.4 4.6l-7.2 7.2"/>
+  </symbol>
   <symbol id="i-search" viewBox="0 0 24 24">
     <circle cx="11" cy="11" r="6.6"/>
     <path d="m16 16 4.2 4.2"/>
@@ -169,16 +179,12 @@
 
 <div class="app">
   <header class="titlebar">
-    <div class="titlebar-drag pywebview-drag-region">
-      <img class="brand-icon" src="star_icon.svg" alt=""
-           aria-hidden="true">
-      <div class="brand">
-        <span class="brand-main">NEXI</span>
-        <span class="brand-sub">launcher</span>
-      </div>
-      <canvas class="orb" aria-hidden="true"></canvas>
-    </div>
+    <div class="titlebar-drag pywebview-drag-region"></div>
     <div class="titlebar-controls">
+      <button class="titlebar-btn restart" id="btn-restart-launcher" type="button"
+              title="Restart Nexi Launcher" aria-label="Restart Nexi Launcher">
+        <svg class="icon"><use href="#i-refresh"/></svg>
+      </button>
       <button class="titlebar-btn" id="btn-win-min" type="button"
               title="Minimize" aria-label="Minimize">
         <svg class="icon"><use href="#i-min"/></svg>
@@ -195,11 +201,20 @@
   </header>
   <header class="topbar">
     <div class="topbar-left">
+      <img class="brand-icon" src="star_icon.svg" alt=""
+           aria-hidden="true">
+      <div class="brand">
+        <span class="brand-main">NEXI</span>
+        <span class="brand-sub">launcher</span>
+      </div>
+      <canvas class="orb" aria-hidden="true"></canvas>
       <span class="pet-slot" id="pet-slot">
         <button class="pet" id="pet" type="button" title="Axi"
                 aria-label="Axi">
-          <img class="pet-img" id="pet-img" src="axi.png" alt=""
-               draggable="false">
+          <span class="pet-body" id="pet-body">
+            <img class="pet-img" id="pet-img" src="axi.png" alt=""
+                 draggable="false">
+          </span>
         </button>
       </span>
     </div>
@@ -214,6 +229,7 @@
       <button class="topbar-update hidden" id="btn-topbar-update" type="button"
               title="Update available" aria-label="Update available">
         <svg class="icon"><use href="#i-import"/></svg>
+        <svg class="icon btn-spinner"><use href="#i-spinner"/></svg>
         <span id="topbar-update-label">Update</span>
       </button>
       <nav class="tabs" id="tabs" aria-label="Sections">
@@ -232,6 +248,10 @@
       <button class="tab skin-tab" data-screen="account" type="button"
               title="Account and skin" aria-label="Account and skin">
         <span class="skin-tab-head" id="skin-tab-head">?</span>
+        <span class="side-account-text">
+          <span class="side-account-name" id="side-account-name">Account</span>
+          <span class="side-account-meta" id="side-account-meta">Not signed in</span>
+        </span>
       </button>
       <button class="tab site-profile" id="btn-site-profile" type="button"
               title="Open your profile on the Nexi site"
@@ -247,21 +267,27 @@
     <!-- The profile rail is outside the screens: it stays visible on every
          tab, so switching away from Profiles never hides the builds. -->
     <aside class="side">
-      <div class="side-head">
-        <span class="eyebrow">PROFILES</span>
-        <span class="count" id="profiles-count">empty</span>
+      <!-- The main tabs move here when Appearance → Tab position is "Left". -->
+      <div class="side-nav" id="side-nav"></div>
+      <div class="builds-rail" id="builds-rail">
+        <div class="side-head">
+          <span class="eyebrow">PROFILES</span>
+        </div>
+        <div class="profile-list" id="profile-list"></div>
+        <button class="btn primary" id="btn-new-profile" type="button"
+                title="New profile, import or browse modpacks"
+                aria-label="New profile, import or browse modpacks"
+                aria-haspopup="dialog">
+          <svg class="icon"><use href="#i-plus"/></svg>
+          <span class="side-label">New build</span>
+        </button>
       </div>
-      <div class="profile-list" id="profile-list"></div>
-      <button class="btn primary" id="btn-new-profile" type="button"
-              title="New profile or import a modpack"
-              aria-label="New profile or import a modpack"
-              aria-haspopup="dialog">
-        <svg class="icon"><use href="#i-plus"/></svg>
-      </button>
-      <button class="btn ghost" id="btn-browse-modpacks" type="button"
-              title="Browse modpacks" aria-label="Browse modpacks">
-        <svg class="icon"><use href="#i-layers"/></svg>
-      </button>
+      <!-- Account and site profile stay at the very bottom of the rail. -->
+      <div class="side-foot" id="side-foot"></div>
+      <!-- Drag the rail's right edge to widen or narrow it. -->
+      <div class="resize-handle side-resizer" id="side-resizer" role="separator"
+           aria-orientation="vertical" aria-label="Resize sidebar"
+           tabindex="0"></div>
     </aside>
 
     <div class="screen-stack">
@@ -275,7 +301,6 @@
       <div class="home-scrim" aria-hidden="true"></div>
       <div class="home-panel">
         <div class="home-hero">
-          <span class="eyebrow">MAIN MENU</span>
           <h1 class="home-title" id="home-title">Nexi</h1>
           <p class="home-meta" id="home-meta"></p>
           <div class="home-badges" id="home-badges">
@@ -293,12 +318,11 @@
             <span class="home-play-label" id="home-play-label">Play</span>
             <span class="home-play-sub" id="home-play-sub"></span>
           </span>
-          <svg class="icon home-play-go" aria-hidden="true"><use href="#i-chev"/></svg>
         </button>
         <div class="home-scroll">
           <section class="home-section" id="home-servers-section" hidden>
             <div class="home-section-head">
-              <span class="eyebrow">RECENT SERVERS</span>
+              <span class="eyebrow">Recent servers</span>
               <button class="home-link hidden" id="home-servers-toggle"
                       type="button">All</button>
             </div>
@@ -306,7 +330,7 @@
           </section>
           <section class="home-section">
             <div class="home-section-head">
-              <span class="eyebrow">RECENT WORLDS</span>
+              <span class="eyebrow">Recent worlds</span>
             </div>
             <div class="home-worlds" id="home-worlds"></div>
           </section>
@@ -334,7 +358,7 @@
         </div>
         <div class="home-friends-head">
           <div class="home-friends-title">
-            <span class="eyebrow" id="friends-eyebrow">FRIENDS</span>
+            <span class="eyebrow" id="friends-eyebrow">Friends</span>
             <span class="count" id="friends-status">not signed in</span>
           </div>
           <div class="home-friends-tools">
@@ -368,14 +392,14 @@
         <div class="friends-body hidden" id="friends-body">
           <section class="hidden" id="friends-requests-card">
             <div class="friends-section-head">
-              <span class="eyebrow">FRIEND REQUESTS</span>
+              <span class="eyebrow">Friend requests</span>
               <span class="count" id="friends-requests-count">0</span>
             </div>
             <div class="friends-list" id="friends-requests"></div>
           </section>
           <section>
             <div class="friends-section-head">
-              <span class="eyebrow">FRIENDS</span>
+              <span class="eyebrow">Friends</span>
               <span class="count" id="friends-count">0</span>
             </div>
             <div class="friends-list" id="friends-list"></div>
@@ -394,11 +418,17 @@
 
         <div class="friends-view hidden" id="shared-home">
           <div class="friends-section-head">
-            <span class="eyebrow">SHARED BUILDS</span>
+            <span class="eyebrow">Shared builds</span>
             <span class="count" id="shared-home-count">0</span>
           </div>
           <div class="friends-list" id="shared-home-list"></div>
           <p class="hint hidden" id="shared-home-empty">No shared builds yet.</p>
+        </div>
+
+        <!-- The companion can be seated at the bottom of this panel. Drag the
+             pet here to dock it; drag it back to the top bar to move it up. -->
+        <div class="home-pet-dock" id="pet-dock" aria-label="Companion spot">
+          <span class="home-pet-hint">Drop the companion here</span>
         </div>
       </aside>
     </section>
@@ -473,6 +503,10 @@
                 <span class="detail-tab-label">Worlds</span>
                 <span class="tab-count" id="count-worlds">0</span>
               </button>
+              <button class="detail-tab" data-pane="servers" type="button">
+                <svg class="icon"><use href="#i-network"/></svg>
+                <span class="detail-tab-label">Servers</span>
+              </button>
               <button class="detail-tab" data-pane="screenshots" type="button">
                 <svg class="icon"><use href="#i-image"/></svg>
                 <span class="detail-tab-label">Screenshots</span>
@@ -485,6 +519,10 @@
               <button class="detail-tab" data-pane="logs" type="button">
                 <svg class="icon"><use href="#i-logs"/></svg>
                 <span class="detail-tab-label">Logs</span>
+              </button>
+              <button class="detail-tab" data-pane="versions" type="button">
+                <svg class="icon"><use href="#i-restore"/></svg>
+                <span class="detail-tab-label">Versions</span>
               </button>
               <button class="detail-tab" data-pane="settings" type="button">
                 <svg class="icon"><use href="#i-gear"/></svg>
@@ -579,6 +617,12 @@
                     <div class="pane-sub" id="pane-worlds-sub">—</div>
                   </div>
                   <div class="pane-actions">
+                    <button class="btn ghost" id="btn-pane-restore" type="button">
+                      <svg class="icon"><use href="#i-restore"/></svg>Restore backup
+                    </button>
+                    <button class="btn ghost" id="btn-pane-import-world" type="button">
+                      <svg class="icon"><use href="#i-import"/></svg>Import
+                    </button>
                     <button class="btn ghost" id="btn-pane-backup" type="button">
                       <svg class="icon"><use href="#i-archive"/></svg>Backup worlds
                     </button>
@@ -588,6 +632,24 @@
                   </div>
                 </div>
                 <div class="pane-scroll" id="pane-worlds-list"></div>
+              </section>
+
+              <section class="detail-pane" data-pane="servers">
+                <div class="pane-head">
+                  <div class="pane-heading">
+                    <div class="pane-title">Servers</div>
+                    <div class="pane-sub" id="pane-servers-sub">—</div>
+                  </div>
+                  <div class="pane-actions">
+                    <button class="btn ghost" id="btn-pane-ping" type="button">
+                      <svg class="icon"><use href="#i-refresh"/></svg>Refresh ping
+                    </button>
+                    <button class="btn ghost" id="btn-pane-add-server" type="button">
+                      <svg class="icon"><use href="#i-plus"/></svg>Add server
+                    </button>
+                  </div>
+                </div>
+                <div class="pane-scroll" id="pane-servers-list"></div>
               </section>
 
               <section class="detail-pane" data-pane="screenshots">
@@ -613,29 +675,35 @@
                     <div class="pane-title">Profile files</div>
                     <div class="pane-sub" id="pane-files-sub">—</div>
                   </div>
-                  <div class="pane-actions">
-                    <button class="btn ghost" id="btn-files-trash" type="button"
-                            title="Recently deleted files">
-                      <svg class="icon"><use href="#i-undo"/></svg>Trash
-                    </button>
-                    <button class="btn ghost" id="btn-files-new-folder" type="button">
-                      <svg class="icon"><use href="#i-folder"/></svg>New folder
-                    </button>
-                    <button class="btn ghost" id="btn-files-add" type="button"
-                            title="Copy files from your computer into this folder">
-                      <svg class="icon"><use href="#i-import"/></svg>Add files
+                  <div class="pane-actions files-toolbar">
+                    <button class="btn ghost files-tool" id="btn-files-add"
+                            type="button"
+                            title="Copy files from your computer into this folder"
+                            aria-label="Add files">
+                      <svg class="icon"><use href="#i-plus"/></svg>
+                      <span class="files-tool-label">Add files</span>
                     </button>
                     <input class="hidden" id="files-add-input" type="file"
                            multiple tabindex="-1" />
-                    <button class="btn ghost" id="btn-files-open-folder" type="button">
+                    <button class="btn ghost files-tool" id="btn-files-new-folder"
+                            type="button" aria-label="New folder">
+                      <svg class="icon"><use href="#i-folder"/></svg>
+                      <span class="files-tool-label">New folder</span>
+                    </button>
+                    <button class="btn ghost files-tool" id="btn-files-trash"
+                            type="button" title="Recently deleted files"
+                            aria-label="Recently deleted files">
+                      <svg class="icon"><use href="#i-trash"/></svg>
+                      <span class="files-tool-label">Trash</span>
+                    </button>
+                    <button class="btn ghost files-tool" id="btn-files-refresh"
+                            type="button" aria-label="Refresh">
+                      <svg class="icon"><use href="#i-refresh"/></svg>
+                      <span class="files-tool-label">Refresh</span>
+                    </button>
+                    <button class="btn ghost" id="btn-files-open-folder"
+                            type="button">
                       <svg class="icon"><use href="#i-folder"/></svg>Open folder
-                    </button>
-                    <button class="btn ghost" id="btn-files-refresh" type="button">
-                      <svg class="icon"><use href="#i-refresh"/></svg>Refresh
-                    </button>
-                    <button class="btn ghost" id="btn-files-undo" type="button"
-                            title="Undo the last change (Ctrl+Z)" disabled>
-                      <svg class="icon"><use href="#i-undo"/></svg>Undo
                     </button>
                   </div>
                 </div>
@@ -653,25 +721,34 @@
                 <div class="files-list" id="files-list"></div>
                 <div class="file-viewer hidden" id="file-viewer">
                   <div class="file-viewer-head">
-                    <button class="btn ghost sm" id="btn-file-back" type="button">
-                      <svg class="icon"><use href="#i-chev"/></svg>Back
-                    </button>
-                    <span class="file-viewer-name" id="file-viewer-name"></span>
+                    <nav class="files-crumbs file-viewer-crumbs"
+                         id="file-viewer-crumbs" aria-label="File path"></nav>
                     <span class="count" id="file-viewer-meta"></span>
                     <div class="pane-actions">
-                      <button class="btn ghost sm" id="btn-file-save" type="button"
-                              hidden>Save</button>
-                      <button class="btn ghost sm" id="btn-file-cancel" type="button"
-                              hidden>Cancel</button>
-                      <button class="btn ghost sm" id="btn-file-edit" type="button">
-                        Edit
+                      <button class="btn ghost files-tool" id="btn-file-save"
+                              type="button" aria-label="Save" hidden>
+                        <svg class="icon"><use href="#i-check"/></svg>
+                        <span class="files-tool-label">Save</span>
                       </button>
-                      <button class="btn ghost sm" id="btn-file-copy" type="button">
-                        <svg class="icon"><use href="#i-copy"/></svg>Copy
+                      <button class="btn ghost files-tool" id="btn-file-cancel"
+                              type="button" aria-label="Cancel" hidden>
+                        <svg class="icon"><use href="#i-x"/></svg>
+                        <span class="files-tool-label">Cancel</span>
                       </button>
-                      <button class="btn ghost sm" id="btn-file-open-external"
-                              type="button">
-                        <svg class="icon"><use href="#i-folder"/></svg>Open externally
+                      <button class="btn ghost files-tool" id="btn-file-edit"
+                              type="button" aria-label="Edit">
+                        <svg class="icon"><use href="#i-edit"/></svg>
+                        <span class="files-tool-label">Edit</span>
+                      </button>
+                      <button class="btn ghost files-tool" id="btn-file-copy"
+                              type="button" aria-label="Copy">
+                        <svg class="icon"><use href="#i-copy"/></svg>
+                        <span class="files-tool-label">Copy</span>
+                      </button>
+                      <button class="btn ghost files-tool" id="btn-file-open-external"
+                              type="button" aria-label="Open externally">
+                        <svg class="icon"><use href="#i-external"/></svg>
+                        <span class="files-tool-label">Open externally</span>
                       </button>
                     </div>
                   </div>
@@ -732,6 +809,36 @@
                   </div>
                 </div>
                 <div class="log console hidden" id="game-log-console"></div>
+              </section>
+
+              <section class="detail-pane" data-pane="versions">
+                <div class="pane-head">
+                  <div class="pane-heading">
+                    <div class="pane-title">Build versions</div>
+                    <div class="pane-sub" id="pane-versions-sub">Save this
+                       build's mods and configs, then roll back at any time.</div>
+                  </div>
+                  <div class="pane-actions">
+                    <button class="btn ghost" id="btn-vcs-refresh" type="button">
+                      <svg class="icon"><use href="#i-refresh"/></svg>Refresh
+                    </button>
+                  </div>
+                </div>
+                <div class="pane-scroll">
+                  <div class="vcs-save">
+                    <input class="input vcs-message" id="vcs-message"
+                           maxlength="120" autocomplete="off"
+                           placeholder="What changed? For example: added Sodium and Iris"
+                           aria-label="Version name">
+                    <button class="btn primary" id="btn-vcs-save" type="button">
+                      <svg class="icon"><use href="#i-plus"/></svg>Save version
+                    </button>
+                  </div>
+                  <div class="vcs-status" id="vcs-status"></div>
+                  <div class="vcs-drive" id="vcs-drive"></div>
+                  <div class="vcs-compare" id="vcs-compare"></div>
+                  <div class="vcs-timeline" id="vcs-list"></div>
+                </div>
               </section>
 
               <section class="detail-pane" data-pane="settings">
@@ -842,6 +949,17 @@
                       </div>
                       <button class="btn primary sm" id="btn-apply-version"
                               type="button">Apply changes</button>
+                    </div>
+                    <div class="setting-block hidden" id="pane-modpack-block">
+                      <span class="field-label">MODPACK</span>
+                      <div class="setting-text">
+                        <span class="setting-name" id="pane-modpack-name">—</span>
+                        <span class="hint" id="pane-modpack-hint">—</span>
+                      </div>
+                      <button class="btn primary sm hidden"
+                              id="btn-pane-modpack-update" type="button">
+                        <svg class="icon"><use href="#i-refresh"/></svg>Update to new version
+                      </button>
                     </div>
                     <div class="setting-block" id="shared-settings">
                       <span class="field-label">SHARED BUILD</span>
@@ -1123,6 +1241,9 @@
       <div class="mods-layout">
         <div class="list-box mods" id="mod-list"></div>
         <aside class="card mod-info">
+          <div class="resize-handle panel-resizer" data-panel-resize="mods"
+               role="separator" aria-orientation="vertical"
+               aria-label="Resize details panel" tabindex="0"></div>
           <div class="mod-head">
             <span class="avatar big" id="mod-avatar"></span>
             <div class="mod-head-text">
@@ -1137,8 +1258,6 @@
             <div class="mod-action-row">
               <button class="btn primary" id="btn-mod-install"
                       type="button" disabled>Install</button>
-              <button class="btn ghost hidden" id="btn-mod-install-many"
-                      type="button">Install selected (0)</button>
             </div>
             <div class="mod-action-row hidden" id="mod-manage">
               <button class="btn danger" id="btn-mod-uninstall" type="button"
@@ -1184,6 +1303,9 @@
         </section>
 
         <aside class="loaders-side">
+          <div class="resize-handle panel-resizer" data-panel-resize="loaders"
+               role="separator" aria-orientation="vertical"
+               aria-label="Resize loader panel" tabindex="0"></div>
           <section class="card console-actions">
             <div class="console-action-row">
               <span class="eyebrow">INSTALL LOG</span>
@@ -1765,6 +1887,33 @@
 
             <div class="setting-row">
               <div class="setting-text">
+                <span class="setting-name">Tab position</span>
+                <p class="hint">Top keeps the horizontal tab bar. Left moves
+                   the main tabs into the builds rail, with your account at the
+                   bottom.</p>
+              </div>
+              <div class="seg" id="nav-seg" role="radiogroup"
+                   aria-label="Tab position">
+                <button type="button" data-nav-option="top">Top</button>
+                <button type="button" data-nav-option="left">Left</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-text">
+                <span class="setting-name">Builds panel</span>
+                <p class="hint">Keep builds in the left rail, or show them
+                   inside the Profiles tab for a cleaner sidebar.</p>
+              </div>
+              <div class="seg" id="builds-seg" role="radiogroup"
+                   aria-label="Builds panel">
+                <button type="button" data-builds-option="side">Sidebar</button>
+                <button type="button" data-builds-option="profiles">Profiles</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-text">
                 <span class="setting-name">Language</span>
                 <p class="hint">Interface language. Changes apply right
                    away.</p>
@@ -1820,12 +1969,13 @@
 
             <div class="setting-row">
               <div class="setting-text">
-                <span class="setting-name">Top bar companion</span>
-                <p class="hint">Who keeps you company in the corner of the top
-                   bar. Pick one up to drag it around.</p>
+                <span class="setting-name">Companion</span>
+                <p class="hint">Who keeps you company. Drag it around, drop it
+                   on the main menu panel to seat it there, or add your own
+                   picture.</p>
               </div>
               <div class="seg" id="pet-seg" role="radiogroup"
-                   aria-label="Top bar companion">
+                   aria-label="Companion">
                 <button type="button" data-pet-option="axi">
                   <img class="seg-thumb" src="axi.png" alt="">Axi
                 </button>
@@ -1874,7 +2024,9 @@
                       type="button">Cancel</button>
               <button class="btn primary hidden" id="btn-update-install"
                       type="button">
-                <svg class="icon"><use href="#i-import"/></svg><span>Update</span>
+                <svg class="icon"><use href="#i-import"/></svg>
+                <svg class="icon btn-spinner"><use href="#i-spinner"/></svg>
+                <span>Update</span>
               </button>
             </div>
           </div>
@@ -2137,6 +2289,12 @@
       <iframe class="site-frame" id="site-frame"
               title="Profile on the Nexi site"></iframe>
     </section>
+
+    <!-- A third perch on the bottom edge of the panel. Unlike the Home dock
+         it sits outside the screens, so the companion stays here on every
+         page. -->
+    <div class="main-pet-dock" id="main-pet-dock"
+         aria-label="Companion spot"></div>
 
     </div>
   </main>
@@ -2456,6 +2614,14 @@
         </span>
         <svg class="icon choice-arrow"><use href="#i-chev"/></svg>
       </button>
+      <button class="choice-option" type="button" data-new-build="browse">
+        <span class="choice-icon"><svg class="icon"><use href="#i-layers"/></svg></span>
+        <span class="choice-text">
+          <span class="choice-option-title">Browse modpacks</span>
+          <span class="choice-option-sub">Pick a ready-made modpack from the catalog.</span>
+        </span>
+        <svg class="icon choice-arrow"><use href="#i-chev"/></svg>
+      </button>
     </div>
   </div>
 </div>
@@ -2769,6 +2935,12 @@
   </div>
 </div>
 
+<!-- Routine successes (a downloaded mod, an installed resource pack) appear
+     as cards at the top of the window, each with a line that drains before it
+     leaves. Errors keep their own stack in the lower-right corner below. -->
+<div class="notice-stack" id="notice-stack" aria-live="polite"
+     aria-relevant="additions" aria-label="Notifications"></div>
+
 <!-- Crashes and failed actions appear as small cards in the lower-right
      corner instead of only as a line in the status bar. -->
 <div class="toast-stack" id="toast-stack" aria-live="assertive"
@@ -2810,6 +2982,8 @@
 <script src="js/events.js"></script>
 <script src="js/search.js"></script>
 <script src="js/welcome.js"></script>
+<script src="js/versions.js"></script>
+<script src="js/manage.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>

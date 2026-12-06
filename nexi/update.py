@@ -49,6 +49,8 @@ DETACHED_PROCESS = 0x00000008
 HELPER_FLAG = "--nexi-finish-update"
 DIR_HELPER_FLAG = "--nexi-apply-dir"
 HELPER_FLAGS = (HELPER_FLAG, DIR_HELPER_FLAG)
+# Internal command line used by the launcher to reopen itself.
+RESTART_FLAG = "--nexi-restart"
 
 
 def is_onedir() -> bool:
@@ -518,6 +520,62 @@ def _replace_dir(target: Path) -> None:
         shutil.rmtree(backup, ignore_errors=True)
 
 
+def _launch_command(*extra: str) -> tuple[list[str], str]:
+    """Command and working directory that start this same launcher."""
+    if getattr(sys, "frozen", False):
+        exe = Path(sys.executable).resolve()
+        return [str(exe), *extra], str(exe.parent)
+    script = Path(sys.argv[0]).resolve()
+    return [sys.executable, str(script), *extra], str(script.parent)
+
+
+def schedule_restart() -> None:
+    """Start a detached copy of the launcher once this process exits.
+
+    The copy runs ``--nexi-restart <pid>`` first, so it waits for the current
+    window to close and only then starts a normal launcher. That avoids racing
+    the single-instance mutex and keeps the restart free of batch files.
+    """
+    argv, cwd = _launch_command(RESTART_FLAG, str(os.getpid()))
+    try:
+        subprocess.Popen(argv, cwd=cwd,
+                         creationflags=CREATE_NO_WINDOW | DETACHED_PROCESS,
+                         close_fds=True, env=child_environment())
+    except OSError as exc:
+        raise UpdateError(f"Could not restart the launcher: {exc}") from exc
+    log.info("restart: helper scheduled")
+
+
+def parse_restart_args(argv) -> int | None:
+    """``[flag, pid]`` -> pid or None."""
+    if len(argv) != 2 or argv[0] != RESTART_FLAG:
+        return None
+    try:
+        pid = int(argv[1])
+    except (TypeError, ValueError):
+        return None
+    return pid if pid > 0 else None
+
+
+def _restart_helper(pid: int) -> None:
+    if not _wait_for_exit(pid):
+        log.warning("restart helper: the old launcher is still running")
+        return
+    argv, cwd = _launch_command()
+    for attempt in range(3):
+        try:
+            subprocess.Popen(argv, cwd=cwd,
+                             creationflags=DETACHED_PROCESS,
+                             close_fds=True, env=child_environment())
+            log.info("restart helper: launcher started")
+            return
+        except OSError:
+            if attempt == 2:
+                log.exception("restart helper: could not start the launcher")
+                return
+            time.sleep(1.0)
+
+
 def _start_installed(mode: str, target: Path) -> None:
     exe = target if mode == HELPER_FLAG else target / "NexiLauncher.exe"
     for attempt in range(3):
@@ -535,6 +593,16 @@ def _start_installed(mode: str, target: Path) -> None:
 
 def finish_update(argv) -> bool:
     """Handle a helper invocation; returns True when nothing else should run."""
+    restart_pid = parse_restart_args(argv)
+    if restart_pid is not None:
+        try:
+            from .logging_setup import setup_logging
+            setup_logging()
+        except Exception:
+            pass
+        log.info("restart helper: waiting for the old launcher to exit")
+        _restart_helper(restart_pid)
+        return True
     parsed = parse_helper_args(argv)
     if parsed is None:
         return False

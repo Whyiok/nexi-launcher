@@ -122,11 +122,11 @@ function homeBuildIcon(inst) {
     img.src = inst.icon;
     img.addEventListener("error", () => {
       img.remove();
-      icon.textContent = profileLetter(inst.name);
+      defaultBuildIcon(icon);
     });
     icon.appendChild(img);
   } else {
-    icon.textContent = profileLetter(inst.name);
+    defaultBuildIcon(icon);
   }
   return icon;
 }
@@ -742,6 +742,9 @@ function resizeHomePanorama() {
 }
 
 function startHomePanorama() {
+  // The launch splash owns the first frames; the panorama starts once it is
+  // gone so the fade stays smooth.
+  if (typeof bootSplashBlocking !== "undefined" && bootSplashBlocking) return;
   const canvas = $("#home-panorama");
   if (!canvas) return;
   applyHomeBackground();

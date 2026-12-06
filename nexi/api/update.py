@@ -5,7 +5,7 @@ import threading
 from ..logging_setup import log
 from ..update import (
     UpdateError, apply_update, can_replace_running_exe, check_latest,
-    download_update, is_newer,
+    download_update, is_newer, schedule_restart,
 )
 from ..util import InstallCancelled
 from ..version import VERSION
@@ -36,6 +36,29 @@ class UpdateApi:
         log.info("update check: current=%s latest=%s available=%s", VERSION,
                  info.get("latest"), info.get("available"))
         return {"ok": True, **info, "message": message}
+
+    def launcher_restart(self):
+        """Close this window and run a fresh launcher process.
+
+        The replacement starts as a detached helper that waits for this PID to
+        exit, so the single-instance mutex is already free when the new window
+        opens. Closing the form still fires ``on_close``, so settings are saved.
+        """
+        try:
+            schedule_restart()
+        except UpdateError as exc:
+            log.warning("restart failed: %s", exc)
+            return {"ok": False, "error": str(exc)}
+        except Exception as exc:
+            log.exception("restart failed")
+            return {"ok": False,
+                    "error": f"Could not restart the launcher: {exc}"}
+        window = self._app_window()
+        if window is None:
+            return {"ok": False,
+                    "error": "The launcher window is not available."}
+        window.destroy()
+        return {"ok": True, "restarting": True}
 
     def update_install(self):
         """Download and apply the newest release, then restart the launcher."""

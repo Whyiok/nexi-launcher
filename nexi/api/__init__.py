@@ -14,11 +14,13 @@ from .skins import SkinsApi
 from .diagnostics import DiagnosticsApi
 from .files import FilesApi
 from .home import HomeApi
+from .manage import ManageApi
 from .background import BackgroundApi
 from .launch import LaunchApi
 from .window import WindowApi
 from .zapret import ZapretApi
 from .update import UpdateApi
+from .vcs import VcsApi
 
 
 class LauncherApi(
@@ -36,10 +38,12 @@ class LauncherApi(
     DiagnosticsApi,
     FilesApi,
     HomeApi,
+    ManageApi,
     BackgroundApi,
     LaunchApi,
     WindowApi,
     ZapretApi,
     UpdateApi,
+    VcsApi,
 ):
     """State and commands exposed to the page as ``window.pywebview.api``."""

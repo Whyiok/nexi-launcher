@@ -918,7 +918,8 @@ def profile_loader_version(version_id: str, loader_key: str,
     return ""
 
 
-DUPLICATE_SKIP = {"saves", "backups", "logs", "crash-reports", "screenshots"}
+DUPLICATE_SKIP = {"saves", "backups", "logs", "crash-reports", "screenshots",
+                  ".nexigit"}
 
 
 def duplicate_instance(root: Path) -> dict:

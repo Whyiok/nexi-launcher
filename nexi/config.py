@@ -64,6 +64,9 @@ SKINS_DIR = DATA_DIR / "skins"
 BACKGROUNDS_DIR = DATA_DIR / "backgrounds"
 
 
+PETS_DIR = DATA_DIR / "pets"
+
+
 INSTANCES_DIR = DATA_DIR / "instances"
 
 

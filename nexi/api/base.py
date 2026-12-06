@@ -4,6 +4,8 @@ import inspect
 import json
 import os
 import queue
+import re
+import shutil
 import threading
 import time
 import uuid
@@ -11,8 +13,10 @@ from functools import wraps
 from pathlib import Path
 
 from .. import config
+from .. import media
 from ..config import (DATA_DIR, ELY_OAUTH_REDIRECT_DEFAULT, MC,
-                      NEXI_BASE_URL_DEFAULT, NEXI_BASE_URL_LEGACY, app_dir)
+                      NEXI_BASE_URL_DEFAULT, NEXI_BASE_URL_LEGACY, PETS_DIR,
+                      app_dir)
 from ..game_options import normalize_defaults
 from ..logging_setup import log
 from ..net import (MIRROR_MODES, normalize_proxy, set_dns, set_mirror_mode,
@@ -37,9 +41,19 @@ class BaseApi:
         "update_install": "update",        "zapret_apply": "zapret", "zapret_stop": "zapret",
         "shared_publish": "shared", "shared_join": "shared",
         "shared_sync": "shared", "shared_auto_sync": "shared",
-        "modpack_install": "modpack",
+        "modpack_install": "modpack", "modpack_update": "modpack",
+        "world_action": "backup", "world_restore": "backup",
+        "world_import": "backup", "world_export": "backup",
+        "vcs_snapshot": "snapshot", "vcs_restore": "snapshot",
+        "vcs_delete": "snapshot", "vcs_sync": "snapshot",
+        "vcs_pull": "snapshot",
     }
     THEMES = ("mint", "orange", "indigo", "white", "red", "yellow", "custom")
+    # The rail is dragged by its edge; these keep the saved width inside the
+    # same range the pointer is clamped to in the UI.
+    SIDE_MIN_WIDTH = 46
+    SIDE_MAX_WIDTH = 380
+    SIDE_DEFAULT_WIDTH = 232
 
     @property
     def busy(self):
@@ -57,7 +71,17 @@ class BaseApi:
     def busy(self, value):
         self._busy_value = str(value or "")
     DESIGNS = ("classic", "material")
-    PETS = ("axi", "clawd")
+    NAV_POSITIONS = ("top", "left")
+    BUILDS_POSITIONS = ("side", "profiles")
+    PETS = ("axi",)
+    # Custom companions are pictures the user adds from disk. They live in
+    # PETS_DIR and are referenced by a generated, safe file name.
+    CUSTOM_PET_LIMIT = 24
+    CUSTOM_PET_KINDS = {
+        ".png", ".jpg", ".jpeg", ".jfif", ".webp", ".bmp", ".avif", ".gif",
+    }
+    CUSTOM_PET_RE = re.compile(
+        r"^custom-[0-9a-f]{32}\.(?:png|jpe?g|jfif|webp|bmp|avif|gif)$", re.I)
 
     def __init__(self):
         self.instances = []
@@ -92,6 +116,36 @@ class BaseApi:
         self.color_mode = mode if mode in ("dark", "light") else "dark"
         language = str(self._saved("language", "en") or "en").strip().lower()
         self.language = language if language in ("en", "ru") else "en"
+        # Where the main tabs sit: the usual top bar or the builds rail on the
+        # left, with the profile avatars pinned below the builds.
+        nav_position = str(
+            self._saved("nav_position", "top") or "top").strip().lower()
+        self.nav_position = (nav_position
+                             if nav_position in self.NAV_POSITIONS else "top")
+        # The left rail opens with labels by default; it can still be dragged
+        # down to the icon-only column.
+        self.side_expanded = bool(self._saved("side_expanded", True))
+        try:
+            side_width = int(self._saved(
+                "side_width",
+                self.SIDE_DEFAULT_WIDTH if self.side_expanded
+                else self.SIDE_MIN_WIDTH))
+        except (TypeError, ValueError):
+            side_width = (self.SIDE_DEFAULT_WIDTH if self.side_expanded
+                          else self.SIDE_MIN_WIDTH)
+        self.side_width = max(self.SIDE_MIN_WIDTH,
+                              min(self.SIDE_MAX_WIDTH, side_width))
+        # Builds live in the left rail by default, or inside the Profiles tab
+        # when the user prefers a clean rail.
+        builds_position = str(
+            self._saved("builds_position", "side") or "side").strip().lower()
+        self.builds_position = (builds_position
+                                if builds_position in self.BUILDS_POSITIONS
+                                else "side")
+        # Optional folder used as the build-version cloud: usually the local
+        # Google Drive (or OneDrive) folder that Drive for desktop keeps in
+        # sync. Only the path is stored; credentials stay with Drive itself.
+        self.vcs_folder = str(self._saved("vcs_folder", "") or "")
         # Nexi site used by the "Nexi" account method. Only the address is a
         # preference; the account token lives in accounts.json.
         nexi = self._saved("nexi", {})
@@ -108,9 +162,12 @@ class BaseApi:
         self._nexi_pending = None
         self._nexi_login_thread = None
         self._nexi_login_stop = threading.Event()
-        # Companion shown in the top bar; purely cosmetic.
+        # Companion shown in the top bar; purely cosmetic. Custom companions
+        # are pictures the user adds from disk; they are stored in PETS_DIR.
+        stored_pets = self._saved("custom_pets", [])
+        self.custom_pets = self._normalize_custom_pets(stored_pets)
         pet = str(self._saved("pet", "axi") or "axi").strip().lower()
-        self.pet = pet if pet in self.PETS else "axi"
+        self.pet = pet if self._pet_known(pet) else "axi"
         # First-run setup is shown until the user finishes or skips it.
         self._onboarded = bool(self._saved("onboarded", False))
         self.java_path = str(self._saved("java", "") or "")
@@ -692,7 +749,13 @@ class BaseApi:
                 "design": self.design,
                 "color_mode": self.color_mode,
                 "language": self.language,
+                "nav_position": self.nav_position,
+                "side_expanded": self.side_expanded,
+                "side_width": self.side_width,
+                "builds_position": self.builds_position,
+                "vcs_folder": self.vcs_folder,
                 "pet": self.pet,
+                "custom_pets": self.custom_pets,
                 "onboarded": bool(self._onboarded),
                 "java": self.java_path,
                 "instance": self.selected_slug,
@@ -778,6 +841,52 @@ class BaseApi:
         log.info("Colour mode: %s", mode)
         return {"ok": True, "state": self.state()}
 
+    def set_side_expanded(self, expanded):
+        with self._lock:
+            self.side_expanded = bool(expanded)
+            self.side_width = (self.SIDE_DEFAULT_WIDTH if self.side_expanded
+                               else self.SIDE_MIN_WIDTH)
+            self._save()
+        log.info("Side rail expanded: %s", self.side_expanded)
+        return {"ok": True, "state": self.state()}
+
+    def set_side_width(self, width):
+        try:
+            value = int(width)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Invalid sidebar width.",
+                    "state": self.state()}
+        value = max(self.SIDE_MIN_WIDTH, min(self.SIDE_MAX_WIDTH, value))
+        with self._lock:
+            self.side_width = value
+            # The labelled layout needs room for the avatars plus text.
+            self.side_expanded = value >= 120
+            self._save()
+        log.info("Side rail width: %s", self.side_width)
+        return {"ok": True, "state": self.state()}
+
+    def set_builds_position(self, position):
+        position = str(position or "").strip().lower()
+        if position not in self.BUILDS_POSITIONS:
+            return {"ok": False, "error": "Unknown builds position.",
+                    "state": self.state()}
+        with self._lock:
+            self.builds_position = position
+            self._save()
+        log.info("Builds position: %s", position)
+        return {"ok": True, "state": self.state()}
+
+    def set_nav_position(self, position):
+        position = str(position or "").strip().lower()
+        if position not in self.NAV_POSITIONS:
+            return {"ok": False, "error": "Unknown tab position.",
+                    "state": self.state()}
+        with self._lock:
+            self.nav_position = position
+            self._save()
+        log.info("Tab position: %s", position)
+        return {"ok": True, "state": self.state()}
+
     def set_language(self, language):
         language = str(language or "").strip().lower()
         if language not in ("en", "ru"):
@@ -789,15 +898,130 @@ class BaseApi:
         log.info("Language: %s", language)
         return {"ok": True, "state": self.state()}
 
+    @classmethod
+    def _custom_pet_path(cls, identifier):
+        """Resolve a generated custom-pet name to a stored picture."""
+        name = str(identifier or "")
+        if not cls.CUSTOM_PET_RE.match(name):
+            return None
+        path = PETS_DIR / name
+        try:
+            return path if path.is_file() else None
+        except OSError:
+            return None
+
+    def _normalize_custom_pets(self, stored):
+        """Keep only entries whose picture still exists on disk."""
+        if not isinstance(stored, list):
+            return []
+        pets = []
+        seen = set()
+        for item in stored:
+            if not isinstance(item, dict):
+                continue
+            identifier = str(item.get("id") or "")
+            if identifier in seen or self._custom_pet_path(identifier) is None:
+                continue
+            seen.add(identifier)
+            name = str(item.get("name") or "").strip()
+            pets.append({"id": identifier,
+                         "name": (name or Path(identifier).stem)[:60]})
+            if len(pets) >= self.CUSTOM_PET_LIMIT:
+                break
+        return pets
+
+    def _pet_known(self, identifier):
+        identifier = str(identifier or "")
+        return (identifier in self.PETS
+                or (any(pet["id"] == identifier for pet in self.custom_pets)
+                    and self._custom_pet_path(identifier) is not None))
+
+    def _custom_pets_payload(self):
+        payload = []
+        for pet in self.custom_pets:
+            path = self._custom_pet_path(pet["id"])
+            if path is None:
+                continue
+            payload.append({"id": pet["id"], "name": pet["name"],
+                            "url": media.url_for(path)})
+        return payload
+
+    def pet_pick(self):
+        """Native picker that copies a picture in as a custom companion."""
+        if os.name != "nt":
+            return {"ok": False,
+                    "error": "The companion picker needs Windows."}
+        if len(self.custom_pets) >= self.CUSTOM_PET_LIMIT:
+            return {"ok": False, "error": "Too many companions."}
+        try:
+            picked = pick_file(
+                "Select a companion picture",
+                (("Pictures",
+                  "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.bmp;*.avif;*.gif"),
+                 ("All files", "*.*")))
+        except OSError as exc:
+            return {"ok": False,
+                    "error": f"Could not open the file picker: {exc}"}
+        picked = picked.strip().strip('"')
+        if not picked:
+            return {"ok": False, "cancelled": True}
+        source = Path(picked)
+        suffix = source.suffix.lower()
+        if suffix not in self.CUSTOM_PET_KINDS:
+            return {"ok": False,
+                    "error": "Pick a PNG, JPG, WEBP, BMP, AVIF or GIF file."}
+        if not source.is_file():
+            return {"ok": False, "error": "The selected file was not found."}
+        identifier = f"custom-{uuid.uuid4().hex}{suffix}"
+        try:
+            PETS_DIR.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, PETS_DIR / identifier)
+        except OSError as exc:
+            return {"ok": False,
+                    "error": f"Could not copy the companion: {exc}"}
+        name = (source.stem.strip() or "Companion")[:60]
+        with self._lock:
+            self.custom_pets.append({"id": identifier, "name": name})
+            self.pet = identifier
+            self._save()
+        log.info("Companion added: %s", name)
+        return {"ok": True, "state": self.state()}
+
     def set_pet(self, pet):
         pet = str(pet or "").strip().lower()
-        if pet not in self.PETS:
+        if not self._pet_known(pet):
             return {"ok": False, "error": "Unknown companion.",
                     "state": self.state()}
         with self._lock:
             self.pet = pet
             self._save()
         log.info("Companion: %s", pet)
+        return {"ok": True, "state": self.state()}
+
+    def pet_remove(self, pet):
+        """Forget a custom companion and delete its stored picture."""
+        pet = str(pet or "").strip()
+        if pet in self.PETS:
+            return {"ok": False,
+                    "error": "Built-in companions cannot be removed.",
+                    "state": self.state()}
+        if not any(item["id"] == pet for item in self.custom_pets):
+            return {"ok": False, "error": "Unknown companion.",
+                    "state": self.state()}
+        path = self._custom_pet_path(pet)
+        with self._lock:
+            self.custom_pets = [item for item in self.custom_pets
+                                if item["id"] != pet]
+            if self.pet == pet:
+                self.pet = "axi"
+            self._save()
+        if path is not None:
+            try:
+                path.unlink()
+            except OSError as exc:
+                log.warning("Could not delete companion file %s: %s",
+                            path, exc)
+        log.info("Companion removed: %s", pet)
         return {"ok": True, "state": self.state()}
 
     def complete_onboarding(self):

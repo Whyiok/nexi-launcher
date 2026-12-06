@@ -502,6 +502,86 @@ function showErrorToast(message, title = "Error") {
   });
 }
 
+/* --------------------------------------------------------------- notices */
+
+/* Routine successes (a mod finished downloading, a resource pack was
+   installed) get a quiet card at the top of the window instead of the red
+   crash toasts in the lower-right corner. A thin line on the card's top edge
+   drains while the card waits, so it never vanishes without warning. */
+function showNotice(message, options = {}) {
+  const stack = document.getElementById("notice-stack");
+  const text = toastMessage(message);
+  if (!stack || !text) return null;
+  const title = String(options.title || "Done");
+  const duration = Math.max(1800, Number(options.duration) || 4200);
+
+  const node = document.createElement("div");
+  node.className = "notice";
+  node.setAttribute("role", "status");
+  node.style.setProperty("--notice-life", `${duration}ms`);
+
+  const progress = document.createElement("span");
+  progress.className = "notice-progress";
+  progress.setAttribute("aria-hidden", "true");
+
+  const icon = document.createElement("span");
+  icon.className = "notice-icon";
+  icon.appendChild(toastIcon(options.icon || "i-check"));
+
+  const body = document.createElement("div");
+  body.className = "notice-body";
+  const heading = document.createElement("div");
+  heading.className = "notice-title";
+  heading.textContent = title;
+  const line = document.createElement("div");
+  line.className = "notice-text";
+  line.textContent = text;
+  // The second line is the item's own name, not interface copy.
+  line.setAttribute("data-i18n-skip", "");
+  body.append(heading, line);
+
+  const close = document.createElement("button");
+  close.className = "notice-close";
+  close.type = "button";
+  close.title = "Dismiss";
+  close.setAttribute("aria-label", "Dismiss notification");
+  close.appendChild(toastIcon("i-x"));
+
+  node.append(progress, icon, body, close);
+  stack.prepend(node);
+  // The newest successes stay visible; older cards make room for them.
+  while (stack.children.length > 4) stack.lastElementChild.remove();
+
+  let timer = 0;
+  let startedAt = performance.now();
+  let remaining = duration;
+  let leaving = false;
+  const leave = () => {
+    if (leaving || !node.isConnected) return;
+    leaving = true;
+    window.clearTimeout(timer);
+    node.classList.add("leaving");
+    window.setTimeout(() => node.remove(), 200);
+  };
+  const startTimer = (milliseconds) => {
+    window.clearTimeout(timer);
+    startedAt = performance.now();
+    timer = window.setTimeout(leave, Math.max(600, milliseconds));
+  };
+  close.addEventListener("click", leave);
+  node.addEventListener("pointerenter", () => {
+    window.clearTimeout(timer);
+    remaining = Math.max(600, remaining - (performance.now() - startedAt));
+    node.classList.add("notice-paused");
+  });
+  node.addEventListener("pointerleave", () => {
+    node.classList.remove("notice-paused");
+    startTimer(remaining);
+  });
+  startTimer(remaining);
+  return node;
+}
+
 function instanceKey() {
   return S.instance ? `${S.instance.slug}|${S.instance.version}` : "";
 }
@@ -572,6 +652,16 @@ function profileLetter(name) {
   return (String(name || "?").trim().charAt(0) || "?").toUpperCase();
 }
 
+/* Builds without a custom icon show the instance mark instead of an initial,
+   so the tile never changes when the build is renamed. Pass a node to reuse an
+   existing tile, or omit it to create one. */
+function defaultBuildIcon(node) {
+  const tile = node || elem("span", "profile-default-icon");
+  tile.replaceChildren(iconNode("i-world"));
+  tile.classList.add("profile-default-icon");
+  return tile;
+}
+
 function fillAvatar(node, url, name) {
   node.replaceChildren();
   const letter = (name || "?").trim().charAt(0).toUpperCase() || "?";
@@ -637,9 +727,11 @@ function setSeg(selector, value) {
 /* ------------------------------------------- sliding active fill for tabs */
 
 const FILL_CONTAINERS = [
-  "#tabs", "#detail-tabs", "#account-methods", "#skin-seg",
+  "#tabs", "#side-nav", "#detail-tabs", "#account-methods",
+  "#skin-seg",
   "#kind-seg", "#source-seg", "#loader-seg", "#mods-seg", "#loaders-seg",
-  "#mode-seg", "#lang-seg", "#pet-seg", "#settings-tabs", "#logs-tabs",
+  "#mode-seg", "#lang-seg", "#nav-seg", "#builds-seg", "#pet-seg",
+  "#settings-tabs", "#logs-tabs",
   "#welcome-mode", "#welcome-design",
 ];
 
@@ -693,7 +785,7 @@ function updateAllSegFills(instant = false) {
 
 /* The translucent pill that follows the pointer over the buttons. */
 
-function updateSegHover(container) {
+function updateSegHover(container, instant = false) {
   if (!container) return;
   // Official segmented buttons provide their own hover state layer.
   if (container.classList.contains("m3-seg")) return;
@@ -710,7 +802,7 @@ function updateSegHover(container) {
     pill.classList.remove("on");
     return;
   }
-  const snap = !pill.classList.contains("animate");
+  const snap = instant || !pill.classList.contains("animate");
   if (snap) pill.classList.add("instant");
   pill.style.width = `${button.offsetWidth}px`;
   pill.style.height = `${button.offsetHeight}px`;
@@ -721,6 +813,8 @@ function updateSegHover(container) {
       pill.classList.add("animate");
       pill.classList.remove("instant");
     });
+  } else if (snap) {
+    requestAnimationFrame(() => pill.classList.remove("instant"));
   }
   pill.classList.add("on");
 }
@@ -763,6 +857,27 @@ function initSegHover() {
       updateSegHover(container);
     });
   }
+}
+
+/* The sidebar animates its width when the panel expands or collapses, and the
+   sub-tabs inside it resize on almost every frame. Measuring the sliding fill
+   once at the start of that animation leaves it at the old width, so the rail
+   is watched and both pills are pinned to their button every frame. */
+function syncRailSegments() {
+  const container = $("#side-nav");
+  if (!container) return;
+  updateSegFill(container, true);
+  updateSegHover(container, true);
+}
+
+let railObserver = null;
+
+function initSegResize() {
+  if (railObserver || typeof ResizeObserver !== "function") return;
+  const side = $(".side");
+  if (!side) return;
+  railObserver = new ResizeObserver(() => syncRailSegments());
+  railObserver.observe(side);
 }
 
 /* ----------------------------------------- custom dropdowns for <select> */

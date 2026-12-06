@@ -6,6 +6,29 @@ function browserSourceLabel() {
   return SOURCE_LABELS[mods.source] || "Modrinth";
 }
 
+/* The top notice says what happened; the item name is the second line. */
+const CONTENT_NOTICE_TITLES = {
+  mod: { installed: "Mod installed", removed: "Mod removed" },
+  resourcepack: {
+    installed: "Resource pack installed",
+    removed: "Resource pack removed",
+  },
+  shader: {
+    installed: "Shader pack installed",
+    removed: "Shader pack removed",
+  },
+  datapack: {
+    installed: "Datapack installed",
+    removed: "Datapack removed",
+  },
+  modpack: { installed: "Modpack installed", removed: "Modpack removed" },
+};
+
+function contentNoticeTitle(kind, action) {
+  const pair = CONTENT_NOTICE_TITLES[kind] || CONTENT_NOTICE_TITLES.mod;
+  return pair[action] || pair.installed;
+}
+
 function captureInstallContext() {
   const instance = S.instance;
   const instanceSlug = instance ? String(instance.slug || "") : "";
@@ -451,15 +474,17 @@ function maybeLoadMore() {
 }
 
 function syncBatch() {
-  const button = $("#btn-mod-install-many");
+  const button = $("#btn-mod-install");
   if (!button) return;
+  const meta = CONTENT_KINDS[mods.kind] || CONTENT_KINDS.mod;
   // Modpacks install as separate profiles, so they are never batched.
   const count = mods.kind === "modpack" ? 0 : mods.checked.size;
   const context = captureInstallContext();
-  button.classList.toggle("hidden", count === 0);
-  button.disabled = !!mods.busy || mods.installing.has(context.operationKey)
-    || (mods.kind === "mod" && !modsAllowed());
-  button.textContent = `Install selected (${count})`;
+  // One primary action: with boxes ticked it installs the batch, otherwise it
+  // installs the item whose details are open.
+  button.textContent = count > 0
+    ? `Install selected (${count})` : meta.install;
+  button.disabled = !!mods.busy || mods.installing.has(context.operationKey);
 }
 
 function renderHits() {
@@ -482,6 +507,7 @@ function renderHits() {
       box.type = "checkbox";
       box.checked = mods.checked.has(hit.project_id);
       box.title = "Add to the batch (or double-click the row)";
+      if (box.checked) row.classList.add("checked");
       box.addEventListener("click", (event) => event.stopPropagation());
       box.addEventListener("dblclick", (event) => event.stopPropagation());
       box.addEventListener("change", () => {
@@ -492,7 +518,8 @@ function renderHits() {
           mods.checked.delete(hit.project_id);
           mods.checkedHits.delete(hit.project_id);
         }
-        syncBatch();
+        row.classList.toggle("checked", box.checked);
+        syncMods();
       });
       row.appendChild(box);
     }
@@ -537,6 +564,8 @@ function updateHitRows() {
     const box = row.querySelector(".mod-check");
     const hit = mods.hits[index];
     if (box && hit) box.checked = mods.checked.has(hit.project_id);
+    row.classList.toggle("checked",
+      !!hit && mods.checked.has(hit.project_id));
   });
   syncBatch();
 }
@@ -599,6 +628,8 @@ function syncMods() {
   const busy = mods.busy || mods.statusLoading
     || mods.installing.has(context.operationKey);
   const hasHit = mods.selected >= 0 && !!mods.hits[mods.selected];
+  const batch = mods.kind !== "modpack" && mods.checked.size > 0;
+  const hasTarget = hasHit || batch;
   const installed = hasHit && !!mods.installed && mods.kind !== "modpack";
   const needsProfile = mods.kind !== "modpack";
   // Browsing stays available while a download from another screen runs.
@@ -606,13 +637,17 @@ function syncMods() {
   search.disabled = false;
   gateControl(search, needsProfile && !S.instance
     ? "Select a profile before searching mods." : "");
-  $("#btn-mod-install").classList.toggle("hidden", installed);
+  // Keep Install visible while boxes are ticked, even if the row whose
+  // details are open happens to be installed already.
+  $("#btn-mod-install").classList.toggle("hidden", installed && !batch);
   // Nothing selected means nothing to manage: no Uninstall row.
   $("#mod-manage").classList.toggle("hidden",
     mods.kind === "modpack" || !installed);
   const install = $("#btn-mod-install");
   install.disabled = busy;
-  gateControl(install, !hasHit ? "Choose a mod first." : "");
+  gateControl(install, mods.kind === "mod" && !modsAllowed()
+    ? "This profile is vanilla — install Fabric, Forge or NeoForge to use mods."
+    : (!hasTarget ? "Choose a mod first." : ""));
   const uninstall = $("#btn-mod-uninstall");
   uninstall.disabled = busy;
   gateControl(uninstall, !installed ? "Choose an installed mod first." : "");
@@ -622,6 +657,11 @@ function syncMods() {
 async function installMod() {
   const context = captureInstallContext();
   if (mods.busy || mods.installing.has(context.operationKey)) return;
+  // Ticked boxes turn the same button into "Install all".
+  if (context.kind !== "modpack" && mods.checked.size) {
+    await installSelected();
+    return;
+  }
   if (!context.instanceSlug && context.kind !== "modpack") return;
   const hit = mods.hits[mods.selected];
   if (!hit) return;
@@ -641,15 +681,22 @@ async function installMod() {
   }
   if (context.kind === "modpack" && result.ok) {
     setStatus(result.message || "Modpack installed.");
+    showNotice(hit.title, { title: contentNoticeTitle("modpack", "installed") });
     await refreshState();
     if (installContextIsCurrent(context)) setScreen("profiles");
     return;
   }
-  if (!installContextIsCurrent(context)) return;
-  screenStatus("mods", result.message || result.error || "Done.", !result.ok);
   if (result.ok) {
+    // The download finished even if the user already moved to another screen.
+    showNotice(hit.title, { title: contentNoticeTitle(context.kind, "installed") });
+    if (!installContextIsCurrent(context)) return;
+    screenStatus("mods", result.message || "Done.");
     await refreshModStatus();
     if (installContextIsCurrent(context)) await loadProfileContents(true);
+    return;
+  }
+  if (installContextIsCurrent(context)) {
+    screenStatus("mods", result.message || result.error || "Done.", true);
   }
 }
 
@@ -677,6 +724,10 @@ async function installSelected() {
       const result = await installContent(context, hit);
       if (result.ok) {
         done += 1;
+        showNotice(hit.title, {
+          title: contentNoticeTitle(context.kind, "installed"),
+          duration: 3400,
+        });
         if (installContextIsCurrent(context)) {
           mods.checked.delete(hit.project_id);
           mods.checkedHits.delete(hit.project_id);
@@ -723,14 +774,19 @@ async function uninstallMod() {
     setInstallBusy(context, false);
     if (installContextIsCurrent(context)) syncMods();
   }
-  if (!installContextIsCurrent(context)) return;
-  screenStatus("mods", result.message || result.error || "Done.", !result.ok);
   if (result.ok) {
+    showNotice(hit.title, { title: contentNoticeTitle(context.kind, "removed") });
+    if (!installContextIsCurrent(context)) return;
+    screenStatus("mods", result.message || "Done.");
     await refreshModStatus();
     // Update the cached profile pane in place; no full reload.
     if (detail.slug !== context.instanceSlug
         || !dropProfileContent(context.kind, filename)) {
       if (installContextIsCurrent(context)) await loadProfileContents(true);
     }
+    return;
+  }
+  if (installContextIsCurrent(context)) {
+    screenStatus("mods", result.message || result.error || "Done.", true);
   }
 }

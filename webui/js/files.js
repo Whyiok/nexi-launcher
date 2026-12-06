@@ -16,6 +16,7 @@ const filesView = {
   editing: false,
   search: null,
   undo: { count: 0, label: "" },
+  redo: { count: 0, label: "" },
   request: 0,
 };
 
@@ -60,9 +61,8 @@ function filesCrumbList(path) {
   return crumbs;
 }
 
-function renderFilesCrumbs(host) {
+function renderCrumbButtons(host, crumbs) {
   host.replaceChildren();
-  const crumbs = filesCrumbList(filesView.path);
   crumbs.forEach((crumb, index) => {
     if (index > 0) {
       const sep = elem("span", "files-crumb-sep", "›");
@@ -80,6 +80,10 @@ function renderFilesCrumbs(host) {
   });
 }
 
+function renderFilesCrumbs(host) {
+  renderCrumbButtons(host, filesCrumbList(filesView.path));
+}
+
 function filesSubText() {
   if (filesView.loading) return "Reading…";
   if (filesView.error) return filesView.error;
@@ -93,14 +97,39 @@ function filesSubText() {
     + ` · ${parts.join(", ")}` + (filesView.truncated ? " · first 800 shown" : "");
 }
 
+function applyFilesHistory(info) {
+  if (!info) return;
+  filesView.undo = { count: Number(info.count) || 0,
+                     label: info.label || "" };
+  filesView.redo = { count: Number(info.redo_count) || 0,
+                     label: info.redo_label || "" };
+}
+
 function syncFilesUndo() {
-  const button = $("#btn-files-undo");
-  if (!button) return;
-  const count = filesView.undo ? filesView.undo.count : 0;
-  button.disabled = !count;
-  button.title = count
-    ? `Undo ${filesView.undo.label || "the last change"} (Ctrl+Z)`
-    : "Nothing to undo";
+  const undo = $("#btn-files-undo");
+  if (undo) {
+    const count = filesView.undo ? filesView.undo.count : 0;
+    undo.disabled = !count;
+    undo.title = count
+      ? `Undo ${filesView.undo.label || "the last change"} (Ctrl+Z)`
+      : "Nothing to undo";
+  }
+  const redo = $("#btn-files-redo");
+  if (redo) {
+    const count = filesView.redo ? filesView.redo.count : 0;
+    redo.disabled = !count;
+    redo.title = count
+      ? `Redo ${filesView.redo.label || "the last change"} (Ctrl+Shift+Z)`
+      : "Nothing to redo";
+  }
+}
+
+function markFilesChange(label) {
+  filesView.undo.count += 1;
+  filesView.undo.label = label;
+  // A new change makes any undone step unreachable, like a text editor.
+  filesView.redo.count = 0;
+  filesView.redo.label = "";
 }
 
 function renderFiles() {
@@ -276,7 +305,7 @@ async function importPickedFiles(files, folder = filesView.path) {
 }
 
 function renderFileViewer(file) {
-  const name = $("#file-viewer-name");
+  const crumbs = $("#file-viewer-crumbs");
   const meta = $("#file-viewer-meta");
   const body = $("#file-viewer-body");
   const editor = $("#file-editor");
@@ -285,10 +314,11 @@ function renderFileViewer(file) {
   const edit = $("#btn-file-edit");
   const save = $("#btn-file-save");
   const cancel = $("#btn-file-cancel");
-  if (!name || !meta || !body) return;
+  if (!crumbs || !meta || !body) return;
 
   const editable = !file.loading && !file.error && file.kind === "text";
-  name.textContent = file.name;
+  // The full path as breadcrumbs: build, folders, then the file itself.
+  renderCrumbButtons(crumbs, filesCrumbList(file.path));
   meta.textContent = file.loading
     ? "Reading…"
     : (file.error ? "Not readable"
@@ -346,7 +376,7 @@ async function loadFiles(path, force = false) {
   filesView.path = result.path || "";
   filesView.entries = Array.isArray(result.entries) ? result.entries : [];
   filesView.truncated = !!result.truncated;
-  if (result.undo) filesView.undo = result.undo;
+  if (result.undo) applyFilesHistory(result.undo);
   renderFiles();
 }
 
@@ -623,6 +653,11 @@ function showFilesMenu(x, y, entry) {
       disabled: !filesView.undo.count,
       onClick: undoFilesChange,
     }));
+    menu.appendChild(filesMenuItem({
+      label: "Redo", icon: "i-redo",
+      disabled: !filesView.redo.count,
+      onClick: redoFilesChange,
+    }));
   }
 
   menu.classList.add("open");
@@ -683,8 +718,7 @@ async function saveEditingFile() {
   file.text = editor.value;
   file.size = Number(result.size) || file.text.length;
   filesView.editing = false;
-  filesView.undo.count += 1;
-  filesView.undo.label = `edit ${file.name}`;
+  markFilesChange(`edit ${file.name}`);
   renderFiles();
   setStatus(`Saved ${file.name}.`);
 }
@@ -699,9 +733,24 @@ async function undoFilesChange() {
     setStatus(result.error || "Could not undo the last change.", true);
     return;
   }
-  filesView.undo.count = Math.max(0, filesView.undo.count - 1);
+  applyFilesHistory(result.undo);
   setStatus(result.message || "Undone.");
   // The current folder may have been the one that was renamed or removed.
+  await afterFilesChange({ closeViewer: false });
+}
+
+async function redoFilesChange() {
+  if (!filesView.redo.count) {
+    setStatus("Nothing to redo.");
+    return;
+  }
+  const result = await filesCall("profile_file_redo");
+  if (!result.ok) {
+    setStatus(result.error || "Could not redo the last change.", true);
+    return;
+  }
+  applyFilesHistory(result.undo);
+  setStatus(result.message || "Redone.");
   await afterFilesChange({ closeViewer: false });
 }
 
@@ -724,8 +773,7 @@ function renameEntry(entry) {
         setStatus(result.error || "Could not rename the item.", true);
         return;
       }
-      filesView.undo.count += 1;
-      filesView.undo.label = `rename ${name}`;
+      markFilesChange(`rename ${name}`);
       setStatus(`Renamed to ${name}.`);
       await afterFilesChange({
         closeViewer: filesView.file && filesView.file.path === entry.path,
@@ -748,8 +796,7 @@ function deleteEntry(entry) {
         setStatus(result.error || "Could not delete the item.", true);
         return;
       }
-      filesView.undo.count += 1;
-      filesView.undo.label = `delete ${entry.name}`;
+      markFilesChange(`delete ${entry.name}`);
       setStatus(`Deleted ${entry.name}. Press Ctrl+Z to undo.`);
       await afterFilesChange({
         closeViewer: filesView.file && filesView.file.path === entry.path,
@@ -773,8 +820,7 @@ function createFolder(parentPath) {
         setStatus(result.error || "Could not create the folder.", true);
         return;
       }
-      filesView.undo.count += 1;
-      filesView.undo.label = `create ${name}`;
+      markFilesChange(`create ${name}`);
       setStatus(`Created ${name}.`);
       await afterFilesChange({ closeViewer: true, path: parentPath });
     },
@@ -797,8 +843,7 @@ function createFile(parentPath) {
         setStatus(result.error || "Could not create the file.", true);
         return;
       }
-      filesView.undo.count += 1;
-      filesView.undo.label = `create ${name}`;
+      markFilesChange(`create ${name}`);
       setStatus(`Created ${name}.`);
       await afterFilesChange({ closeViewer: true, path: parentPath });
     },
@@ -918,7 +963,7 @@ function bindFiles() {
 
   crumbs.addEventListener("click", (event) => {
     const button = event.target.closest("[data-files-path]");
-    if (!button) return;
+    if (!button || button.classList.contains("current")) return;
     filesView.file = null;
     filesView.editing = false;
     filesView.search = null;
@@ -962,6 +1007,8 @@ function bindFiles() {
   }
   const undo = $("#btn-files-undo");
   if (undo) undo.addEventListener("click", undoFilesChange);
+  const redo = $("#btn-files-redo");
+  if (redo) redo.addEventListener("click", redoFilesChange);
   const newFolder = $("#btn-files-new-folder");
   if (newFolder) {
     newFolder.addEventListener("click", () => createFolder(filesView.path));
@@ -999,12 +1046,17 @@ function bindFiles() {
     if (panel && !panel.classList.contains("hidden")) closeFilesTrash();
   });
 
-  const back = $("#btn-file-back");
-  if (back) {
-    back.addEventListener("click", () => {
+  const viewerCrumbs = $("#file-viewer-crumbs");
+  if (viewerCrumbs) {
+    viewerCrumbs.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-files-path]");
+      if (!button || button.classList.contains("current")) return;
       filesView.file = null;
       filesView.editing = false;
-      renderFiles();
+      filesView.search = null;
+      const input = $("#files-search-input");
+      if (input) input.value = "";
+      loadFiles(button.dataset.filesPath || "");
     });
   }
   const copy = $("#btn-file-copy");
@@ -1079,6 +1131,12 @@ function bindFiles() {
     if (event.code === "KeyZ" && !event.shiftKey && !typing) {
       event.preventDefault();
       undoFilesChange();
+      return;
+    }
+    if ((event.code === "KeyZ" && event.shiftKey && !typing)
+        || (event.code === "KeyY" && !typing)) {
+      event.preventDefault();
+      redoFilesChange();
       return;
     }
     if (event.code === "KeyS" && filesView.editing) {

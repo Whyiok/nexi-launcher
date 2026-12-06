@@ -1,0 +1,698 @@
+"use strict";
+
+/* ------------------------------------------------ worlds, servers, packs */
+
+/* A small dialog used by the management panes. The files dialog only carries
+   one field, so this one builds arbitrary fields on demand. */
+let manageDialog = null;
+let manageDialogHandler = null;
+
+function manageDialogClose() {
+  if (!manageDialog) return;
+  manageDialog.classList.add("hidden");
+  manageDialogHandler = null;
+}
+
+function manageDialogOpen({ title, text = "", body = null, ok = "Save",
+                           danger = false, onOk = null }) {
+  if (!manageDialog) {
+    manageDialog = document.createElement("div");
+    manageDialog.className = "files-dialog hidden";
+    manageDialog.id = "manage-dialog";
+    manageDialog.innerHTML = `
+      <div class="files-dialog-card">
+        <div class="files-dialog-title"></div>
+        <p class="files-dialog-text"></p>
+        <div class="manage-dialog-body"></div>
+        <div class="files-dialog-actions">
+          <button class="btn ghost" type="button" data-manage-cancel>Cancel</button>
+          <button class="btn" type="button" data-manage-ok></button>
+        </div>
+      </div>`;
+    document.body.appendChild(manageDialog);
+    manageDialog.addEventListener("click", (event) => {
+      if (event.target === manageDialog
+          || event.target.closest("[data-manage-cancel]")) {
+        manageDialogClose();
+        return;
+      }
+      const okButton = event.target.closest("[data-manage-ok]");
+      if (okButton && manageDialogHandler) manageDialogHandler();
+    });
+  }
+  manageDialog.querySelector(".files-dialog-title").textContent = title;
+  const textNode = manageDialog.querySelector(".files-dialog-text");
+  textNode.textContent = text;
+  textNode.classList.toggle("hidden", !text);
+  const bodyNode = manageDialog.querySelector(".manage-dialog-body");
+  bodyNode.replaceChildren();
+  if (body) bodyNode.appendChild(body);
+  const okButton = manageDialog.querySelector("[data-manage-ok]");
+  okButton.textContent = ok;
+  okButton.classList.toggle("danger", !!danger);
+  manageDialogHandler = onOk;
+  manageDialog.classList.remove("hidden");
+  const field = bodyNode.querySelector("input, select, textarea");
+  if (field) {
+    field.focus();
+    if (field.select) field.select();
+  } else {
+    okButton.focus();
+  }
+}
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !manageDialog
+      || manageDialog.classList.contains("hidden")) return;
+  manageDialogClose();
+});
+
+function manageField(label, value = "", placeholder = "") {
+  const wrap = elem("label", "manage-field");
+  wrap.appendChild(elem("span", "hint", label));
+  const input = elem("input", "input");
+  input.type = "text";
+  input.value = value;
+  input.placeholder = placeholder;
+  input.autocomplete = "off";
+  wrap.appendChild(input);
+  return wrap;
+}
+
+/* ---------------------------------------------------------------- worlds */
+
+function worldButton(icon, title, onClick, danger = false) {
+  const button = elem("button", "btn ghost sm pane-icon-btn quick");
+  button.type = "button";
+  button.title = title;
+  button.setAttribute("aria-label", title);
+  if (danger) button.classList.add("danger");
+  button.appendChild(iconNode(icon));
+  button.addEventListener("click", onClick);
+  return button;
+}
+
+function renderWorldRows(list, worlds) {
+  for (const world of worlds) {
+    const row = elem("div", "pane-row");
+    const text = elem("div", "pane-row-text");
+    const title = elem("span", "pane-row-title", world.name);
+    title.title = "Open the world folder";
+    title.style.cursor = "pointer";
+    title.addEventListener("click", () =>
+      call("open_instance", "worlds", world.name));
+    text.appendChild(title);
+    text.appendChild(elem("span", "pane-row-meta",
+      [fmtSize(world.size), world.modified].filter(Boolean).join(" · ")));
+    row.appendChild(text);
+
+    const actions = elem("div", "pane-row-actions");
+    actions.appendChild(worldButton("i-play", "Play this world",
+      () => playWorld(world.name)));
+    actions.appendChild(worldButton("i-archive", "Back up this world",
+      () => worldAction("backup", world.name)));
+    actions.appendChild(worldButton("i-import", "Export this world",
+      () => worldExport(world.name)));
+    actions.appendChild(worldButton("i-edit", "Rename this world",
+      () => renameWorld(world.name)));
+    actions.appendChild(worldButton("i-copy", "Duplicate this world",
+      () => worldAction("duplicate", world.name)));
+    actions.appendChild(worldButton("i-trash", "Delete this world",
+      () => confirmDeleteWorld(world.name), true));
+    row.appendChild(actions);
+    list.appendChild(row);
+  }
+}
+
+async function playWorld(world) {
+  if (!S.instance) return;
+  setStatus(`Starting "${world}"…`);
+  const result = await call("play", world);
+  if (!result || !result.ok) {
+    setStatus((result && result.error) || "Could not start the world.", true);
+    return;
+  }
+  await refreshState();
+  setStatus(`Starting "${world}"…`);
+}
+
+async function worldAction(action, world, name = "") {
+  if (!S.instance) return;
+  const result = await call("world_action", S.instance.slug, action, world,
+                            name);
+  if (!result || !result.ok) {
+    setStatus((result && result.error) || "Could not change the world.", true);
+    return false;
+  }
+  setStatus(result.message || "Done.");
+  await loadProfileContents(true);
+  return true;
+}
+
+function renameWorld(world) {
+  const body = document.createElement("div");
+  body.appendChild(manageField("New world name", world));
+  manageDialogOpen({
+    title: "Rename world",
+    text: "Minecraft stores the folder under this name.",
+    body,
+    ok: "Rename",
+    onOk: async () => {
+      const value = body.querySelector("input").value.trim();
+      if (!value) return;
+      manageDialogClose();
+      await worldAction("rename", world, value);
+    },
+  });
+}
+
+function deleteWorld(world) {
+  manageDialogOpen({
+    title: "Delete world",
+    text: `Delete "${world}"? A copy is moved to this profile's `
+      + "backups/deleted-worlds folder, so it can still be recovered there.",
+    ok: "Delete",
+    danger: true,
+    onOk: async () => {
+      manageDialogClose();
+      await worldAction("delete", world);
+    },
+  });
+}
+
+function confirmDeleteWorld(world) {
+  deleteWorld(world);
+}
+
+async function worldExport(world) {
+  if (!S.instance) return;
+  const result = await call("world_export", S.instance.slug, world);
+  if (!result || result.cancelled) return;
+  setStatus(result.ok ? (result.message || "World exported.")
+    : (result.error || "Could not export the world."), !result.ok);
+}
+
+async function importWorld() {
+  if (!S.instance) return;
+  const result = await call("world_import", S.instance.slug);
+  if (!result || result.cancelled) return;
+  setStatus(result.ok ? (result.message || "World imported.")
+    : (result.error || "Could not import the world."), !result.ok);
+  if (result.ok) await loadProfileContents(true);
+}
+
+async function openWorldBackups() {
+  if (!S.instance) return;
+  const slug = S.instance.slug;
+  const result = await call("world_backups", slug);
+  if (!result || !result.ok) {
+    setStatus((result && result.error) || "Could not read the backups.", true);
+    return;
+  }
+  const backups = result.backups || [];
+  if (!backups.length) {
+    setStatus("There are no world backups for this profile yet.");
+    return;
+  }
+  const body = document.createElement("div");
+  body.className = "manage-list";
+  for (const backup of backups) {
+    const card = elem("div", "manage-list-item");
+    const head = elem("div", "manage-list-head");
+    head.appendChild(elem("span", "pane-row-title", backup.archive));
+    head.appendChild(elem("span", "pane-row-meta",
+      `${backup.modified} · ${fmtSize(backup.size)}`));
+    card.appendChild(head);
+    const worlds = elem("div", "manage-chips");
+    for (const world of backup.worlds) {
+      const chip = elem("button", "btn ghost sm", world);
+      chip.type = "button";
+      chip.title = `Restore "${world}" as a copy`;
+      chip.addEventListener("click", async () => {
+        manageDialogClose();
+        const restored = await call("world_restore", slug,
+                                    backup.archive, world);
+        setStatus(restored && restored.ok
+          ? (restored.message || "World restored.")
+          : ((restored && restored.error) || "Could not restore the world."),
+          !(restored && restored.ok));
+        if (restored && restored.ok) await loadProfileContents(true);
+      });
+      worlds.appendChild(chip);
+    }
+    card.appendChild(worlds);
+    body.appendChild(card);
+  }
+  manageDialogOpen({
+    title: "Restore a backup",
+    text: "A restored world is added as a copy; your current worlds stay "
+      + "untouched.",
+    body,
+    ok: "Close",
+    onOk: manageDialogClose,
+  });
+}
+
+/* --------------------------------------------------------------- servers */
+
+const serverState = { slug: "", servers: [], pings: null, loading: false,
+                      seq: 0, pingSeq: 0 };
+
+function serverMeta(server, index) {
+  const ping = serverState.pings && serverState.pings[index];
+  if (!ping) return server.ip;
+  if (!ping.online) return `${server.ip} · offline`;
+  const players = ping.players_max
+    ? `${ping.players_online}/${ping.players_max}` : "";
+  return [server.ip, players, `${ping.latency} ms`,
+          ping.version].filter(Boolean).join(" · ");
+}
+
+function serverPingTitle(server, index) {
+  const ping = serverState.pings && serverState.pings[index];
+  if (!ping) return `Join "${server.name || server.ip}"`;
+  if (!ping.online) return `${server.ip} — no response`;
+  return [ping.motd, `${ping.players_online}/${ping.players_max} players`,
+          ping.version].filter(Boolean).join("\n");
+}
+
+function renderServerPane() {
+  const list = $("#pane-servers-list");
+  if (!list) return;
+  const sub = $("#pane-servers-sub");
+  if (!S.instance) {
+    list.replaceChildren(elem("div", "pane-empty", "Select a profile first."));
+    if (sub) sub.textContent = "—";
+    return;
+  }
+  if (serverState.slug !== S.instance.slug || !serverState.loading
+      && !serverState.servers.length && !serverState.loaded) {
+    loadServers();
+    list.replaceChildren(elem("div", "pane-empty",
+                              "Reading the server list…"));
+    if (sub) sub.textContent = "Loading…";
+    return;
+  }
+  if (sub) {
+    sub.textContent = serverState.loading
+      ? "Loading…" : paneSub(serverState.servers.length, "server");
+  }
+  list.replaceChildren();
+  if (serverState.loading && !serverState.servers.length) {
+    list.appendChild(elem("div", "pane-empty", "Reading the server list…"));
+    return;
+  }
+  if (!serverState.servers.length) {
+    list.appendChild(elem("div", "pane-empty",
+      "No saved servers yet. Use Add server to bookmark one."));
+    return;
+  }
+  serverState.servers.forEach((server, index) => {
+    const row = elem("div", "pane-row");
+    const icon = elem("span", "pane-icon");
+    if (server.icon) {
+      const img = new Image();
+      img.alt = "";
+      img.src = server.icon;
+      img.addEventListener("error", () => {
+        img.remove();
+        icon.appendChild(iconNode("i-network"));
+      });
+      icon.appendChild(img);
+    } else {
+      icon.appendChild(iconNode("i-network"));
+    }
+    row.appendChild(icon);
+    const text = elem("div", "pane-row-text");
+    text.appendChild(elem("span", "pane-row-title",
+                          server.name || server.ip));
+    text.appendChild(elem("span", "pane-row-meta",
+                          serverMeta(server, index)));
+    row.appendChild(text);
+    const actions = elem("div", "pane-row-actions");
+    const join = elem("button", "btn primary sm", "Join");
+    join.type = "button";
+    join.title = serverPingTitle(server, index);
+    join.addEventListener("click", () => joinServer(server));
+    actions.appendChild(join);
+    actions.appendChild(worldButton("i-edit", "Edit this server",
+      () => editServer(server, index)));
+    actions.appendChild(worldButton("i-trash", "Remove this server",
+      () => removeServer(index), true));
+    row.appendChild(actions);
+    list.appendChild(row);
+  });
+}
+
+async function loadServers(force = false) {
+  if (!S.instance) return;
+  const slug = S.instance.slug;
+  if (!force && serverState.slug === slug && serverState.loaded) {
+    renderServerPane();
+    return;
+  }
+  const seq = ++serverState.seq;
+  serverState.slug = slug;
+  serverState.loading = true;
+  serverState.loaded = false;
+  serverState.servers = [];
+  serverState.pings = null;
+  renderServerPane();
+  const result = await call("servers_list", slug);
+  if (seq !== serverState.seq || !S.instance || S.instance.slug !== slug) {
+    return;
+  }
+  serverState.loading = false;
+  serverState.loaded = true;
+  if (!result || !result.ok) {
+    setStatus((result && result.error) || "Could not read servers.dat.", true);
+    renderServerPane();
+    return;
+  }
+  serverState.servers = result.servers || [];
+  renderServerPane();
+  if (serverState.servers.length) refreshServerPings();
+}
+
+async function refreshServerPings() {
+  if (!S.instance || !serverState.servers.length) return;
+  const seq = ++serverState.pingSeq;
+  const result = await call("servers_ping", serverState.servers);
+  if (seq !== serverState.pingSeq || !result || !result.ok) return;
+  serverState.pings = result.results || [];
+  renderServerPane();
+}
+
+async function saveServers(servers) {
+  if (!S.instance) return false;
+  const result = await call("servers_save", S.instance.slug, servers);
+  if (!result || !result.ok) {
+    setStatus((result && result.error) || "Could not save the server list.",
+              true);
+    return false;
+  }
+  serverState.servers = result.servers || servers;
+  serverState.pings = null;
+  serverState.slug = S.instance.slug;
+  serverState.loaded = true;
+  setStatus(result.message || "Servers saved.");
+  renderServerPane();
+  refreshServerPings();
+  return true;
+}
+
+function serverEditor(server, onSave) {
+  const body = document.createElement("div");
+  body.className = "manage-fields";
+  body.appendChild(manageField("Address", server ? server.ip : "",
+                               "play.example.org or 1.2.3.4:25565"));
+  body.appendChild(manageField("Name", server ? server.name : "",
+                               "My favourite server"));
+  manageDialogOpen({
+    title: server ? "Edit server" : "Add server",
+    text: "Saved to this profile's servers.dat, so it also appears in "
+      + "Minecraft's multiplayer screen.",
+    body,
+    ok: server ? "Save" : "Add",
+    onOk: async () => {
+      const [address, name] = [...body.querySelectorAll("input")]
+        .map((input) => input.value.trim());
+      if (!address) return;
+      manageDialogClose();
+      await onSave(address, name);
+    },
+  });
+}
+
+function addServer() {
+  serverEditor(null, async (address, name) => {
+    const next = serverState.servers.slice();
+    next.push({ name: name || address, ip: address });
+    await saveServers(next);
+  });
+}
+
+function editServer(server, index) {
+  serverEditor(server, async (address, name) => {
+    const next = serverState.servers.slice();
+    next[index] = Object.assign({}, server, { ip: address,
+                                              name: name || address });
+    await saveServers(next);
+  });
+}
+
+async function removeServer(index) {
+  const server = serverState.servers[index];
+  if (!server) return;
+  const next = serverState.servers.filter((_item, i) => i !== index);
+  await saveServers(next);
+}
+
+async function joinServer(server) {
+  if (!S.instance) return;
+  setStatus(`Joining "${server.name || server.ip}"…`);
+  const result = await call("play", "", server.ip);
+  if (!result || !result.ok) {
+    setStatus((result && result.error) || "Could not start the game.", true);
+    return;
+  }
+  await refreshState();
+  setStatus(`Joining "${server.name || server.ip}"…`);
+}
+
+/* ----------------------------------------------------------------- packs */
+
+const packView = { kind: "", entries: [], data: null, slug: "" };
+
+function packEntryFor(entries, filename) {
+  return entries.find((entry) => entry.filename === filename) || null;
+}
+
+function packDisplay(kind, entries, data) {
+  const config = (data && data.packs) || {};
+  const enabled = [];
+  const used = new Set();
+  if (kind === "shaderpacks") {
+    const active = config.shader || "";
+    const entry = packEntryFor(entries, active);
+    if (entry) {
+      enabled.push(entry);
+      used.add(entry.filename);
+    }
+  } else {
+    for (const item of config.order || []) {
+      const entry = packEntryFor(entries, item && item.file);
+      if (entry && !used.has(entry.filename)) {
+        enabled.push(entry);
+        used.add(entry.filename);
+      }
+    }
+    enabled.reverse();
+  }
+  const disabled = entries.filter((entry) => !used.has(entry.filename));
+  return { enabled, disabled };
+}
+
+function renderPackManager(kind, list, entries, data) {
+  packView.kind = kind;
+  packView.entries = entries;
+  packView.data = data;
+  packView.slug = S.instance ? S.instance.slug : "";
+  const { enabled, disabled } = packDisplay(kind, entries, data);
+  const isShader = kind === "shaderpacks";
+  const rows = enabled.map((entry) => ({ entry, on: true }))
+    .concat(disabled.map((entry) => ({ entry, on: false })));
+  rows.forEach(({ entry, on }) => {
+    const row = elem("div", "pane-row" + (on ? "" : " off"));
+    row.dataset.packFile = entry.filename;
+    const title = entry.title || entry.name || "Pack";
+    if (typeof avatarNode === "function") {
+      row.appendChild(avatarNode(entry.icon_url || "", title, "pane-icon"));
+    }
+    const text = elem("div", "pane-row-text");
+    text.appendChild(elem("span", "pane-row-title", title));
+    text.appendChild(elem("span", "pane-row-meta",
+      [entry.kind === "folder" ? "folder" : "pack",
+       on ? (isShader ? "active" : "enabled") : "disabled"]
+        .filter(Boolean).join(" · ")));
+    row.appendChild(text);
+
+    const actions = elem("div", "pane-row-actions");
+    if (on && !isShader) {
+      const up = worldButton("i-chev", "Higher priority",
+        () => movePack(entry, -1));
+      up.classList.add("pack-up");
+      actions.appendChild(up);
+      const down = worldButton("i-chev", "Lower priority",
+        () => movePack(entry, 1));
+      down.classList.add("pack-down");
+      actions.appendChild(down);
+    }
+    const toggle = elem("button", "mod-switch" + (on ? " on" : ""));
+    toggle.type = "button";
+    toggle.setAttribute("role", "switch");
+    toggle.setAttribute("aria-checked", on ? "true" : "false");
+    toggle.title = on ? "Disable this pack" : "Enable this pack";
+    toggle.addEventListener("click", () => togglePack(entry, !on));
+    actions.appendChild(toggle);
+    row.appendChild(actions);
+    list.appendChild(row);
+  });
+}
+
+async function savePackOrder(enabledFiles, disabledFiles) {
+  if (!S.instance || !packView.data) return;
+  const kind = packView.kind;
+  const entries = [];
+  for (const file of enabledFiles) {
+    entries.push({ file, enabled: true });
+  }
+  for (const file of disabledFiles) {
+    entries.push({ file, enabled: false });
+  }
+  const result = await call("packs_save", S.instance.slug, kind, entries);
+  if (!result || !result.ok) {
+    setStatus((result && result.error) || "Could not save the pack list.",
+              true);
+    return;
+  }
+  const config = packView.data.packs || {};
+  if (kind === "shaderpacks") {
+    config.shader = enabledFiles[0] || "";
+  } else {
+    config.order = enabledFiles.map((file) => ({ file }));
+  }
+  packView.data.packs = config;
+  setStatus(result.message || "Pack list saved.");
+  renderDetailPanes();
+}
+
+async function togglePack(entry, enabled) {
+  if (!S.instance) return;
+  const kind = packView.kind;
+  const { enabled: onList, disabled: offList } = packDisplay(
+    kind, packView.entries, packView.data);
+  const enabledFiles = onList.map((item) => item.filename);
+  const disabledFiles = offList.map((item) => item.filename);
+  if (enabled) {
+    if (kind === "shaderpacks") {
+      enabledFiles.length = 0;
+      enabledFiles.push(entry.filename);
+      const index = disabledFiles.indexOf(entry.filename);
+      if (index >= 0) disabledFiles.splice(index, 1);
+    } else {
+      // Newly enabled packs go to the top of the display list (highest
+      // priority), which is the end of Minecraft's bottom-first list.
+      enabledFiles.unshift(entry.filename);
+      const index = disabledFiles.indexOf(entry.filename);
+      if (index >= 0) disabledFiles.splice(index, 1);
+    }
+  } else {
+    const index = enabledFiles.indexOf(entry.filename);
+    if (index >= 0) enabledFiles.splice(index, 1);
+    disabledFiles.push(entry.filename);
+  }
+  // Stored order is bottom-first; the display list is top-first.
+  await savePackOrder(enabledFiles.slice().reverse(), disabledFiles);
+}
+
+async function movePack(entry, delta) {
+  const { enabled: onList, disabled: offList } = packDisplay(
+    packView.kind, packView.entries, packView.data);
+  const files = onList.map((item) => item.filename);
+  const index = files.indexOf(entry.filename);
+  const target = index + delta;
+  if (index < 0 || target < 0 || target >= files.length) return;
+  files.splice(index, 1);
+  files.splice(target, 0, entry.filename);
+  await savePackOrder(files.slice().reverse(),
+                      offList.map((item) => item.filename));
+}
+
+/* --------------------------------------------------------------- modpack */
+
+let modpackState = { slug: "", data: null, request: 0 };
+
+async function loadModpackBlock() {
+  const block = $("#pane-modpack-block");
+  if (!block) return;
+  if (!S.instance) {
+    block.classList.add("hidden");
+    return;
+  }
+  const slug = S.instance.slug;
+  const seq = ++modpackState.request;
+  modpackState.slug = slug;
+  const result = await call("modpack_status", slug);
+  if (seq !== modpackState.request || !S.instance
+      || S.instance.slug !== slug) return;
+  modpackState.data = result;
+  const tracked = !!(result && result.ok && result.tracked);
+  block.classList.toggle("hidden", !tracked);
+  if (!tracked) return;
+  const name = $("#pane-modpack-name");
+  const hint = $("#pane-modpack-hint");
+  const update = $("#btn-pane-modpack-update");
+  if (name) name.textContent = result.name || S.instance.name || "Modpack";
+  const installed = (result.installed || {}).version_number
+    || (result.installed || {}).version_id || "unknown";
+  if (hint) {
+    if (result.error) {
+      hint.textContent = result.error;
+    } else if (result.update_available) {
+      const latest = (result.latest || {}).version_number
+        || (result.latest || {}).version_id || "";
+      hint.textContent = `Installed ${installed} · ${latest} is available`;
+    } else {
+      hint.textContent = `Installed ${installed} · up to date`;
+    }
+  }
+  if (update) {
+    update.classList.toggle("hidden", !result.update_available);
+    update.disabled = !result.update_available;
+  }
+}
+
+function confirmModpackUpdate() {
+  const data = modpackState.data;
+  if (!data || !data.update_available) return;
+  const latest = (data.latest || {}).version_number
+    || (data.latest || {}).version_id || "a new version";
+  const body = document.createElement("div");
+  if (data.latest && data.latest.changelog) {
+    const log = elem("pre", "manage-changelog", data.latest.changelog);
+    body.appendChild(log);
+  }
+  manageDialogOpen({
+    title: `Update to ${latest}`,
+    text: "The new version is installed as a new profile. Worlds, options "
+      + "and server bookmarks are copied over; the current profile stays as "
+      + "a backup you can delete later.",
+    body: body.childElementCount ? body : null,
+    ok: "Update",
+    onOk: async () => {
+      manageDialogClose();
+      await updateModpack();
+    },
+  });
+}
+
+async function updateModpack() {
+  if (!S.instance) return;
+  const slug = S.instance.slug;
+  setStatus("Downloading the new modpack version…");
+  const result = await call("modpack_update", slug);
+  if (!result || !result.ok) {
+    setStatus((result && result.error) || "Could not update the modpack.",
+              true);
+    return;
+  }
+  if (result.state) applyState(result.state);
+  else await refreshState();
+  setStatus(result.message || "Modpack updated.");
+  if (result.slug) {
+    await selectProfileSilently(result.slug);
+    await loadProfileContents(true);
+    loadModpackBlock();
+  }
+}

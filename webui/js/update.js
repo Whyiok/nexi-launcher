@@ -3,8 +3,8 @@
 /* ------------------------------------------------------ launcher update */
 
 const upd = {
-  info: null, checking: false, silent: false, busy: false, confirm: false,
-  confirmTimer: null, status: "", error: false, done: 0, total: 0,
+  info: null, checking: false, silent: false, busy: false, restarting: false,
+  status: "", error: false, done: 0, total: 0,
 };
 
 function updVersionLabel(value) {
@@ -57,24 +57,15 @@ function hideUpdateProgress() {
   }
 }
 
-function resetUpdateConfirm() {
-  upd.confirm = false;
-  if (upd.confirmTimer) {
-    window.clearTimeout(upd.confirmTimer);
-    upd.confirmTimer = null;
-  }
-  syncUpdate();
-}
-
 function updateBusy() {
   return upd.busy || S.busy === "update";
 }
 
 function updateVersionText() {
   const info = upd.info;
+  if (upd.restarting) return "Restart";
   if (updateBusy()) return "Updating…";
   if (!info) return "Update";
-  if (upd.confirm) return "Confirm update";
   if (info.available) return `Update to ${updVersionLabel(info.latest)}`;
   return "Update";
 }
@@ -92,24 +83,25 @@ function syncUpdate() {
 
   if (check) check.disabled = busy || upd.checking;
   if (install) {
-    install.classList.toggle("hidden", !available);
-    install.disabled = busy || upd.checking;
-    install.classList.toggle("confirm", upd.confirm);
+    install.classList.toggle("hidden", !available && !upd.restarting);
+    install.disabled = busy || upd.checking || upd.restarting;
+    install.classList.toggle("restarting", upd.restarting);
     const label = install.querySelector("span");
     if (label) label.textContent = updateVersionText();
   }
   if (cancel) cancel.classList.toggle("hidden", !busy);
 
-  card.classList.toggle("has-update", available && !busy);
-  card.classList.toggle("is-busy", busy);
+  card.classList.toggle("has-update", available && !busy && !upd.restarting);
+  card.classList.toggle("is-busy", busy || upd.restarting);
 
   const notesWrap = $("#update-notes-wrap");
   const notes = $("#update-notes");
-  const showNotes = !!(available && !busy && info && info.notes);
+  const showNotes = !!(available && !busy && !upd.restarting && info && info.notes);
   if (notesWrap) notesWrap.classList.toggle("hidden", !showNotes);
   if (notes && showNotes) notes.textContent = String(info.notes);
 
-  if (busy) setUpdateSub("Updating…");
+  if (upd.restarting) setUpdateSub("Restarting…");
+  else if (busy) setUpdateSub("Updating…");
   else if (upd.checking && !upd.silent) setUpdateSub("Checking…");
   else if (available) setUpdateSub(`${updVersionLabel(info.latest)} available`);
   else if (info) setUpdateSub("Up to date");
@@ -123,10 +115,23 @@ function syncTitlebarUpdate() {
   const pill = $("#btn-topbar-update");
   if (!pill) return;
   const info = upd.info;
-  const show = !!(info && info.available) && !updateBusy() && !upd.checking;
+  const restarting = upd.restarting;
+  const show = restarting
+    || (!!(info && info.available) && !updateBusy() && !upd.checking);
   const wasHidden = pill.classList.contains("hidden");
   pill.classList.toggle("hidden", !show);
   if (!show) return;
+  if (restarting) {
+    pill.classList.add("restarting");
+    pill.disabled = true;
+    const label = $("#topbar-update-label");
+    if (label) label.textContent = "Restart";
+    pill.title = "Update downloaded — restarting Nexi Launcher";
+    pill.setAttribute("aria-label", pill.title);
+    return;
+  }
+  pill.classList.remove("restarting");
+  pill.disabled = false;
   const version = updVersionLabel(info.latest);
   const label = $("#topbar-update-label");
   if (label) label.textContent = `Update ${version}`;
@@ -182,7 +187,7 @@ async function checkUpdates(silent = false) {
 }
 
 async function installUpdate() {
-  if (updateBusy()) return;
+  if (updateBusy() || upd.restarting) return;
   if (!upd.info) {
     await checkUpdates();
     if (!upd.info || !upd.info.available) return;
@@ -191,20 +196,6 @@ async function installUpdate() {
     setUpdateStatus("You are running the latest version.");
     return;
   }
-  if (!upd.confirm) {
-    upd.confirm = true;
-    if (upd.confirmTimer) window.clearTimeout(upd.confirmTimer);
-    upd.confirmTimer = window.setTimeout(() => {
-      upd.confirm = false;
-      upd.confirmTimer = null;
-      syncUpdate();
-    }, 10000);
-    setUpdateStatus(`Click Update again to download Nexi Launcher `
-      + `${updVersionLabel(upd.info.latest)} and restart the launcher.`);
-    syncUpdate();
-    return;
-  }
-  resetUpdateConfirm();
   upd.busy = true;
   setUpdateStatus(`Downloading Nexi Launcher `
     + `${updVersionLabel(upd.info.latest)}…`);
@@ -217,10 +208,13 @@ async function installUpdate() {
     upd.busy = false;
   }
   if (result && result.restarting) {
-    setUpdateStatus("Update downloaded. The launcher will close and restart.");
+    // Keep the button in a restart state until the window closes: a spinner
+    // plus "Restart" reads better than flashing back to "Update".
+    upd.restarting = true;
+    setUpdateStatus("Update downloaded. Restarting Nexi Launcher…");
     setUpdateProgress(1, 1);
     syncUpdate();
-    window.setTimeout(() => call("window_close"), 1400);
+    window.setTimeout(() => call("window_close"), 1600);
     return;
   }
   hideUpdateProgress();

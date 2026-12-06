@@ -22,14 +22,32 @@ const THEME_BRAND_ICONS = {
   custom: "star_icon_custom.svg",
 };
 const MODES = ["dark", "light"];
+const NAV_POSITIONS = ["top", "left"];
+const NAV_TAB_SCREENS = ["home", "profiles", "modpacks", "settings"];
+const BUILDS_POSITIONS = ["side", "profiles"];
 const DESIGNS = ["classic", "material"];
 const DESIGN_NAMES = { classic: "Classic look", material: "M3 Expressive" };
 const LANGUAGES = ["en", "ru"];
-const PET_OPTIONS = ["axi", "clawd"];
+const PET_OPTIONS = ["axi"];
 let activeTheme = "";
 let activeMode = "";
 let activeDesign = "";
 let activeLanguage = "";
+let activeNavPosition = "";
+let activeSideExpanded = null;
+let activeBuildsPosition = "";
+const SIDE_MIN_WIDTH = 46;
+const SIDE_MAX_WIDTH = 380;
+const SIDE_EXPAND_AT = 120;
+const SIDE_SNAP_CLOSED = 100;
+const SIDE_DEFAULT_WIDTH = 232;
+/* Dragging within this many pixels of the default width snaps to it, so the
+   handle "sticks" to the familiar size instead of passing it by. */
+const RESIZE_MAGNET = 14;
+const PANEL_RESIZE = {
+  mods: { layout: ".mods-layout", min: 240, max: 460, fallback: 300 },
+  loaders: { layout: ".loaders-layout", min: 260, max: 480, fallback: 340 },
+};
 
 function applyTheme(theme) {
   const next = THEMES.includes(theme) ? theme : "mint";
@@ -137,6 +155,297 @@ function applyDesign(design) {
   });
 }
 
+function applySideExpanded(expanded) {
+  const next = !!expanded;
+  if (next === activeSideExpanded) return;
+  activeSideExpanded = next;
+  document.body.classList.toggle("side-expanded", next);
+  const rail = $("#builds-rail");
+  if (rail) {
+    // The rail only becomes a labelled navigator when it lives inside the
+    // Profiles screen; the vertical sidebar keeps its square icon cards.
+    rail.classList.toggle(
+      "rail-wide",
+      document.body.classList.contains("builds-in-profiles"));
+  }
+  if (typeof hideProfileTip === "function") hideProfileTip();
+  if (typeof hideProfileMenu === "function") hideProfileMenu();
+  // Measure right after the class flips so the active pill is already in its
+  // new place on the first painted frame; the observer then follows the width
+  // animation frame by frame.
+  if (typeof syncRailSegments === "function") syncRailSegments();
+  requestAnimationFrame(() => {
+    if (typeof updateAllSegFills === "function") updateAllSegFills(true);
+    if (typeof updateAllSegHovers === "function") updateAllSegHovers();
+    if (typeof syncRailSegments === "function") syncRailSegments();
+  });
+}
+
+function sideWidthBounds() {
+  return {
+    min: SIDE_MIN_WIDTH,
+    max: Math.max(240, Math.min(SIDE_MAX_WIDTH,
+      Math.round(window.innerWidth * 0.45))),
+  };
+}
+
+function applySideWidth(width, options = {}) {
+  const side = $(".side");
+  if (!side) return SIDE_MIN_WIDTH;
+  const bounds = sideWidthBounds();
+  const raw = Math.round(Math.max(bounds.min,
+    Math.min(bounds.max, Number(width) || bounds.min)));
+  // Near the icon-only size the rail snaps shut instead of leaving a wide
+  // empty strip with no labels.
+  const value = raw < SIDE_SNAP_CLOSED ? bounds.min : raw;
+  side.style.setProperty("--side-width", `${value}px`);
+  side.style.width = `${value}px`;
+  // Labels only have room once the rail passes the icon column.
+  applySideExpanded(value >= SIDE_EXPAND_AT);
+  if (options.sync !== false && typeof syncRailSegments === "function") {
+    syncRailSegments();
+  }
+  return value;
+}
+
+async function changeSideWidth(width) {
+  const value = applySideWidth(width);
+  const result = await call("set_side_width", value);
+  if (!result || !result.ok) {
+    setStatus((result && result.error)
+      || "Could not save the panel size.", true);
+    if (result && result.state) applyState(result.state);
+    return;
+  }
+  if (result.state) applyState(result.state);
+}
+
+function applyPanelWidth(name, width) {
+  const config = PANEL_RESIZE[name];
+  if (!config) return 0;
+  const layout = document.querySelector(config.layout);
+  if (!layout) return 0;
+  const value = Math.round(Math.max(config.min,
+    Math.min(config.max, Number(width) || config.fallback)));
+  layout.style.setProperty("--panel-width", `${value}px`);
+  return value;
+}
+
+function readPanelWidth(name) {
+  const config = PANEL_RESIZE[name];
+  const layout = config && document.querySelector(config.layout);
+  if (!layout) return config ? config.fallback : 0;
+  const columns = getComputedStyle(layout).gridTemplateColumns.split(" ");
+  const value = parseFloat(columns[columns.length - 1]);
+  return Number.isFinite(value) ? value : config.fallback;
+}
+
+function panelStorageKey(name) {
+  return `nexi.panelWidth.${name}`;
+}
+
+function loadPanelWidth(name) {
+  const config = PANEL_RESIZE[name];
+  if (!config) return;
+  let stored = 0;
+  try {
+    stored = Number(window.localStorage.getItem(panelStorageKey(name)));
+  } catch (_) {
+    stored = 0;
+  }
+  applyPanelWidth(name, stored > 0 ? stored : config.fallback);
+}
+
+function savePanelWidth(name, width) {
+  try {
+    window.localStorage.setItem(panelStorageKey(name), String(width));
+  } catch (_) {
+    /* Private mode or a full quota: the width simply is not remembered. */
+  }
+}
+
+/* A pointer (or arrow-key) drag on one edge. The callback decides what the
+   number means: a sidebar width, a grid column width, and so on. */
+function bindResizeHandle(handle, options) {
+  if (!handle) return;
+  // A handle on the right edge of a panel grows it when dragged right; a
+  // handle on the left edge of a right-hand panel grows it when dragged left.
+  const direction = options.invert ? -1 : 1;
+  let drag = null;
+  const clamp = (value) => Math.round(Math.max(options.min(),
+    Math.min(options.max(), value)));
+  const magnet = (value) => {
+    if (!options.defaultWidth) return value;
+    const target = options.defaultWidth();
+    return Math.abs(value - target) <= RESIZE_MAGNET ? target : value;
+  };
+  handle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    drag = { x: event.clientX, width: options.read() };
+    handle.setPointerCapture(event.pointerId);
+    handle.classList.add("active");
+    document.body.classList.add("is-resizing");
+    if (options.bodyClass) document.body.classList.add(options.bodyClass);
+  });
+  handle.addEventListener("pointermove", (event) => {
+    if (!drag) return;
+    options.write(clamp(magnet(
+      drag.width + direction * (event.clientX - drag.x))), false);
+  });
+  const finish = (event) => {
+    if (!drag) return;
+    drag = null;
+    try {
+      handle.releasePointerCapture(event.pointerId);
+    } catch (_) {
+      /* The pointer may already be gone. */
+    }
+    handle.classList.remove("active");
+    document.body.classList.remove("is-resizing");
+    if (options.bodyClass) document.body.classList.remove(options.bodyClass);
+    options.write(clamp(options.read()), true);
+  };
+  handle.addEventListener("pointerup", finish);
+  handle.addEventListener("pointercancel", finish);
+  handle.addEventListener("keydown", (event) => {
+    let value = options.read();
+    if (event.key === "ArrowLeft") value -= 16 * direction;
+    else if (event.key === "ArrowRight") value += 16 * direction;
+    else if (event.key === "Home") value = options.min();
+    else if (event.key === "End") value = options.max();
+    else return;
+    event.preventDefault();
+    options.write(clamp(value), true);
+  });
+  handle.addEventListener("dblclick", () => {
+    options.write(clamp(options.defaultWidth
+      ? options.defaultWidth() : options.read()), true);
+  });
+}
+
+function initSideResize() {
+  const handle = $("#side-resizer");
+  const side = $(".side");
+  if (!handle || !side) return;
+  bindResizeHandle(handle, {
+    bodyClass: "side-resizing",
+    min: () => SIDE_MIN_WIDTH,
+    max: () => sideWidthBounds().max,
+    defaultWidth: () => SIDE_DEFAULT_WIDTH,
+    read: () => side.getBoundingClientRect().width || SIDE_MIN_WIDTH,
+    write: (width, persist) => {
+      const value = applySideWidth(width);
+      if (persist) changeSideWidth(value);
+    },
+  });
+}
+
+function initPanelResizers() {
+  document.querySelectorAll("[data-panel-resize]").forEach((handle) => {
+    const name = handle.dataset.panelResize;
+    const config = PANEL_RESIZE[name];
+    if (!config) return;
+    loadPanelWidth(name);
+    bindResizeHandle(handle, {
+      // The handle sits on the panel's left edge, so dragging left must
+      // widen it instead of narrowing it.
+      invert: true,
+      min: () => config.min,
+      max: () => config.max,
+      defaultWidth: () => config.fallback,
+      read: () => readPanelWidth(name),
+      write: (width, persist) => {
+        const value = applyPanelWidth(name, width);
+        if (persist) savePanelWidth(name, value);
+      },
+    });
+  });
+}
+
+/* Builds stay in the left rail by default. "profiles" moves the whole builds
+   rail into the Profiles tab, leaving the sidebar for navigation only. */
+function applyBuildsPosition(position) {
+  const next = BUILDS_POSITIONS.includes(position) ? position : "side";
+  if (next === activeBuildsPosition) return;
+  activeBuildsPosition = next;
+  const rail = $("#builds-rail");
+  const side = $(".side");
+  const sideFoot = $("#side-foot");
+  const layout = $("#screen-profiles .profiles-layout");
+  const inProfiles = next === "profiles";
+  document.body.classList.toggle("builds-in-profiles", inProfiles);
+  if (rail) {
+    rail.classList.toggle("rail-wide", inProfiles);
+    if (inProfiles && layout) {
+      layout.insertBefore(rail, layout.firstChild);
+    } else if (side) {
+      side.insertBefore(rail, sideFoot || null);
+    }
+  }
+  if (typeof hideProfileTip === "function") hideProfileTip();
+  if (typeof hideProfileMenu === "function") hideProfileMenu();
+  if (typeof syncRailSegments === "function") syncRailSegments();
+  requestAnimationFrame(() => {
+    if (typeof updateAllSegFills === "function") updateAllSegFills(true);
+    if (typeof updateAllSegHovers === "function") updateAllSegHovers();
+    if (typeof syncRailSegments === "function") syncRailSegments();
+  });
+}
+
+/* Main tabs sit in the top bar by default. "left" moves them into the builds
+   rail, above the profile list, and pins the account/profile buttons to the
+   bottom of that rail. */
+function applyNavPosition(position) {
+  const next = NAV_POSITIONS.includes(position) ? position : "top";
+  if (next === activeNavPosition) return;
+  activeNavPosition = next;
+  const tabs = $("#tabs");
+  const sideNav = $("#side-nav");
+  const sideFoot = $("#side-foot");
+  if (!tabs || !sideNav || !sideFoot) return;
+  const mainTabs = NAV_TAB_SCREENS.map(
+    (name) => document.querySelector(`.tab[data-screen="${name}"]`))
+    .filter(Boolean);
+  const skinTab = $(".tab.skin-tab");
+  const siteTab = $("#btn-site-profile");
+  document.body.classList.toggle("nav-left", next === "left");
+  if (next === "left") {
+    for (const tab of mainTabs) {
+      // Settings stays in the top bar, right next to the search field, even
+      // when the other sections move into the side rail.
+      if (tab.dataset.screen === "settings") continue;
+      const label = tab.querySelector(":scope > span:not([class])");
+      const text = (label ? label.textContent : "").trim();
+      if (text) {
+        tab.title = text;
+        tab.setAttribute("aria-label", text);
+      }
+      sideNav.appendChild(tab);
+    }
+    // Account avatar is the very last item in the rail.
+    if (siteTab) sideFoot.appendChild(siteTab);
+    if (skinTab) sideFoot.appendChild(skinTab);
+  } else {
+    for (const tab of mainTabs) {
+      tab.removeAttribute("title");
+      tab.removeAttribute("aria-label");
+      tabs.appendChild(tab);
+    }
+    if (skinTab) tabs.appendChild(skinTab);
+    if (siteTab) tabs.appendChild(siteTab);
+  }
+  // The active pill jumps with its tab; measure both bars right away so the
+  // old bar does not keep a stray fill for a frame.
+  if (typeof updateAllSegFills === "function") updateAllSegFills(true);
+  if (typeof syncRailSegments === "function") syncRailSegments();
+  requestAnimationFrame(() => {
+    if (typeof updateAllSegFills === "function") updateAllSegFills(true);
+    if (typeof updateAllSegHovers === "function") updateAllSegHovers();
+    if (typeof syncRailSegments === "function") syncRailSegments();
+  });
+}
+
 function applyLanguage(language) {
   const next = LANGUAGES.includes(language) ? language : "en";
   if (next === activeLanguage) return;
@@ -153,14 +462,32 @@ function applyState(next) {
   applyTheme(S.theme);
   applyMode(S.color_mode);
   applyDesign(S.design);
+  applyNavPosition(S.nav_position);
+  // While the rail edge is being dragged, a state poll must not fight the
+  // pointer for the width.
+  if (!document.body.classList.contains("side-resizing")) {
+    const savedWidth = Number(S.side_width);
+    applySideWidth(Number.isFinite(savedWidth) && savedWidth > 0
+      ? savedWidth
+      : (S.side_expanded ? SIDE_DEFAULT_WIDTH : SIDE_MIN_WIDTH),
+    { sync: false });
+  }
+  applyBuildsPosition(S.builds_position);
   applyLanguage(S.language);
+  if (typeof applyCustomPets === "function") applyCustomPets(S.custom_pets);
   if (typeof applyPet === "function") applyPet(S.pet);
+  if (typeof syncSideAccount === "function") syncSideAccount();
   if (editSlug && (!S.instance || S.instance.slug !== editSlug)) {
     resetCreateMode();
   }
   renderProfiles();
   renderTabs();
   updateScreenHeads();
+  // The Versions pane belongs to the selected build; rebuild it when the
+  // selection changes (for example after a restore or a build card click).
+  if (detail.pane === "versions" && typeof loadBuildVersions === "function") {
+    loadBuildVersions(true);
+  }
   // Only rebuild Settings DOM when the Settings screen is active, otherwise
   // the signature-caching inside fillSettings will skip redundant work later.
   if (screen === "settings") fillSettings();
@@ -302,7 +629,7 @@ function setScreen(name) {
 }
 
 function renderTabs() {
-  $$("#tabs .tab").forEach((tab) => {
+  $$(".tab[data-screen]").forEach((tab) => {
     const name = tab.dataset.screen;
     tab.classList.toggle("active", name === screen);
     // Every tab stays reachable; screens explain what is missing themselves.
@@ -311,6 +638,7 @@ function renderTabs() {
   const siteTab = $("#btn-site-profile");
   if (siteTab) siteTab.classList.toggle("active", screen === "site");
   updateSegFill($("#tabs"));
+  updateSegFill($("#side-nav"));
 }
 
 /* Warm every tab once so the first visit never pays for layout and

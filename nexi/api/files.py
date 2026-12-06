@@ -77,10 +77,81 @@ class FilesApi:
             self._files_undo_stack = stack
         return stack
 
+    def _files_redo(self):
+        stack = getattr(self, "_files_redo_stack", None)
+        if stack is None:
+            stack = []
+            self._files_redo_stack = stack
+        return stack
+
     def _files_push_undo(self, entry):
+        """Record a completed change.
+
+        ``entry`` holds two steps: ``undo`` is applied by Undo, ``redo`` by
+        Redo. A new change always drops the redo history, like a text editor.
+        """
         stack = self._files_undo()
         stack.append(entry)
         del stack[:-MAX_UNDO]
+        self._files_redo().clear()
+
+    def _files_apply(self, root, step):
+        """Apply one recorded step. Returns an error string, or None."""
+        kind = step.get("kind")
+        if kind == "write":
+            target, _ = self._files_target(root, step.get("path"))
+            if target is None:
+                return "That path is not valid."
+            data = step.get("bytes")
+            if data is None:
+                if target.exists() and target.is_file():
+                    target.unlink()
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            return None
+        if kind == "rename":
+            source, _ = self._files_target(root, step.get("from"))
+            destination, _ = self._files_target(root, step.get("to"))
+            if source is None or destination is None:
+                return "That path is not valid."
+            if not source.exists():
+                return "The renamed item no longer exists."
+            if destination.exists():
+                return "Cannot restore the name: it is already taken."
+            source.rename(destination)
+            return None
+        if kind == "mkdir":
+            target, _ = self._files_target(root, step.get("path"))
+            if target is None:
+                return "That path is not valid."
+            if step.get("create"):
+                target.mkdir(parents=True, exist_ok=False)
+            else:
+                if not target.is_dir():
+                    return "The folder no longer exists."
+                try:
+                    target.rmdir()
+                except OSError:
+                    return "The folder is not empty, so it was kept."
+            return None
+        if kind == "delete":
+            target, _ = self._files_target(root, step.get("path"))
+            trash = Path(step.get("trash", ""))
+            if target is None or not target.exists():
+                return "The item no longer exists."
+            trash.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(target), str(trash))
+            return None
+        if kind == "restore":
+            target, _ = self._files_target(root, step.get("path"))
+            trash = Path(step.get("trash", ""))
+            if target is None or not trash.exists():
+                return "The deleted item is no longer available."
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(trash), str(target))
+            return None
+        return "Unknown history step."
 
     @staticmethod
     def _files_purge_trash(days=7):
@@ -104,9 +175,12 @@ class FilesApi:
 
     def _files_undo_info(self):
         stack = self._files_undo()
+        redo = self._files_redo()
         return {
             "count": len(stack),
             "label": str(stack[-1].get("label", "")) if stack else "",
+            "redo_count": len(redo),
+            "redo_label": str(redo[-1].get("label", "")) if redo else "",
         }
 
     # -- listing -----------------------------------------------------------
@@ -240,10 +314,9 @@ class FilesApi:
         except OSError as exc:
             return {"ok": False, "error": str(exc)}
         self._files_push_undo({
-            "kind": "write",
-            "path": rel,
-            "bytes": old_bytes,
             "label": f"edit {target.name}",
+            "undo": {"kind": "write", "path": rel, "bytes": old_bytes},
+            "redo": {"kind": "write", "path": rel, "bytes": data},
         })
         return {"ok": True, "path": rel, "size": len(data)}
 
@@ -274,10 +347,9 @@ class FilesApi:
             return {"ok": False, "error": str(exc)}
         new_rel = destination.relative_to(root).as_posix()
         self._files_push_undo({
-            "kind": "rename",
-            "from": new_rel,
-            "to": rel,
             "label": f"rename {name}",
+            "undo": {"kind": "rename", "from": new_rel, "to": rel},
+            "redo": {"kind": "rename", "from": rel, "to": new_rel},
         })
         return {"ok": True, "path": new_rel}
 
@@ -309,10 +381,9 @@ class FilesApi:
         except OSError as exc:
             return {"ok": False, "error": str(exc)}
         self._files_push_undo({
-            "kind": "delete",
-            "path": rel,
-            "trash": str(destination),
             "label": f"delete {target.name}",
+            "undo": {"kind": "restore", "path": rel, "trash": str(destination)},
+            "redo": {"kind": "delete", "path": rel, "trash": str(destination)},
         })
         return {"ok": True, "path": rel}
 
@@ -541,9 +612,9 @@ class FilesApi:
             return {"ok": False, "error": str(exc)}
         new_rel = target.relative_to(root).as_posix()
         self._files_push_undo({
-            "kind": "mkdir",
-            "path": new_rel,
             "label": f"create {name}",
+            "undo": {"kind": "mkdir", "path": new_rel, "create": False},
+            "redo": {"kind": "mkdir", "path": new_rel, "create": True},
         })
         return {"ok": True, "path": new_rel}
 
@@ -574,10 +645,9 @@ class FilesApi:
             return {"ok": False, "error": str(exc)}
         new_rel = target.relative_to(root).as_posix()
         self._files_push_undo({
-            "kind": "write",
-            "path": new_rel,
-            "text": None,
             "label": f"create {name}",
+            "undo": {"kind": "write", "path": new_rel, "bytes": None},
+            "redo": {"kind": "write", "path": new_rel, "bytes": b""},
         })
         return {"ok": True, "path": new_rel}
 
@@ -633,11 +703,9 @@ class FilesApi:
             return {"ok": False, "error": f"Could not write the file: {exc}"}
         new_rel = target.relative_to(root).as_posix()
         self._files_push_undo({
-            "kind": "write",
-            "path": new_rel,
-            "bytes": None,
-            "text": None,
             "label": f"add {target.name}",
+            "undo": {"kind": "write", "path": new_rel, "bytes": None},
+            "redo": {"kind": "write", "path": new_rel, "bytes": raw},
         })
         return {"ok": True, "path": new_rel, "name": target.name,
                 "size": len(raw)}
@@ -652,56 +720,41 @@ class FilesApi:
         if not stack:
             return {"ok": False, "error": "Nothing to undo."}
         entry = stack[-1]
-        kind = entry.get("kind")
         try:
-            if kind == "write":
-                target, _ = self._files_target(root, entry.get("path"))
-                if target is None:
-                    return {"ok": False, "error": "That path is not valid."}
-                old_bytes = entry.get("bytes")
-                if old_bytes is None and entry.get("text") is not None:
-                    old_bytes = str(entry["text"]).encode("utf-8")
-                if old_bytes is None:
-                    if target.exists() and target.is_file():
-                        target.unlink()
-                else:
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(old_bytes)
-            elif kind == "rename":
-                current, _ = self._files_target(root, entry.get("from"))
-                original, _ = self._files_target(root, entry.get("to"))
-                if current is None or original is None or not current.exists():
-                    return {"ok": False,
-                            "error": "The renamed item no longer exists."}
-                if original.exists():
-                    return {"ok": False,
-                            "error": "Cannot undo: the original name is taken."}
-                current.rename(original)
-            elif kind == "mkdir":
-                target, _ = self._files_target(root, entry.get("path"))
-                if target is None or not target.is_dir():
-                    return {"ok": False,
-                            "error": "The created folder no longer exists."}
-                try:
-                    target.rmdir()
-                except OSError:
-                    return {"ok": False,
-                            "error": "The folder is not empty, so it was kept."}
-            elif kind == "delete":
-                target, _ = self._files_target(root, entry.get("path"))
-                trashed = Path(entry.get("trash", ""))
-                if target is None or not trashed.exists():
-                    return {"ok": False,
-                            "error": "The deleted item is no longer available."}
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(trashed), str(target))
-            else:
-                return {"ok": False, "error": "Unknown undo step."}
+            error = self._files_apply(root, entry.get("undo") or {})
         except OSError as exc:
             return {"ok": False, "error": str(exc)}
+        if error:
+            return {"ok": False, "error": error}
         stack.pop()
+        redo = self._files_redo()
+        redo.append(entry)
+        del redo[:-MAX_UNDO]
         return {"ok": True,
-                "message": f"Undone: {entry.get('label', 'change')}."}
+                "message": f"Undone: {entry.get('label', 'change')}.",
+                "undo": self._files_undo_info()}
+
+    def profile_file_redo(self):
+        root = self._files_root()
+        if root is None:
+            return {"ok": False, "error": "Select a profile first."}
+        stack = self._files_redo()
+        if not stack:
+            return {"ok": False, "error": "Nothing to redo."}
+        entry = stack[-1]
+        try:
+            error = self._files_apply(root, entry.get("redo") or {})
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
+        if error:
+            return {"ok": False, "error": error}
+        stack.pop()
+        undo = self._files_undo()
+        undo.append(entry)
+        del undo[:-MAX_UNDO]
+        return {"ok": True,
+                "message": f"Redone: {entry.get('label', 'change')}.",
+                "undo": self._files_undo_info()}
 
     # -- system ------------------------------------------------------------
 

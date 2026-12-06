@@ -871,7 +871,7 @@ class CreateApi:
             shutil.rmtree(folder, ignore_errors=True)
 
     def import_modpack(self, path, version_id=None, loader_key=None,
-                       loader_version=None, icon_url=None):
+                       loader_version=None, icon_url=None, modpack=None):
         """Create a profile from a Modrinth .mrpack or a zipped pack."""
         source = Path(str(path or "").strip().strip('"'))
         if not source.is_file():
@@ -1111,6 +1111,8 @@ class CreateApi:
                 created["version"] = version
                 if icon_file:
                     created["icon"] = icon_file
+                if isinstance(modpack, dict) and modpack.get("project_id"):
+                    created["modpack"] = dict(modpack)
                 write_instance(created["_root"], created)
                 self.refresh_instances(select=created["_slug"])
                 self._save()

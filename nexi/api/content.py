@@ -386,7 +386,16 @@ class ContentApi:
             with tempfile.TemporaryDirectory(prefix="launcher-pack-") as tmp:
                 target = Path(tmp) / name
                 download_file(file["url"], target)
-                return self.import_modpack(str(target), icon_url=icon_url)
+                meta = {
+                    "source": source,
+                    "project_id": project,
+                    "version_id": str(version.get("id") or ""),
+                    "version_number": str(version.get("version_number") or ""),
+                    "name": str(version.get("name") or project),
+                    "icon_url": icon_url,
+                }
+                return self.import_modpack(str(target), icon_url=icon_url,
+                                           modpack=meta)
         except Exception as exc:
             message = f"Could not install the modpack: {exc}"
             self._status("mods", message, error=True)

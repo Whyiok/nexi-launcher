@@ -296,32 +296,45 @@ function renderProfiles() {
         img.src = inst.icon;
         img.addEventListener("error", () => {
           img.remove();
-          if (!card.querySelector(".profile-card-letter")) {
-            card.appendChild(elem("span", "profile-card-letter",
-                                 profileLetter(inst.name)));
+          if (!card.querySelector(".profile-default-icon")) {
+            card.insertBefore(defaultBuildIcon(), card.firstChild);
           }
         });
         card.appendChild(img);
       } else {
-        card.appendChild(elem("span", "profile-card-letter",
-                             profileLetter(inst.name)));
+        card.appendChild(defaultBuildIcon());
       }
+      // Hidden while the rail is narrow; the expanded rail shows the build
+      // name and loader/version instead of only the icon.
+      const body = elem("span", "profile-card-body");
+      body.appendChild(elem("span", "profile-card-name", inst.name));
+      body.appendChild(elem("span", "profile-card-meta",
+                            `${loader} · ${inst.base}`));
+      card.appendChild(body);
       card.addEventListener("click", () => selectInstance(inst.slug));
       card.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         hideProfileTip();
         showProfileMenu(event.clientX, event.clientY, inst.slug);
       });
-      card.addEventListener("mouseenter", () => showProfileTip(card, inst.name));
+      card.addEventListener("mouseenter", () => {
+        if (!card.closest(".rail-wide")
+            && !document.body.classList.contains("side-expanded")) {
+          showProfileTip(card, inst.name);
+        }
+      });
       card.addEventListener("mouseleave", hideProfileTip);
-      card.addEventListener("focus", () => showProfileTip(card, inst.name));
+      card.addEventListener("focus", () => {
+        if (!card.closest(".rail-wide")
+            && !document.body.classList.contains("side-expanded")) {
+          showProfileTip(card, inst.name);
+        }
+      });
       card.addEventListener("blur", hideProfileTip);
       list.appendChild(card);
     }
   }
   paintProfileSelection(S.selected);
-  $("#profiles-count").textContent = S.instances.length
-    ? `${S.instances.length} total` : "empty";
 
   const has = !!S.instance;
   $("#profile-empty").classList.toggle("hidden", has);
@@ -602,6 +615,12 @@ function setDetailPane(name) {
   if (name === "settings" && typeof loadSharedCard === "function") {
     setTimeout(() => loadSharedCard(), 200);
   }
+  if (name === "settings" && typeof loadModpackBlock === "function") {
+    setTimeout(() => loadModpackBlock(), 120);
+  }
+  if (name === "servers" && typeof loadServers === "function") {
+    loadServers(true);
+  }
   if (name === "logs") setTimeout(() => openGameLogs(), 200);
   else stopGameLogsTimer();
   if (name === "files" && typeof openFilesPane === "function") {
@@ -612,6 +631,9 @@ function setDetailPane(name) {
     setTimeout(() => pollShots(), 200);
   } else {
     stopShotsTimer();
+  }
+  if (name === "versions" && typeof loadBuildVersions === "function") {
+    loadBuildVersions(true);
   }
   // Defer API call until after the pane transition finishes (200ms).
   if (!detail.contents) setTimeout(() => loadProfileContents(), 200);
@@ -979,6 +1001,8 @@ function renderDetailPanes() {
   } else if (!counts.worlds) {
     worldsList.appendChild(paneEmpty(
       "No worlds yet. Start the game to create one."));
+  } else if (typeof renderWorldRows === "function") {
+    renderWorldRows(worldsList, data.worlds);
   } else {
     for (const world of data.worlds) {
       const row = elem("button", "pane-row");
@@ -996,6 +1020,8 @@ function renderDetailPanes() {
   }
 
   renderShots();
+
+  if (typeof renderServerPane === "function") renderServerPane();
 
   $("#btn-pane-clear-icon").disabled = !S.instance || !S.instance.icon;
   const browseMods = $("#btn-pane-browse-mods");
@@ -1020,6 +1046,11 @@ function renderPackPane(kind, listId, subId, data, loading, emptyText) {
   }
   if (!entries.length) {
     list.appendChild(paneEmpty(emptyText));
+    return;
+  }
+  if ((kind === "resourcepacks" || kind === "shaderpacks")
+      && typeof renderPackManager === "function") {
+    renderPackManager(kind, list, entries, data);
     return;
   }
   for (const entry of entries) {
@@ -1066,6 +1097,9 @@ async function uninstallPaneMod(mod) {
     return;
   }
   setStatus(result.message || "Mod removed.");
+  showNotice(mod.title || mod.filename, {
+    title: contentNoticeTitle("mod", "removed"),
+  });
   // Keep the open pane exactly where it was: remove just this row locally
   // instead of re-reading the folder (that reset the scroll and flashed the
   // empty "reading the profile folder" placeholders).
@@ -1295,6 +1329,10 @@ async function installProblemDeps(problem) {
                               S.instance.loader || "any", slug);
     if (!S.instance || conflictSlug() !== slug) return;
     setStatus(result.message || result.error || "Done.", !result.ok);
+    if (result.ok) {
+      showNotice((mod && mod.title) || filename,
+        { title: "Dependencies installed" });
+    }
   } finally {
     conflictCheck.busy = false;
   }
@@ -1337,6 +1375,9 @@ async function updatePaneMods() {
   const result = await call("mods_update_all", S.instance.loader,
                             S.instance.slug || "");
   setStatus(result.message || result.error || "Done.", !result.ok);
+  if (result.ok && !result.failed) {
+    showNotice(result.message || "Done.", { title: "Mods updated" });
+  }
   await refreshState();
   if (result.ok) await loadProfileContents(true);
 }
@@ -1398,6 +1439,7 @@ async function updatePaneMod(mod) {
                             S.instance.slug || "");
   setStatus(result.message || result.error || "Done.", !result.ok);
   if (!result.ok) return;
+  showNotice(mod.title || mod.filename, { title: "Mod updated" });
   await refreshState();
   await loadProfileContents(true);
   await refreshModUpdates(S.instance.slug || "");
@@ -1508,6 +1550,8 @@ async function applyModVersion(mod, version) {
     }
     modVersionStatus(result.message || "Version changed.");
     setStatus(result.message || "Mod version changed.");
+    showNotice(mod.title || mod.filename || versionLabel(version),
+      { title: "Mod updated" });
     closeModVersions();
     await refreshState();
     await loadProfileContents(true);

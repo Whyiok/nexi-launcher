@@ -10,6 +10,7 @@ let logsTab = "launcher";
 let settingsSignature = "";
 let backgroundSignature = "";
 let themeSignature = "";
+let petOptionsSignature = "";
 
 function setSettingsTab(name, instant = false) {
   const bar = $("#settings-tabs");
@@ -251,15 +252,76 @@ function fillTheme() {
     button.setAttribute("aria-checked",
                         button.dataset.langOption === language ? "true" : "false");
   });
-  const pet = PET_OPTIONS.includes(S.pet) ? S.pet : "axi";
-  $$("#pet-seg [data-pet-option]").forEach((button) => {
-    const on = button.dataset.petOption === pet;
+  const navPosition = NAV_POSITIONS.includes(S.nav_position)
+    ? S.nav_position : "top";
+  $$("#nav-seg [data-nav-option]").forEach((button) => {
+    const on = button.dataset.navOption === navPosition;
     button.classList.toggle("on", on);
     button.setAttribute("aria-checked", on ? "true" : "false");
   });
+  const buildsPosition = BUILDS_POSITIONS.includes(S.builds_position)
+    ? S.builds_position : "side";
+  $$("#builds-seg [data-builds-option]").forEach((button) => {
+    const on = button.dataset.buildsOption === buildsPosition;
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-checked", on ? "true" : "false");
+  });
+  renderPetOptions();
   updateSegFill($("#mode-seg"));
   updateSegFill($("#lang-seg"));
-  updateSegFill($("#pet-seg"));
+  updateSegFill($("#nav-seg"));
+  updateSegFill($("#builds-seg"));
+}
+
+/* Rebuild the companion chooser: the built-in pet, every custom picture the
+   user added, and the Add button that stays at the end. */
+function renderPetOptions() {
+  const seg = $("#pet-seg");
+  if (!seg) return;
+  const signature = JSON.stringify({
+    pets: customPets.map((pet) => [pet.id, pet.name, pet.url]),
+    active: S.pet,
+  });
+  if (signature === petOptionsSignature) return;
+  petOptionsSignature = signature;
+  const add = $("#btn-add-pet");
+  seg.querySelectorAll("[data-pet-option]").forEach((button) => button.remove());
+  const options = [{ id: "axi", name: PETS.axi.label, url: PETS.axi.idle }]
+    .concat(customPets.map((pet) => ({
+      id: pet.id, name: pet.name || "Companion", url: pet.url,
+      custom: true,
+    })));
+  for (const option of options) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.petOption = option.id;
+    button.setAttribute("role", "radio");
+    if (option.custom) button.classList.add("pet-option-btn");
+    const img = document.createElement("img");
+    img.className = "seg-thumb";
+    img.src = option.url;
+    img.alt = "";
+    button.appendChild(img);
+    button.appendChild(document.createTextNode(option.name));
+    if (option.custom) {
+      const remove = document.createElement("span");
+      remove.className = "pet-remove";
+      remove.dataset.petRemove = option.id;
+      remove.title = "Remove";
+      remove.setAttribute("role", "button");
+      remove.setAttribute("aria-label", "Remove");
+      remove.appendChild(document.createTextNode("\u00d7"));
+      button.appendChild(remove);
+    }
+    seg.insertBefore(button, add || null);
+  }
+  const active = petKnown(S.pet) ? S.pet : "axi";
+  seg.querySelectorAll("[data-pet-option]").forEach((button) => {
+    const on = button.dataset.petOption === active;
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-checked", on ? "true" : "false");
+  });
+  updateSegFill(seg);
 }
 
 function accountAvatar(account) {
@@ -298,9 +360,27 @@ function accountAvatar(account) {
   return avatar;
 }
 
+let railAccountKey = "";
+
 function renderSkinTab(account) {
   const holder = $("#skin-tab-head");
+  const nameNode = $("#side-account-name");
+  const metaNode = $("#side-account-meta");
+  const name = account ? account.name : "Account";
+  let meta = "Not signed in";
+  if (account) {
+    if (account.type === "microsoft") meta = "Microsoft";
+    else if (account.type === "ely") meta = "Ely.by";
+    else meta = "Offline";
+  }
+  if (nameNode && nameNode.textContent !== name) nameNode.textContent = name;
+  if (metaNode && metaNode.textContent !== meta) metaNode.textContent = meta;
   if (!holder) return;
+  const key = account
+    ? [account.id || "", account.type || "", name, account.uuid || ""].join("|")
+    : "";
+  if (key === railAccountKey) return;
+  railAccountKey = key;
   holder.replaceChildren();
   if (!account) {
     holder.textContent = "?";
@@ -387,11 +467,37 @@ function setAccountMethod(method) {
   fillAccount();
 }
 
+function activeGameAccount() {
+  const accounts = (S.accounts || []).filter(
+    (account) => account.type !== "nexi");
+  const instanceAccount = S.instance && S.instance.account;
+  return accounts.find((account) => account.active)
+    || accounts.find((account) => account.id === S.active_account)
+    || (instanceAccount
+      ? accounts.find((account) => account.id === instanceAccount) : null)
+    || null;
+}
+
+/* Keep the rail's account button in sync with every state refresh, not only
+   when the Settings screen happens to be rebuilt. */
+function syncSideAccount() {
+  const account = activeGameAccount();
+  if (account) {
+    renderSkinTab(account);
+    return;
+  }
+  if (S.player && S.player !== "Player") {
+    renderSkinTab({ name: S.player, type: S.account || "offline" });
+    return;
+  }
+  renderSkinTab(null);
+}
+
 function fillAccount() {
   const ms = S.ms || {};
   const accounts = S.accounts || [];
   const gameAccounts = accounts.filter((account) => account.type !== "nexi");
-  const activeAccount = gameAccounts.find((account) => account.active) || null;
+  const activeAccount = activeGameAccount();
   const provider = activeAccount ? activeAccount.type : "offline";
   const hasMicrosoft = gameAccounts
     .some((account) => account.type === "microsoft");
@@ -705,6 +811,36 @@ async function changeMode(mode) {
   setStatus(`Colour mode: ${mode === "light" ? "Light" : "Dark"}.`);
 }
 
+async function changeNavPosition(position) {
+  if (!NAV_POSITIONS.includes(position)) return;
+  applyNavPosition(position);
+  const result = await call("set_nav_position", position);
+  if (!result || !result.ok) {
+    setStatus((result && result.error)
+      || "Could not save the tab position.", true);
+    if (result && result.state) applyState(result.state);
+    return;
+  }
+  if (result.state) applyState(result.state);
+  setStatus(`Main tabs: ${position === "left" ? "Left" : "Top"}.`);
+}
+
+async function changeBuildsPosition(position) {
+  if (!BUILDS_POSITIONS.includes(position)) return;
+  applyBuildsPosition(position);
+  const result = await call("set_builds_position", position);
+  if (!result || !result.ok) {
+    setStatus((result && result.error)
+      || "Could not save the builds panel.", true);
+    if (result && result.state) applyState(result.state);
+    return;
+  }
+  if (result.state) applyState(result.state);
+  setStatus(position === "profiles"
+    ? "Builds moved into the Profiles tab."
+    : "Builds are back in the sidebar.");
+}
+
 async function changeLanguage(language) {
   if (!LANGUAGES.includes(language)) return;
   applyLanguage(language);
@@ -720,7 +856,7 @@ async function changeLanguage(language) {
 }
 
 async function changePet(kind) {
-  if (!PET_OPTIONS.includes(kind)) return;
+  if (!petKnown(kind)) return;
   applyPet(kind);
   const result = await call("set_pet", kind);
   if (!result || !result.ok) {
@@ -730,7 +866,20 @@ async function changePet(kind) {
     return;
   }
   if (result.state) applyState(result.state);
-  setStatus(`Companion: ${(PETS[kind] && PETS[kind].label) || kind}.`);
+  const art = petArt(kind);
+  setStatus(`Companion: ${art.label || art.name || kind}.`);
+}
+
+async function addPet() {
+  const result = await call("pet_pick");
+  if (!result || !result.ok) {
+    if (result && result.cancelled) return;
+    setStatus((result && result.error)
+      || "Could not add the companion.", true);
+    return;
+  }
+  if (result.state) applyState(result.state);
+  setStatus("Companion added.");
 }
 
 async function pickBackground() {

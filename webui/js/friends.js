@@ -44,8 +44,8 @@ function renderHomeView() {
   });
   const eyebrow = $("#friends-eyebrow");
   if (eyebrow) {
-    eyebrow.textContent = homePanelView === "clans" ? "CLANS"
-      : (homePanelView === "shared" ? "SHARED BUILDS" : "FRIENDS");
+    eyebrow.textContent = homePanelView === "clans" ? "Clans"
+      : (homePanelView === "shared" ? "Shared builds" : "Friends");
   }
   const clans = $("#clans-view");
   if (clans) clans.classList.toggle("hidden", homePanelView !== "clans");
