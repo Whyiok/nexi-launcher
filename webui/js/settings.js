@@ -2,7 +2,7 @@
 
 /* ------------------------------------------------------ settings sections */
 
-let settingsTab = "game";
+let settingsTab = "account";
 /* The Logs section keeps its own small rail for each log source. */
 let logsTab = "launcher";
 
@@ -17,8 +17,11 @@ function setSettingsTab(name, instant = false) {
   if (!bar) return;
   const tabs = [...bar.querySelectorAll(":scope > [data-settings-tab]")];
   const names = tabs.map((tab) => tab.dataset.settingsTab);
-  const target = names.includes(name) ? name : (names[0] || "game");
+  const target = names.includes(name) ? name : (names[0] || "account");
   settingsTab = target;
+  if (screen === "settings" && typeof renderTabs === "function") {
+    renderTabs();
+  }
   for (const tab of tabs) {
     const on = tab.dataset.settingsTab === target;
     tab.classList.toggle("on", on);
@@ -29,10 +32,23 @@ function setSettingsTab(name, instant = false) {
     pane.classList.toggle("active", pane.dataset.settingsPane === target);
   });
   updateSegFill(bar, instant);
+  // The skin editor has its own pane: it only animates and loads while that
+  // pane is on screen.
+  if (typeof stopSkinView === "function"
+      && (screen !== "settings" || target !== "skin")) {
+    stopSkinView();
+  }
+  if (screen === "settings" && target === "account"
+      && typeof fillAccount === "function") fillAccount();
+  if (screen === "settings" && target === "skin"
+      && typeof loadSkin === "function") loadSkin();
   // Fills inside the pane could not be measured while it was hidden, so
-  // re-measure every segmented control once the new pane is on screen.
+  // re-measure every segmented control once the new pane is on screen. The
+  // settings rail is skipped: it was measured above and must keep sliding.
   requestAnimationFrame(() => {
-    if (typeof updateAllSegFills === "function") updateAllSegFills(true);
+    if (typeof updateAllSegFills === "function") {
+      updateAllSegFills(true, "#settings-tabs");
+    }
   });
   // Logs only tail while their own section is on screen.
   if (typeof stopLogsTimer === "function" && target !== "logs") {
@@ -41,12 +57,6 @@ function setSettingsTab(name, instant = false) {
   if (screen === "settings" && target === "logs"
       && typeof openLogs === "function") {
     openLogs();
-  }
-  // The DPI bypass card lives in its own Bypass tab; load its status the first
-  // time that tab is opened.
-  if (screen === "settings" && target === "bypass"
-      && typeof openZapret === "function" && !zap.status) {
-    openZapret();
   }
 }
 
@@ -144,11 +154,10 @@ function fillSettings() {
 
   fillAccount();
   fillTheme();
+  fillAppearanceOptions();
   fillBackground();
   fillGameDefaults();
-  fillZapret();
   if (typeof fillUpdate === "function") fillUpdate();
-  if (typeof renderMirrorMode === "function") renderMirrorMode();
   if (typeof renderNetworkSettings === "function") renderNetworkSettings();
 }
 
@@ -232,7 +241,13 @@ function fillTheme() {
       }
     }
   }
+}
 
+/* Appearance choices that can change without touching the theme. They have to
+   run on every state update: the theme cache above used to return early and
+   left the sliding fill on the previous option after switching Tab position,
+   Builds panel, design or colour mode. */
+function fillAppearanceOptions() {
   const design = DESIGNS.includes(S.design) ? S.design : "classic";
   $$("#design-grid [data-design-option]").forEach((button) => {
     const on = button.dataset.designOption === design;
@@ -252,8 +267,14 @@ function fillTheme() {
     button.setAttribute("aria-checked",
                         button.dataset.langOption === language ? "true" : "false");
   });
+  const snow = S.snow !== false ? "on" : "off";
+  $$("#winter-seg [data-winter-option]").forEach((button) => {
+    const on = button.dataset.winterOption === snow;
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-checked", on ? "true" : "false");
+  });
   const navPosition = NAV_POSITIONS.includes(S.nav_position)
-    ? S.nav_position : "top";
+    ? S.nav_position : "left";
   $$("#nav-seg [data-nav-option]").forEach((button) => {
     const on = button.dataset.navOption === navPosition;
     button.classList.toggle("on", on);
@@ -269,6 +290,7 @@ function fillTheme() {
   renderPetOptions();
   updateSegFill($("#mode-seg"));
   updateSegFill($("#lang-seg"));
+  updateSegFill($("#winter-seg"));
   updateSegFill($("#nav-seg"));
   updateSegFill($("#builds-seg"));
 }
@@ -338,22 +360,6 @@ function accountAvatar(account) {
       avatar.textContent = (account.name || "?").slice(0, 1);
     });
     avatar.appendChild(img);
-  } else if (account.type === "ely" && account.name) {
-    const url = "https://skinsystem.ely.by/skins/"
-      + encodeURIComponent(account.name) + ".png";
-    avatar.textContent = account.name.slice(0, 1);
-    const probe = new Image();
-    probe.addEventListener("load", () => {
-      if (!avatar.isConnected) return;
-      const head = document.createElement("div");
-      head.className = "skin-head";
-      head.style.backgroundImage = `url("${url}")`;
-      head.style.backgroundPosition =
-        `${(64 / (7 * probe.naturalWidth)) * 100}% ` +
-        `${(64 / (7 * probe.naturalHeight)) * 100}%`;
-      avatar.replaceChildren(head);
-    });
-    probe.src = url;
   } else {
     avatar.textContent = (account.name || "?").slice(0, 1);
   }
@@ -369,9 +375,7 @@ function renderSkinTab(account) {
   const name = account ? account.name : "Account";
   let meta = "Not signed in";
   if (account) {
-    if (account.type === "microsoft") meta = "Microsoft";
-    else if (account.type === "ely") meta = "Ely.by";
-    else meta = "Offline";
+    meta = account.type === "microsoft" ? "Microsoft" : "Account";
   }
   if (nameNode && nameNode.textContent !== name) nameNode.textContent = name;
   if (metaNode && metaNode.textContent !== meta) metaNode.textContent = meta;
@@ -423,9 +427,7 @@ function renderAccountList(accounts) {
         + (account.handle ? ` · ${account.handle}` : "")
         + (mcName ? ` · MC: ${mcName}` : "");
     } else {
-      hint.textContent = account.type === "microsoft"
-        ? "Microsoft account"
-        : account.type === "ely" ? "Ely.by account" : "Offline account";
+      hint.textContent = "Microsoft account";
     }
     text.append(name, hint);
     row.appendChild(text);
@@ -453,20 +455,6 @@ function renderAccountList(accounts) {
   }
 }
 
-function setAccountMethod(method) {
-  if (!["microsoft", "offline"].includes(method)) return;
-  const hasMicrosoft = (S.accounts || [])
-    .some((account) => account.type === "microsoft");
-  if (method === "offline" && (!hasMicrosoft || S.offline_enabled === false)) {
-    setStatus(S.offline_enabled === false
-      ? "Offline accounts are disabled in this build."
-      : "Sign in with Microsoft before adding an offline account.", true);
-    method = "microsoft";
-  }
-  accountMethod = method;
-  fillAccount();
-}
-
 function activeGameAccount() {
   const accounts = (S.accounts || []).filter(
     (account) => account.type !== "nexi");
@@ -486,26 +474,15 @@ function syncSideAccount() {
     renderSkinTab(account);
     return;
   }
-  if (S.player && S.player !== "Player") {
-    renderSkinTab({ name: S.player, type: S.account || "offline" });
-    return;
-  }
   renderSkinTab(null);
 }
 
 function fillAccount() {
-  const ms = S.ms || {};
   const accounts = S.accounts || [];
-  const gameAccounts = accounts.filter((account) => account.type !== "nexi");
   const activeAccount = activeGameAccount();
-  const provider = activeAccount ? activeAccount.type : "offline";
-  const hasMicrosoft = gameAccounts
-    .some((account) => account.type === "microsoft");
-  const offlineAllowed = S.offline_enabled !== false && hasMicrosoft;
 
   $("#account-status").textContent =
-    provider === "microsoft" ? "microsoft"
-      : provider === "ely" ? "ely.by" : "offline";
+    activeAccount ? "microsoft" : "signed out";
 
   renderAccountList(accounts);
   renderSkinTab(activeAccount);
@@ -513,101 +490,11 @@ function fillAccount() {
   // The Nexi card and the site profile button belong to the site module.
   if (typeof fillNexiAccount === "function") fillNexiAccount(accounts);
 
-  // Offline accounts are only offered after a Microsoft sign-in, and never in
-  // review builds where the feature is disabled outright.
-  if (accountMethod === "offline" && !offlineAllowed) accountMethod = "microsoft";
-
   $("#account-signed-out").classList.toggle("hidden", msFlow.active);
-  $("#ms-code").classList.toggle("hidden", !msFlow.active);
-  for (const method of ["microsoft", "offline"]) {
-    $("#panel-" + method).classList.toggle(
-      "hidden", method !== accountMethod);
-    $("#btn-method-" + method).classList.toggle(
-      "on", accountMethod === method);
-  }
-  const offlineBtn = $("#btn-method-offline");
-  if (offlineBtn) offlineBtn.classList.toggle("hidden", !offlineAllowed);
-  const offlineLocked = $("#offline-locked");
-  if (offlineLocked) {
-    offlineLocked.classList.toggle(
-      "hidden", S.offline_enabled === false || hasMicrosoft);
-  }
-  updateSegFill($("#account-methods"));
+  const wait = $("#ms-wait");
+  if (wait) wait.classList.toggle("hidden", !msFlow.active);
 }
 
-
-async function elyLogin() {
-  const username = $("#ely-username").value.trim();
-  const password = $("#ely-password").value;
-  const totp = $("#ely-totp").value.trim();
-  if (!username || !password) {
-    setStatus("Enter your Ely.by e-mail/username and password.", true);
-    return;
-  }
-  const button = $("#btn-ely-login");
-  button.disabled = true;
-  setStatus("Signing in to Ely.by…");
-  const result = await call("ely_login", username, password, totp);
-  button.disabled = false;
-  if (!result || !result.ok) {
-    if (result && result.two_factor) {
-      $("#ely-totp-field").classList.remove("hidden");
-      $("#ely-totp").focus();
-    }
-    setStatus((result && result.error) || "Ely.by sign-in failed.", true);
-    return;
-  }
-  $("#ely-password").value = "";
-  $("#ely-totp").value = "";
-  $("#ely-totp-field").classList.add("hidden");
-  if (result.state) applyState(result.state);
-  setStatus(`Signed in to Ely.by as ${result.name}.`);
-}
-
-async function elyBrowserLogin() {
-  if (elyFlow.active) return;
-  const result = await call("ely_browser_login");
-  if (!result || !result.ok) {
-    setStatus((result && result.error)
-      || "Could not start Ely.by browser sign-in.", true);
-    return;
-  }
-  elyFlow.active = true;
-  fillAccount();
-  setStatus("Waiting for Ely.by sign-in in the browser…");
-}
-
-async function elyCancel() {
-  await call("ely_cancel_login");
-  elyFlow.active = false;
-  fillAccount();
-  setStatus("Ely.by browser sign-in cancelled.");
-}
-
-async function saveElyOauth() {
-  const clientId = $("#ely-oauth-client-id").value.trim();
-  const clientSecret = $("#ely-oauth-client-secret").value.trim();
-  const redirect = $("#ely-oauth-redirect").value.trim();
-  if (!clientId) {
-    setStatus("Enter the Ely.by OAuth Client ID.", true);
-    return;
-  }
-  const button = $("#btn-save-ely-oauth");
-  button.disabled = true;
-  const result = await call("set_ely_oauth", clientId, clientSecret, redirect);
-  button.disabled = false;
-  if (!result || !result.ok) {
-    setStatus((result && result.error)
-      || "Could not save the OAuth settings.", true);
-    return;
-  }
-  $("#ely-oauth-client-secret").value = "";
-  if (result.state) applyState(result.state);
-  const configured = !!(S.ely && S.ely.oauth && S.ely.oauth.configured);
-  setStatus(configured
-    ? "Browser sign-in is ready. Press “Sign in with browser”."
-    : "Saved. Add the Ely.by Client ID before browser sign-in works.");
-}
 
 async function selectAccount(accountId) {
   const result = await call("account_select", accountId);
@@ -811,9 +698,26 @@ async function changeMode(mode) {
   setStatus(`Colour mode: ${mode === "light" ? "Light" : "Dark"}.`);
 }
 
+async function changeWinter(enabled) {
+  S.snow = !!enabled;
+  applyWinter(S.snow);
+  fillAppearanceOptions();
+  const result = await call("set_snow", S.snow);
+  if (!result || !result.ok) {
+    setStatus((result && result.error)
+      || "Could not save the snowfall.", true);
+    if (result && result.state) applyState(result.state);
+    return;
+  }
+  if (result.state) applyState(result.state);
+  setStatus(S.snow ? "Snowfall: on." : "Snowfall: off.");
+}
+
 async function changeNavPosition(position) {
   if (!NAV_POSITIONS.includes(position)) return;
+  S.nav_position = position;
   applyNavPosition(position);
+  fillAppearanceOptions();
   const result = await call("set_nav_position", position);
   if (!result || !result.ok) {
     setStatus((result && result.error)
@@ -827,7 +731,9 @@ async function changeNavPosition(position) {
 
 async function changeBuildsPosition(position) {
   if (!BUILDS_POSITIONS.includes(position)) return;
+  S.builds_position = position;
   applyBuildsPosition(position);
+  fillAppearanceOptions();
   const result = await call("set_builds_position", position);
   if (!result || !result.ok) {
     setStatus((result && result.error)
@@ -955,7 +861,6 @@ async function removeAccount(accountId) {
     return;
   }
   msFlow.active = false;
-  elyFlow.active = false;
   if (account && account.type === "nexi") {
     nexiFlow.active = false;
     nexiFlow.login = "";
@@ -969,63 +874,32 @@ async function removeAccount(accountId) {
   setStatus(account ? `Removed ${account.name}.` : "Account removed.");
 }
 
-async function addOfflineAccount() {
-  const input = $("#player-name");
-  const name = input.value.trim();
-  if (!name) {
-    setStatus("Type an offline player name first.", true);
-    input.focus();
-    return;
-  }
-  const result = await call("account_add_offline", name);
-  if (!result || !result.ok) {
-    setStatus((result && result.error) || "Could not add the account.",
-      true);
-    return;
-  }
-  input.value = "";
-  if (result.state) applyState(result.state);
-  setStatus(`Offline account “${result.name}” is active.`);
-}
-
-async function saveMsClientId(verbose = true) {
-  const value = $("#ms-client-id").value.trim();
-  const result = await call("set_ms_client_id", value);
-  if (!result.ok) {
-    setStatus(result.error || "Could not save the Client ID.", true);
-    return false;
-  }
-  if (result.state) applyState(result.state);
-  if (verbose) {
-    setStatus(value ? "Client ID saved." : "Client ID cleared.");
-  }
-  return true;
-}
-
-function showMsCode(code, uri) {
+/* The browser flow has no code to type: the launcher opens the Microsoft page
+   itself and waits for the loopback redirect. */
+function showMsBrowser(uri) {
   msFlow.active = true;
-  accountMethod = "microsoft";
-  $("#ms-code-value").textContent = code || "…";
-  $("#ms-code-hint").textContent =
-    `Enter this code at ${uri || "microsoft.com/link"} — the browser ` +
-    "should open by itself; you can also open the page on any device.";
-  fillAccount();
-  if (code && navigator.clipboard) {
-    navigator.clipboard.writeText(code).catch(() => {});
+  const hint = $("#ms-wait-hint");
+  if (hint) {
+    hint.textContent = "Finish signing in in the browser window that just " +
+      "opened. If it did not open, visit ";
+    const link = document.createElement("a");
+    link.href = uri || "https://login.live.com/";
+    link.textContent = "this page";
+    link.target = "_blank";
+    link.rel = "noopener";
+    hint.append(link, ".");
   }
+  fillAccount();
 }
 
 async function msLogin() {
-  const typed = $("#ms-client-id").value.trim();
-  if (typed !== ((S.ms && S.ms.client_id) || "")) {
-    if (!(await saveMsClientId(false))) return;
-  }
   const result = await call("ms_login");
-  if (!result.ok) {
-    setStatus(result.error || "Could not start Microsoft sign-in.", true);
+  if (!result || !result.ok) {
+    setStatus((result && result.error)
+      || "Could not start Microsoft sign-in.", true);
     return;
   }
-  showMsCode(result.user_code, result.verification_uri);
+  showMsBrowser(result.verification_uri);
   setStatus("Waiting for Microsoft sign-in…");
 }
 

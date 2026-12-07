@@ -346,13 +346,6 @@ function bind() {
       if (row) homePlayServer(row.dataset.slug, row.dataset.server);
     });
   }
-  const serversToggle = $("#home-servers-toggle");
-  if (serversToggle) {
-    serversToggle.addEventListener("click", () => {
-      homeServersExpanded = !homeServersExpanded;
-      renderHomeServers();
-    });
-  }
   $("#home-worlds").addEventListener("click", (event) => {
     // The map button opens the viewer; the world row starts the game.
     if (event.target.closest(".home-world-map")) return;
@@ -377,10 +370,6 @@ function bind() {
     if (typeof resizeHomePanorama === "function") resizeHomePanorama();
   });
 
-  $("#player-name").addEventListener("keydown", (event) => {
-    if (event.key === "Enter") addOfflineAccount();
-  });
-  $("#btn-add-offline").addEventListener("click", addOfflineAccount);
   $("#account-list").addEventListener("click", (event) => {
     const use = event.target.closest("button[data-account-use]");
     if (use) {
@@ -418,6 +407,10 @@ function bind() {
   $("#lang-seg").addEventListener("click", (event) => {
     const option = event.target.closest("[data-lang-option]");
     if (option) changeLanguage(option.dataset.langOption);
+  });
+  $("#winter-seg").addEventListener("click", (event) => {
+    const option = event.target.closest("[data-winter-option]");
+    if (option) changeWinter(option.dataset.winterOption === "on");
   });
   $("#nav-seg").addEventListener("click", (event) => {
     const option = event.target.closest("[data-nav-option]");
@@ -499,7 +492,8 @@ function bind() {
     if (tab) setDetailPane(tab.dataset.pane);
   });
   $("#btn-pane-update-all").addEventListener("click", updatePaneMods);
-  $("#btn-pane-conflicts").addEventListener("click", checkModConflicts);
+  $("#btn-pane-conflicts").addEventListener("click",
+    () => checkModConflicts({ manual: true }));
   $("#btn-pane-browse-mods").addEventListener("click", () => openBrowser("mod"));
   $("#btn-pane-browse-rp").addEventListener("click",
     () => openBrowser("resourcepack"));
@@ -592,10 +586,6 @@ function bind() {
 
   $("#btn-ms-login").addEventListener("click", msLogin);
   $("#btn-ms-cancel").addEventListener("click", msCancel);
-  $("#account-methods").addEventListener("click", (event) => {
-    const button = event.target.closest("button[data-method]");
-    if (button) setAccountMethod(button.dataset.method);
-  });
   // Sign-in with the Nexi site, the site profile, friends and shared builds
   // are wired by the site module; the flag there turns all of it on or off.
   initSiteModule();
@@ -738,8 +728,7 @@ function bind() {
   $("#btn-create-icon").addEventListener("click", pickCreateIcon);
   $("#btn-create-banner").addEventListener("click", pickCreateBanner);
 
-  bindZapret();
-  bindMirror();
+
   if (typeof bindCrashScreen === "function") bindCrashScreen();
   if (typeof bindFiles === "function") bindFiles();
   bindModpackDrop();
@@ -780,10 +769,6 @@ function bind() {
 
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
-    if (typeof mirrorPrompt !== "undefined" && mirrorPrompt.open) {
-      closeMirrorPrompt();
-      return;
-    }
     if (screen !== "profiles") setScreen("profiles");
   });
 

@@ -70,19 +70,19 @@ const CONTENT_KINDS = {
 let S = {
   instances: [], selected: "", instance: null,
   player: "", ram: 2, default_ram: 2, java: "", nexi: {},
-  accounts: [], active_account: "", account: "offline", paths: {},
+  accounts: [], active_account: "", account: "", paths: {},
   busy: "", launching: false, launching_slugs: [], game_running: false,
   game_instance: "", running: [], theme: "mint",
   design: "classic",
   color_mode: "dark", language: "en", pet: "axi", version: "",
+  snow: true,
+  onboarded: false, legal_accepted: false,
 };
 let screen = "home";
 let booted = false;
 
 const msFlow = { active: false };
-const elyFlow = { active: false };
 const nexiFlow = { active: false, login: "", email: "" };
-let accountMethod = "microsoft";
 
 const versions = {
   loaded: false, loading: false, all: [], installed: new Set(),
@@ -431,9 +431,10 @@ function screenStatus(name, text, error = false) {
    handler can use them even very early in page load. */
 const toastHistory = new Map();
 
-function toastMessage(value) {
+function toastMessage(value, limit = 600) {
   const text = String(value == null ? "" : value).replace(/\r/g, "").trim();
-  return text.length > 600 ? `${text.slice(0, 597)}…` : text;
+  if (text.length <= limit) return text;
+  return `${text.slice(0, Math.max(0, limit - 3))}…`;
 }
 
 function toastIcon(id, cls) {
@@ -459,7 +460,7 @@ function dismissToast(node) {
 }
 
 function showErrorToast(message, title = "Error") {
-  const text = toastMessage(message);
+  const text = toastMessage(message, 8000);
   const stack = document.getElementById("toast-stack");
   if (!text || !stack) return;
   const now = Date.now();
@@ -482,6 +483,17 @@ function showErrorToast(message, title = "Error") {
   line.className = "toast-text";
   line.textContent = text;
   body.append(heading, line);
+
+  // Long errors are clipped to a few calm lines; the full text is one click
+  // away instead of living in a cramped scroll box.
+  const more = document.createElement("button");
+  more.className = "toast-more";
+  more.type = "button";
+  more.textContent = "Show full";
+  more.hidden = true;
+  more.setAttribute("aria-expanded", "false");
+  body.appendChild(more);
+
   const close = document.createElement("button");
   close.className = "toast-close";
   close.type = "button";
@@ -492,13 +504,34 @@ function showErrorToast(message, title = "Error") {
   node.append(toastIcon("i-alert", "toast-icon"), body, close);
   stack.appendChild(node);
   // The stack is intentionally small: the oldest cards go first.
-  while (stack.children.length > 4) stack.firstElementChild.remove();
+  while (stack.children.length > 3) stack.firstElementChild.remove();
 
-  let timer = window.setTimeout(() => dismissToast(node), 9000);
+  requestAnimationFrame(() => {
+    const clipped = line.scrollHeight - line.clientHeight > 1;
+    if (clipped || text.length > 180) more.hidden = false;
+  });
+
+  let timer = 0;
+  const arm = (ms) => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => dismissToast(node), ms);
+  };
+  arm(9000);
   node.addEventListener("pointerenter", () => window.clearTimeout(timer));
   node.addEventListener("pointerleave", () => {
     window.clearTimeout(timer);
-    timer = window.setTimeout(() => dismissToast(node), 2500);
+    if (!node.classList.contains("expanded")) arm(2500);
+  });
+
+  more.addEventListener("click", () => {
+    const expanded = node.classList.toggle("expanded");
+    more.textContent = expanded ? "Show less" : "Show full";
+    more.setAttribute("aria-expanded", expanded ? "true" : "false");
+    if (expanded) {
+      window.clearTimeout(timer);
+    } else {
+      arm(4000);
+    }
   });
 }
 
@@ -727,10 +760,11 @@ function setSeg(selector, value) {
 /* ------------------------------------------- sliding active fill for tabs */
 
 const FILL_CONTAINERS = [
-  "#tabs", "#side-nav", "#detail-tabs", "#account-methods",
+  "#tabs", "#side-nav", "#detail-tabs",
   "#skin-seg",
   "#kind-seg", "#source-seg", "#loader-seg", "#mods-seg", "#loaders-seg",
-  "#mode-seg", "#lang-seg", "#nav-seg", "#builds-seg", "#pet-seg",
+  "#mode-seg", "#lang-seg", "#winter-seg", "#nav-seg", "#builds-seg",
+  "#pet-seg",
   "#settings-tabs", "#logs-tabs",
   "#welcome-mode", "#welcome-design",
 ];
@@ -761,6 +795,8 @@ function updateSegFill(container, instant = false) {
   }
   const snap = instant || !fill.classList.contains("animate")
     || fill.classList.contains("off");
+  // A snapped fill arrives instantly, so its label must not wait either.
+  container.classList.toggle("seg-snap", snap);
   fill.classList.remove("off");
   if (snap) fill.classList.add("instant");
   fill.style.width = `${active.offsetWidth}px`;
@@ -777,8 +813,11 @@ function updateSegFill(container, instant = false) {
   }
 }
 
-function updateAllSegFills(instant = false) {
+function updateAllSegFills(instant = false, skip = null) {
   for (const selector of FILL_CONTAINERS) {
+    // Hidden panes need an instant re-measure, but the rail that was just
+    // clicked has to keep its slide: snapping it would cancel the transition.
+    if (skip && selector === skip) continue;
     updateSegFill($(selector), instant);
   }
 }

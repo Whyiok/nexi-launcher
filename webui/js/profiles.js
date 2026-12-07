@@ -29,8 +29,13 @@ let menuSlug = "";
    the installed files did not change. */
 const paneUpdates = { slug: "", signature: "", map: {}, checked: false,
                       busy: false };
-/* Latest conflict report for the Mods pane, plus the profile it belongs to. */
-const conflictCheck = { slug: "", result: null, busy: false };
+/* Latest conflict report for the Mods pane, plus the profile it belongs to.
+   `signature` lets an automatic check skip work when the jars did not change,
+   `visible` keeps the report hidden while the button still shows its state,
+   `pending` remembers a check requested while another one was running. */
+const conflictCheck = { slug: "", result: null, busy: false, signature: "",
+                        visible: false, timer: 0, pending: false,
+                        ignoredOpen: false };
 const modPicker = { mod: null, open: false, busy: false };
 
 /* Switching builds is optimistic: the rail highlights the clicked card right
@@ -407,6 +412,16 @@ function fillDetail(inst, options = {}) {
     detail.loading = false;
     detail.pane = "mods";
     shots.key = "";
+    conflictCheck.slug = "";
+    conflictCheck.result = null;
+    conflictCheck.signature = "";
+    conflictCheck.visible = false;
+    conflictCheck.pending = false;
+    conflictCheck.ignoredOpen = false;
+    if (conflictCheck.timer) {
+      window.clearTimeout(conflictCheck.timer);
+      conflictCheck.timer = 0;
+    }
   }
   syncDetailTabs();
   fillVersionEditor();
@@ -418,7 +433,7 @@ function fillDetail(inst, options = {}) {
 }
 
 const ACCOUNT_KINDS = {
-  microsoft: "Microsoft", ely: "Ely.by", offline: "Offline", nexi: "Nexi",
+  microsoft: "Microsoft", nexi: "Nexi",
 };
 
 /* The account select in Profile settings: one entry per account plus the
@@ -608,9 +623,12 @@ function setDetailPane(name) {
   detail.pane = name;
   syncDetailTabs();
   // Segmented controls inside the pane were hidden before this switch, so
-  // their fills have to be measured again now.
+  // their fills have to be measured again now. The pane rail itself keeps its
+  // slide instead of snapping to the clicked item.
   requestAnimationFrame(() => {
-    if (typeof updateAllSegFills === "function") updateAllSegFills(true);
+    if (typeof updateAllSegFills === "function") {
+      updateAllSegFills(true, "#detail-tabs");
+    }
   });
   if (name === "settings" && typeof loadSharedCard === "function") {
     setTimeout(() => loadSharedCard(), 200);
@@ -635,6 +653,7 @@ function setDetailPane(name) {
   if (name === "versions" && typeof loadBuildVersions === "function") {
     loadBuildVersions(true);
   }
+  if (name === "mods") scheduleConflictCheck();
   // Defer API call until after the pane transition finishes (200ms).
   if (!detail.contents) setTimeout(() => loadProfileContents(), 200);
 }
@@ -663,10 +682,12 @@ async function loadProfileContents(force = false) {
     renderDetailPanes();
     resolveModIcons(slug);
     resolvePackIcons(slug);
+    scheduleConflictCheck();
     // Still refresh in background
   } else if (!force && detail.contents && detail.slug === slug) {
     renderDetailPanes();
     refreshModUpdates(slug);
+    scheduleConflictCheck();
     return;
   }
   
@@ -689,6 +710,7 @@ async function loadProfileContents(force = false) {
   }
   renderDetailPanes();
   refreshModUpdates(slug);
+  scheduleConflictCheck();
 }
 
 function paneEmpty(text) {
@@ -912,6 +934,20 @@ function paintModRow(mod) {
   syncModsSub();
 }
 
+/* Compact icon action for a pane row: the icon alone, with its name shown
+   underneath on hover (the same label the file toolbar uses). */
+function rowActionButton(icon, title, onClick, danger = false) {
+  const button = elem("button", "btn ghost pane-icon-btn quick files-tool row-act"
+    + (danger ? " danger" : ""));
+  button.type = "button";
+  button.title = title;
+  button.setAttribute("aria-label", title);
+  button.appendChild(iconNode(icon));
+  button.appendChild(elem("span", "files-tool-label", title));
+  button.addEventListener("click", onClick);
+  return button;
+}
+
 function renderDetailPanes() {
   const data = detail.contents;
   const counts = (data && data.counts) || {};
@@ -927,6 +963,7 @@ function renderDetailPanes() {
   modsList.replaceChildren();
   syncModsSub();
   renderConflictReport();
+  syncConflictButton();
   if (loading) {
     modsList.appendChild(paneEmpty("Reading the profile folder…"));
   } else if (!counts.mods) {
@@ -947,22 +984,21 @@ function renderDetailPanes() {
       row.appendChild(text);
       const actions = elem("div", "pane-row-actions");
       if (update && update.update_available && mod.enabled !== false) {
-        const updateButton = elem("button", "btn primary sm pane-row-update",
-                                  "Update");
-        updateButton.type = "button";
+        const updateTitle = update.latest_version
+          ? `Update to ${update.latest_version}` : "Update this mod";
+        const updateButton = rowActionButton("i-refresh", updateTitle,
+          () => updatePaneMod(mod));
+        updateButton.classList.add("pane-row-update");
         updateButton.disabled = !!mods.busy;
-        updateButton.addEventListener("click", () => updatePaneMod(mod));
         actions.appendChild(updateButton);
       }
-      const change = elem("button", "btn ghost sm", "Change");
-      change.type = "button";
+      const change = rowActionButton("i-edit", "Choose version",
+        () => openModVersions(mod));
       change.disabled = !!mods.busy;
-      change.addEventListener("click", () => openModVersions(mod));
       actions.appendChild(change);
-      const button = elem("button", "btn danger sm", "Uninstall");
-      button.type = "button";
+      const button = rowActionButton("i-trash", "Uninstall",
+        () => uninstallPaneMod(mod), true);
       button.disabled = !!mods.busy;
-      button.addEventListener("click", () => uninstallPaneMod(mod));
       actions.appendChild(button);
       const toggle = elem("button",
         "mod-switch" + (mod.enabled === false ? "" : " on"));
@@ -1144,17 +1180,84 @@ async function togglePaneMod(mod) {
   }
   if (mod.filename !== oldName || mod.enabled !== enabled) paintModRow(mod);
   setStatus(result.message || "Done.");
+  scheduleConflictCheck();
 }
 
 function conflictSlug() {
   return S.instance ? String(S.instance.slug || "") : "";
 }
 
+function conflictSignature() {
+  const mods = (detail.contents && detail.contents.mods) || [];
+  return mods.map((mod) => [
+    mod.filename, mod.enabled !== false ? 1 : 0, mod.size, mod.mtime,
+    mod.mod_id, mod.loader, (mod.minecraft || []).join(","),
+  ].join(":")).join("|");
+}
+
+function conflictProblems() {
+  if (!conflictCheck.result || conflictCheck.slug !== conflictSlug()) {
+    return [];
+  }
+  return conflictCheck.result.problems || [];
+}
+
+/* Keep the toolbar button in sync with the latest report: red with a count
+   when something is wrong, neutral when the profile is clean. */
+function syncConflictButton() {
+  const button = $("#btn-pane-conflicts");
+  if (!button) return;
+  const problems = conflictProblems();
+  const count = problems.length;
+  const errors = problems.filter((problem) =>
+    problem.severity === "error").length;
+  const clean = !conflictCheck.busy && !!conflictCheck.result
+    && conflictCheck.slug === conflictSlug() && count === 0;
+  button.classList.toggle("danger", count > 0);
+  button.classList.toggle("ghost", count === 0 && !clean);
+  button.classList.toggle("clean", clean);
+  button.classList.toggle("checking", !!conflictCheck.busy);
+  const use = button.querySelector("use");
+  if (use) use.setAttribute("href", clean ? "#i-check" : "#i-alert");
+  const badge = $("#btn-pane-conflicts-count");
+  if (badge) {
+    badge.textContent = String(count);
+    badge.classList.toggle("hidden", count === 0);
+    badge.classList.toggle("error", errors > 0);
+    badge.classList.toggle("warn", count > 0 && errors === 0);
+  }
+}
+
+/* Repaint only the conflict surfaces: the toolbar button and the report box.
+   The mods list itself is deliberately left alone — rebuilding it in the
+   middle of a background scan made the pane flash and dropped the scroll
+   position. */
+function refreshConflictView() {
+  syncConflictButton();
+  renderConflictReport();
+}
+
+function scheduleConflictCheck(delay = 180) {
+  if (!S.instance || !detail.contents) return;
+  if (conflictCheck.timer) window.clearTimeout(conflictCheck.timer);
+  conflictCheck.timer = window.setTimeout(() => {
+    conflictCheck.timer = 0;
+    if (conflictCheck.busy) {
+      // A scan is already running. Run once more when it settles, so a mod
+      // switched off mid-scan still ends up with a fresh report.
+      conflictCheck.pending = true;
+      return;
+    }
+    checkModConflicts();
+  }, delay);
+}
+
 function renderConflictReport() {
   const box = $("#pane-conflicts");
   if (!box) return;
   const result = conflictCheck.result;
-  if (!result || conflictCheck.slug !== conflictSlug()) {
+  if (!result || conflictCheck.slug !== conflictSlug()
+      || !conflictCheck.visible) {
     box.classList.add("hidden");
     box.replaceChildren();
     return;
@@ -1162,6 +1265,7 @@ function renderConflictReport() {
   box.classList.remove("hidden");
   box.replaceChildren();
   const problems = result.problems || [];
+  const ignored = result.ignored || [];
   const checked = Number(result.checked) || 0;
   const head = elem("div", "conflict-head " + (problems.length ? "bad" : "ok"));
   const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -1177,7 +1281,7 @@ function renderConflictReport() {
   const headActions = elem("div", "pane-row-actions");
   const fixable = problems.some((problem) =>
     problem.disable && problem.disable.length
-    && ["duplicate", "loader", "version"].includes(problem.kind));
+    && ["duplicate", "loader"].includes(problem.kind));
   if (fixable) {
     const fix = elem("button", "btn primary sm", "Fix duplicates & loaders");
     fix.type = "button";
@@ -1185,45 +1289,80 @@ function renderConflictReport() {
     fix.addEventListener("click", () => fixAllConflicts());
     headActions.appendChild(fix);
   }
-  const close = elem("button", "btn ghost sm", "Hide");
+  if (ignored.length) {
+    const toggle = elem("button",
+      "btn ghost sm conflict-ignored-toggle"
+      + (conflictCheck.ignoredOpen ? " on" : ""),
+      `Ignored (${ignored.length})`);
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded",
+                        conflictCheck.ignoredOpen ? "true" : "false");
+    toggle.title = "Show or hide ignored conflicts";
+    toggle.addEventListener("click", () => {
+      conflictCheck.ignoredOpen = !conflictCheck.ignoredOpen;
+      renderConflictReport();
+    });
+    headActions.appendChild(toggle);
+  }
+  const close = elem("button",
+    "btn ghost pane-icon-btn quick files-tool conflict-collapse");
   close.type = "button";
+  close.title = "Hide";
+  close.setAttribute("aria-label", "Hide");
+  close.appendChild(iconNode("i-chev"));
+  close.appendChild(elem("span", "files-tool-label", "Hide"));
   close.addEventListener("click", () => {
-    conflictCheck.result = null;
-    renderDetailPanes();
+    conflictCheck.visible = false;
+    renderConflictReport();
   });
   headActions.appendChild(close);
   head.appendChild(headActions);
   box.appendChild(head);
 
-  for (const problem of problems) {
+  const paintCard = (problem, muted) => {
     const card = elem("div", "conflict-card"
-      + (problem.severity === "warning" ? " warning" : ""));
+      + (problem.severity === "warning" ? " warning" : "")
+      + (muted ? " ignored" : ""));
     const cardHead = elem("div", "conflict-card-head");
     cardHead.appendChild(elem("span", "conflict-card-title", problem.title));
     const cardActions = elem("div", "pane-row-actions");
     const locked = conflictCheck.busy || !!mods.busy;
-    if (problem.kind === "dependency") {
-      const deps = elem("button", "btn primary sm", "Install dependencies");
-      deps.type = "button";
-      deps.disabled = locked;
-      deps.addEventListener("click", () => installProblemDeps(problem));
-      cardActions.appendChild(deps);
-    } else if (problem.kind === "loader" || problem.kind === "version") {
-      const change = elem("button", "btn primary sm", "Change version");
-      change.type = "button";
-      change.disabled = locked;
-      change.addEventListener("click", () => changeProblemVersion(problem));
-      cardActions.appendChild(change);
-    }
-    if (problem.disable && problem.disable.length) {
-      const label = problem.kind === "duplicate"
-        ? "Disable copies"
-        : problem.kind === "dependency" ? "Disable mod" : "Disable";
-      const button = elem("button", "btn ghost sm", label);
-      button.type = "button";
-      button.disabled = locked;
-      button.addEventListener("click", () => fixConflictProblem(problem));
-      cardActions.appendChild(button);
+    if (muted) {
+      const restore = elem("button", "btn ghost sm", "Restore");
+      restore.type = "button";
+      restore.disabled = locked;
+      restore.addEventListener("click", () => ignoreProblem(problem, false));
+      cardActions.appendChild(restore);
+    } else {
+      if (problem.kind === "dependency") {
+        const deps = elem("button", "btn primary sm", "Install dependencies");
+        deps.type = "button";
+        deps.disabled = locked;
+        deps.addEventListener("click", () => installProblemDeps(problem));
+        cardActions.appendChild(deps);
+      } else if (problem.kind === "loader" || problem.kind === "version") {
+        const change = elem("button", "btn primary sm", "Change version");
+        change.type = "button";
+        change.disabled = locked;
+        change.addEventListener("click", () => changeProblemVersion(problem));
+        cardActions.appendChild(change);
+      }
+      if (problem.disable && problem.disable.length) {
+        const label = problem.kind === "duplicate"
+          ? "Disable copies"
+          : problem.kind === "dependency" ? "Disable mod" : "Disable";
+        const button = elem("button", "btn ghost sm", label);
+        button.type = "button";
+        button.disabled = locked;
+        button.addEventListener("click", () => fixConflictProblem(problem));
+        cardActions.appendChild(button);
+      }
+      const ignore = elem("button", "btn ghost sm", "Ignore");
+      ignore.type = "button";
+      ignore.disabled = locked;
+      ignore.title = "Hide this conflict until you restore it";
+      ignore.addEventListener("click", () => ignoreProblem(problem, true));
+      cardActions.appendChild(ignore);
     }
     if (cardActions.childNodes.length) cardHead.appendChild(cardActions);
     card.appendChild(cardHead);
@@ -1235,34 +1374,75 @@ function renderConflictReport() {
     }
     if (files.childNodes.length) card.appendChild(files);
     box.appendChild(card);
+  };
+
+  for (const problem of problems) paintCard(problem, false);
+  if (conflictCheck.ignoredOpen) {
+    for (const problem of ignored) paintCard(problem, true);
   }
 }
 
-async function checkModConflicts() {
-  if (!S.instance || conflictCheck.busy) return;
+async function checkModConflicts(options = {}) {
+  const manual = options.manual === true;
+  const force = options.force === true;
+  if (!S.instance) return;
+  if (conflictCheck.busy) {
+    // A scan is already in flight. Do not cancel it, but remember that the
+    // result will be stale by the time it lands.
+    conflictCheck.pending = true;
+    return;
+  }
   const slug = conflictSlug();
+  const signature = conflictSignature();
+  if (!manual && !force && conflictCheck.result
+      && conflictCheck.slug === slug
+      && conflictCheck.signature === signature) {
+    syncConflictButton();
+    return;
+  }
   conflictCheck.busy = true;
-  setStatus("Checking installed mods for conflicts…");
+  // This scan computes a fresh signature now, so any queued request from
+  // before it started is already covered.
+  conflictCheck.pending = false;
+  if (manual) setStatus("Checking installed mods for conflicts…");
+  refreshConflictView();
   try {
     const result = await call("mods_conflicts", slug);
     if (!S.instance || conflictSlug() !== slug) return;
     if (!result || !result.ok) {
       conflictCheck.result = null;
       conflictCheck.slug = slug;
-      renderDetailPanes();
-      setStatus((result && result.error) || "Could not check the mods.", true);
+      conflictCheck.signature = "";
+      conflictCheck.visible = false;
+      if (manual) {
+        setStatus((result && result.error) || "Could not check the mods.",
+                  true);
+      }
       return;
     }
+    const problems = result.problems || [];
+    const ignored = result.ignored || [];
     conflictCheck.slug = slug;
     conflictCheck.result = result;
-    renderDetailPanes();
-    const count = (result.problems || []).length;
-    setStatus(count
-      ? `Found ${count} conflict${count === 1 ? "" : "s"} in this profile.`
-      : "No mod conflicts found.");
+    conflictCheck.signature = signature;
+    // Background scans never open the report on their own: the toolbar icon
+    // shows the state (red with a count, or green when clean). Only an
+    // explicit click on that icon opens the list.
+    if (manual) {
+      conflictCheck.visible = problems.length > 0 || ignored.length > 0;
+    }
+    if (manual) {
+      const count = problems.length;
+      setStatus(count
+        ? `Found ${count} conflict${count === 1 ? "" : "s"} in this profile.`
+        : "No mod conflicts found.");
+    }
   } finally {
     conflictCheck.busy = false;
-    if (S.instance && conflictSlug() === slug) renderDetailPanes();
+    if (S.instance && conflictSlug() === slug) refreshConflictView();
+    const again = conflictCheck.pending;
+    conflictCheck.pending = false;
+    if (again) scheduleConflictCheck(0);
   }
 }
 
@@ -1270,7 +1450,7 @@ async function fixAllConflicts() {
   if (!S.instance || conflictCheck.busy) return;
   const slug = conflictSlug();
   conflictCheck.busy = true;
-  renderDetailPanes();
+  refreshConflictView();
   try {
     const result = await call("mods_fix_conflicts",
                               ["duplicate", "loader"], slug);
@@ -1289,7 +1469,7 @@ async function fixConflictProblem(problem) {
   const names = (problem.disable || []).slice();
   if (!names.length) return;
   conflictCheck.busy = true;
-  renderDetailPanes();
+  refreshConflictView();
   try {
     let message = "";
     for (const name of names) {
@@ -1309,6 +1489,22 @@ async function fixConflictProblem(problem) {
   await checkModConflicts();
 }
 
+async function ignoreProblem(problem, ignored) {
+  if (!S.instance || conflictCheck.busy) return;
+  const slug = conflictSlug();
+  if (!problem || !problem.id) return;
+  conflictCheck.busy = true;
+  refreshConflictView();
+  try {
+    const result = await call("mods_ignore_conflict", problem.id, ignored, slug);
+    if (!S.instance || conflictSlug() !== slug) return;
+    setStatus(result.message || result.error || "Done.", !result.ok);
+  } finally {
+    conflictCheck.busy = false;
+  }
+  await checkModConflicts({ force: true });
+}
+
 function findModByFilename(filename) {
   const list = (detail.contents && detail.contents.mods) || [];
   return list.find((mod) => mod.filename === filename) || null;
@@ -1321,7 +1517,7 @@ async function installProblemDeps(problem) {
   if (!filename) return;
   const mod = findModByFilename(filename);
   conflictCheck.busy = true;
-  renderDetailPanes();
+  refreshConflictView();
   setStatus(`Installing dependencies for `
             + `${(mod && mod.title) || filename}…`);
   try {

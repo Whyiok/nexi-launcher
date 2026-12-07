@@ -10,10 +10,23 @@ import re
 
 _OPERATORS = (">=", "<=", "!=", "==", ">", "<", "=", "^", "~")
 _PLAIN = re.compile(r"^[0-9][0-9a-zA-Z.\-_+]*$")
+# A stable release such as 1.21.1 or 26.3. Snapshots (25w14a) and previews
+# (1.21.4-pre1) are deliberately not checked against mod ranges: their numbers
+# do not compare like releases and used to produce false conflicts.
+_RELEASE = re.compile(r"^\d+(?:\.\d+)*$")
 
 
 def _nums(text):
-    return tuple(int(part) for part in re.findall(r"\d+", str(text)))
+    # Drop a trailing preview marker so "1.21.4-pre1" compares as 1.21.4.
+    text = re.split(r"(?i)(?:[-_.]?(?:pre|rc|snapshot|beta|alpha)\d*)",
+                    str(text))[0]
+    return tuple(int(part) for part in re.findall(r"\d+", text))
+
+
+def is_release_version(value):
+    """True for a plain release number, false for snapshots and previews."""
+    return bool(_RELEASE.match(str(value or "").strip()))
+
 
 
 def _cmp(left, right):
@@ -48,8 +61,15 @@ def _bracket(game, expr):
             return False
     if high:
         order = _cmp(game_nums, _nums(high))
-        if order > 0 or (order == 0 and not high_inclusive):
+        if order > 0:
             return False
+        if order == 0 and not high_inclusive:
+            # NeoForge mods commonly write [1.21,1.21.1) for "the 1.21 line
+            # up to and including 1.21.1". Allow that when the lower bound is
+            # line-level but the upper one names a patch. A patch-to-patch
+            # range such as [1.20.4,1.20.5) stays strict.
+            if not (len(_nums(high)) >= 3 and len(_nums(low)) <= 2):
+                return False
     return True
 
 

@@ -265,10 +265,11 @@ function skinLoop() {
   }
 }
 
-/* The skin editor lives on the Account screen, so it is visible (and
-   animates) only while that screen is on. */
+/* The skin editor lives inside the Accounts settings tab now, so it is
+   visible (and animates) only while that pane is on screen. */
 function skinVisible() {
-  return screen === "account";
+  return screen === "settings"
+    && typeof settingsTab !== "undefined" && settingsTab === "skin";
 }
 
 function kickSkinView() {
@@ -411,22 +412,19 @@ function drawSkinPreview(dataUrl, variant) {
   img.src = dataUrl;
 }
 
-/* The skin page works on any online account, not just the active one. Offline
-   accounts stay in the list but are greyed out and cannot be chosen. */
+/* The skin page works on the Microsoft account that owns the game. */
 function skinAccountLabel(account) {
   return account.type === "microsoft" ? "Microsoft"
-    : account.type === "ely" ? "Ely.by"
-      : account.type === "nexi" ? "Nexi" : "Offline";
+    : account.type === "nexi" ? "Nexi" : "Account";
 }
 
 function fillSkinAccounts() {
   const select = $("#skin-account-select");
   if (!select) return;
   const accounts = S.accounts || [];
-  // Only accounts with their own skin service can change a skin here. A Nexi
-  // account points at a Minecraft identity but is managed on the Nexi site.
-  const online = accounts.filter(
-    (account) => account.type === "microsoft" || account.type === "ely");
+  // Only a Microsoft account can change a skin here. A Nexi account points at
+  // a Minecraft identity but is managed on the Nexi site.
+  const online = accounts.filter((account) => account.type === "microsoft");
   const current = accounts.find((account) => account.id === skin.account);
   if (!current || !online.includes(current)) {
     const active = online.find((account) => account.id === S.active_account);
@@ -508,35 +506,24 @@ function applySkinState(result, fromCache) {
   skin.data = result.skin || "";
   skin.variant = result.variant === "slim" ? "slim" : "classic";
   skin.type = result.type || "";
-  const isEly = skin.type === "ely";
-  const editable = result.online && !isEly;
+  const editable = Boolean(result.online);
   setSkinVariantButtons(skin.variant);
   setSkinVariantEnabled(editable);
   drawSkinPreview(skin.data, skin.variant);
-  const type = result.type === "microsoft" ? "Microsoft"
-    : result.type === "ely" ? "Ely.by" : "Offline";
+  const type = result.type === "microsoft" ? "Microsoft" : "Account";
   $("#skin-sub").textContent = result.name
     ? `${result.name} · ${type}` : type;
   $("#skin-account-name").textContent = result.name || "—";
-  $("#skin-account-hint").textContent = isEly
-    ? "Ely.by keeps skins on its website; the game loads them through "
-      + "authlib-injector."
-    : result.online
-      ? "The skin belongs to this account and shows in every profile."
-      : "Offline accounts cannot use server-side skins.";
-  $("#skin-note").textContent = isEly
-    ? "The skin cannot be changed from the launcher. Use the link below to "
-      + "open ely.by/skins, upload the PNG there and it will show up in game."
-    : result.online
-      ? "A skin is a 64×64 or 64×32 PNG. It is stored by the launcher and "
-        + "only sent to the account you apply it to."
-      : "Offline accounts cannot change their skin. Add a Microsoft or "
-        + "Ely.by account to manage one.";
-  $("#skin-path").textContent = result.remote
-    ? "Current skin loaded from ely.by"
-    : result.path || (result.default
-      ? "Built-in default skin — choose a PNG to replace it."
-      : "No skin chosen yet");
+  $("#skin-account-hint").textContent = result.online
+    ? "The skin belongs to this account and shows in every profile."
+    : "Sign in with the Microsoft account that owns the game.";
+  $("#skin-note").textContent = result.online
+    ? "A skin is a 64×64 or 64×32 PNG. It is stored by the launcher and "
+      + "only sent to the account you apply it to."
+    : "Sign in with a Microsoft account to manage its skin.";
+  $("#skin-path").textContent = result.path || (result.default
+    ? "Built-in default skin — choose a PNG to replace it."
+    : "No skin chosen yet");
   $("#skin-path").title = result.path || "";
   $("#btn-skin-apply").textContent = "Apply to account";
   gateControl($("#btn-skin-apply"), !editable

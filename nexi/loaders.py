@@ -9,13 +9,11 @@ import tempfile
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
-import zipfile
 from pathlib import Path
 
 from .config import MC
 from .java_runtime import java_executable
-from .net import (download_file, download_with_retry, host_unreachable,
-                  http_get, mirror_mode)
+from .net import download_file, download_with_retry, http_get
 from .util import InstallCancelled
 from .versions import (list_versions, load_version, neoforge_loader_version,
                        neoforge_runtime_paths, version_meta)
@@ -46,15 +44,9 @@ NEOFORGE_LEGACY_MAVEN = "https://maven.neoforged.net/releases/net/neoforged/forg
 NEOFORGE_LEGACY_METADATA = NEOFORGE_LEGACY_MAVEN + "/maven-metadata.xml"
 
 
-NEOFORGE_OFFICIAL_BASE = "https://maven.neoforged.net/releases/"
-
-
-NEOFORGE_MIRROR_BASE = "https://bmclapi2.bangbang93.com/maven/"
-
-
 # Prism Launcher publishes the same loader builds through its own meta host.
 # Pulling the list from there keeps NeoForge usable when the NeoForge maven is
-# blocked and the BMCLAPI mirror is turned off in Settings → Network.
+# blocked, without any third-party mirror of Mojang's files.
 PRISM_META = "https://meta.prismlauncher.org/v1"
 
 
@@ -86,7 +78,7 @@ def maven_path(coordinate: str) -> Path:
 
 
 def _maven_versions(url: str, notify=None):
-    # NeoForge/Forge maven answers slowly through a DPI bypass.
+    # NeoForge/Forge maven can answer slowly.
     root = ET.fromstring(http_get(url, timeout=60, on_fallback=notify))
     found = []
     for element in root.iter():
@@ -194,21 +186,15 @@ def forge_builds(game_version: str):
 
 
 def neoforge_builds(game_version: str, notify=None):
-    # With the mirror turned off there is no BMCLAPI list to match the
-    # installers against, so Prism's meta index supplies the versions even
-    # when maven.neoforged.net is blocked. With the mirror on, the list comes
-    # from the same place the installer will come from, so every version shown
-    # can actually be downloaded.
+    # Prism's meta index supplies the list first, so NeoForge stays usable when
+    # maven.neoforged.net is blocked; the official maven fills in the rest.
     prism = []
-    prism_tried = False
-    if mirror_mode() == "never":
-        prism_tried = True
-        try:
-            prism = prism_neoforge_builds(game_version)
-        except (OSError, ValueError, ET.ParseError):
-            prism = []
-        if prism:
-            return prism
+    try:
+        prism = prism_neoforge_builds(game_version)
+    except (OSError, ValueError, ET.ParseError):
+        prism = []
+    if prism:
+        return prism
 
     legacy = _is_legacy_neoforge(game_version)
     error = None
@@ -232,17 +218,10 @@ def neoforge_builds(game_version: str, notify=None):
         error = exc
     if pairs:
         return pairs
-    if error is not None and not prism_tried:
-        try:
-            prism = prism_neoforge_builds(game_version)
-        except (OSError, ValueError, ET.ParseError):
-            prism = []
-    if prism:
-        return prism
     if isinstance(error, OSError):
         raise RuntimeError(
-            "maven.neoforged.net is unreachable; set Settings → Network → "
-            "Mirror to Auto, or add the host to the bypass in the Bypass tab.")
+            "maven.neoforged.net is unreachable; check the connection or the "
+            "proxy in Settings → Network.")
     if error is not None:
         raise RuntimeError(f"The NeoForge build list could not be read: {error}")
     return []
@@ -253,13 +232,7 @@ def loader_builds(loader_key: str, game_version: str, notify=None):
         return fabric_builds(game_version)
     if loader_key == "forge":
         return forge_builds(game_version)
-
-    def mirror_note(host):
-        if notify is not None:
-            notify(f"{host} is unreachable — the build list came from the "
-                   f"BMCLAPI mirror.")
-
-    return neoforge_builds(game_version, mirror_note)
+    return neoforge_builds(game_version, notify)
 
 
 def loader_installer_url(loader_key: str, game_version: str, loader_version: str) -> str:
@@ -273,41 +246,6 @@ def loader_installer_url(loader_key: str, game_version: str, loader_version: str
         return f"{NEOFORGE_LEGACY_MAVEN}/{version}/forge-{version}-installer.jar"
     return (f"{NEOFORGE_MAVEN}/{loader_version}/"
             f"neoforge-{loader_version}-installer.jar")
-
-
-def mirror_neoforge_installer(installer: Path, log) -> bool:
-    """Point the installer's own downloads at BMCLAPI when NeoForge is blocked.
-
-    The installer resolves its libraries from URLs embedded in
-    install_profile.json and version.json. If maven.neoforged.net is blocked,
-    those downloads fail before it can write the profile, so rewrite the two
-    JSON entries to the BMCLAPI mirror. The installer archive is not signed.
-    Returns True when the archive was changed.
-    """
-    temp = installer.with_name(installer.name + ".mirrored")
-    changed = 0
-    try:
-        with zipfile.ZipFile(installer) as source, \
-                zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as target:
-            for item in source.infolist():
-                data = source.read(item.filename)
-                if item.filename in ("install_profile.json", "version.json"):
-                    text = data.decode("utf-8")
-                    if NEOFORGE_OFFICIAL_BASE in text:
-                        changed += text.count(NEOFORGE_OFFICIAL_BASE)
-                        data = text.replace(NEOFORGE_OFFICIAL_BASE,
-                                            NEOFORGE_MIRROR_BASE).encode("utf-8")
-                target.writestr(item, data)
-    except (OSError, zipfile.BadZipFile):
-        temp.unlink(missing_ok=True)
-        raise
-    if not changed:
-        temp.unlink(missing_ok=True)
-        return False
-    temp.replace(installer)
-    log(f"NeoForge maven is blocked — {changed} installer URLs switched "
-        f"to the BMCLAPI mirror.")
-    return True
 
 
 def console_java(version: dict) -> str:
@@ -403,13 +341,11 @@ def run_installer(java: str, installer: Path, log, cancel=None) -> None:
 
 
 def run_installer_with_retries(java: str, installer: Path, log, cancel=None,
-                               loader_key: str = "",
-                               patched: bool = False) -> None:
+                               loader_key: str = "") -> None:
     """Run the installer, retrying when its library downloads time out.
 
     The installer keeps every library it saves, so a retry only fetches the
-    files that failed. For NeoForge a second failure switches the embedded
-    installer URLs to the BMCLAPI mirror before the last attempt.
+    files that failed.
     """
     attempts = 3
     for attempt in range(1, attempts + 1):
@@ -417,13 +353,8 @@ def run_installer_with_retries(java: str, installer: Path, log, cancel=None,
             run_installer(java, installer, log, cancel)
             return
         except InstallerError as exc:
-            # A mirrored installer is retried even for an unknown failure:
-            # BMCLAPI redirects can end the run after most files were saved.
-            if attempt == attempts or not (exc.transient or patched):
+            if attempt == attempts or not exc.transient:
                 raise
-            if (loader_key == "neoforge" and not patched and attempt >= 2
-                    and mirror_mode() != "never"):
-                patched = mirror_neoforge_installer(installer, log)
             log("Some downloads timed out — retrying the installer; "
                 "libraries already saved are reused…")
             time.sleep(1)
@@ -511,19 +442,10 @@ def repair_neoforge_runtime(version_id: str, java: str, log,
     temp_root = Path(tempfile.mkdtemp(prefix="mc-neoforge-repair-"))
     installer = temp_root / "installer.jar"
     try:
-        def mirror_notice(host):
-            log(f"{host} is unreachable — switching to the BMCLAPI mirror…")
-
         log(f"NeoForge {neoforge_loader_version(version_id)} is missing its "
             f"runtime jars — running the installer again…")
-        from_mirror = download_with_retry(
-            url, installer, cancel=cancel, on_fallback=mirror_notice)
-        patched = False
-        if (mirror_mode() != "never"
-                and (from_mirror or host_unreachable(url))):
-            patched = mirror_neoforge_installer(installer, log)
-        run_installer_with_retries(java, installer, log, cancel,
-                                   "neoforge", patched)
+        download_with_retry(url, installer, cancel=cancel)
+        run_installer_with_retries(java, installer, log, cancel, "neoforge")
     finally:
         shutil.rmtree(temp_root, ignore_errors=True)
     return neoforge_runtime_installed(version_id)
@@ -569,36 +491,24 @@ def install_loader(loader_key: str, game_version: str, loader_version: str,
     temp_root = Path(tempfile.mkdtemp(prefix="mc-loader-"))
     installer = temp_root / "installer.jar"
     try:
-        # Retries and the BMCLAPI fallback cover a blocked maven host.
-        def mirror_notice(host):
-            log(f"{host} is unreachable — switching to the BMCLAPI mirror…")
-
+        # Retries cover a slow or briefly failing maven host.
         try:
-            from_mirror = download_with_retry(url, installer, cancel=cancel,
-                                              on_progress=progress,
-                                              on_fallback=mirror_notice)
+            download_with_retry(url, installer, cancel=cancel,
+                                on_progress=progress)
         except InstallCancelled:
             raise
         except Exception as exc:
-            if loader_key == "neoforge" and host_unreachable(url):
+            if loader_key == "neoforge":
                 raise RuntimeError(
-                    "maven.neoforged.net is unreachable; set Settings → "
-                    "Network → Mirror to Auto, or add the host to the bypass "
-                    "in the Bypass tab.") from exc
+                    "maven.neoforged.net is unreachable; check the connection "
+                    "or the proxy in Settings → Network.") from exc
             raise
         if progress:
             progress(0, 0)
         log(f"Installer saved ({installer.stat().st_size // 1024} KB)")
-        if from_mirror:
-            log("The installer came from the BMCLAPI mirror.")
-        patched = False
-        if (loader_key == "neoforge" and mirror_mode() != "never"
-                and (from_mirror or host_unreachable(url))):
-            patched = mirror_neoforge_installer(installer, log)
         log("Running the installer — it fetches libraries itself, so this "
             "can take a few minutes…")
-        run_installer_with_retries(java, installer, log, cancel,
-                                   loader_key, patched)
+        run_installer_with_retries(java, installer, log, cancel, loader_key)
     finally:
         shutil.rmtree(temp_root, ignore_errors=True)
 
@@ -624,7 +534,7 @@ def install_loader(loader_key: str, game_version: str, loader_version: str,
         if not repair_neoforge_runtime(profile, java, log, cancel):
             raise RuntimeError(
                 "NeoForge installed its profile but the universal/client jars "
-                "are missing. Check the network or the bypass and try again.")
+                "are missing. Check the network and try again.")
     return profile
 
 

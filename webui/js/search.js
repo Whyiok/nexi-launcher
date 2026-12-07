@@ -104,7 +104,6 @@ function searchCatalog() {
     ["Profiles", "Builds, mods, worlds and backups", "profiles", "i-builds"],
     ["Modpacks", "Browse and install modpacks", "modpacks", "i-layers"],
     ["Settings", "Java, appearance, network and logs", "settings", "i-gear"],
-    ["Account and skin", "Sign in and change your skin", "account", "i-skin"],
   ];
   for (const [title, sub, target, icon] of screens) {
     add({
@@ -118,10 +117,11 @@ function searchCatalog() {
   }
 
   const tabs = [
+    ["Accounts", "account", "i-profile"],
+    ["Skins", "skin", "i-skin"],
     ["Game settings", "game", "i-play"],
     ["Appearance settings", "appearance", "i-palette"],
     ["Network settings", "network", "i-network"],
-    ["Bypass settings", "bypass", "i-world"],
     ["Logs", "logs", "i-logs"],
     ["Launcher settings", "launcher", "i-gear"],
   ];

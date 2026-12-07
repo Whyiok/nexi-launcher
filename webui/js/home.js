@@ -192,36 +192,20 @@ function renderHomeBuilds() {
 }
 
 /* Servers come from each profile's servers.dat, so the list is the player's
-   own multiplayer book, filtered to what the Play button can start. The
-   section starts collapsed so the recent worlds stay on screen. */
-const HOME_SERVERS_PREVIEW = 3;
-let homeServersExpanded = false;
-
+   own multiplayer book, filtered to what the Play button can start. Every
+   saved server is shown — there is no collapsed preview to expand. */
 function renderHomeServers() {
   const list = $("#home-servers");
   if (!list) return;
   const section = $("#home-servers-section");
-  const toggle = $("#home-servers-toggle");
   const servers = home.servers || [];
   if (section) section.hidden = !servers.length;
   if (!servers.length) {
     list.replaceChildren();
-    if (toggle) toggle.classList.add("hidden");
     return;
   }
-  const expanded = homeServersExpanded
-    || servers.length <= HOME_SERVERS_PREVIEW;
-  const shown = expanded ? servers : servers.slice(0, HOME_SERVERS_PREVIEW);
-  if (toggle) {
-    toggle.classList.toggle("hidden", servers.length <= HOME_SERVERS_PREVIEW);
-    toggle.textContent = expanded
-      ? "Show less" : `All ${servers.length}`;
-    toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
-    toggle.title = expanded
-      ? "Collapse the server list" : "Show every saved server";
-  }
   list.replaceChildren();
-  for (const server of shown) {
+  for (const server of servers) {
     const row = elem("button", "home-world home-server");
     row.type = "button";
     row.dataset.slug = server.profile_slug || "";

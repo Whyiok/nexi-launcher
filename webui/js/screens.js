@@ -136,6 +136,14 @@ function applyMode(mode) {
   if (typeof refreshHomePanorama === "function") refreshHomePanorama();
 }
 
+/* Snow is a window-wide canvas; festive.js watches the body class to start or
+   stop it. On by default, so older settings files without the flag still get
+   the seasonal look. */
+function applyWinter(enabled) {
+  const on = enabled !== false;
+  document.body.classList.toggle("snowfall", on);
+}
+
 /* Classic is Nexi's own look. "material" swaps the whole interface to
    Google's M3 Expressive language through the [data-design="material"] layer
    in style.css; the same accent and colour mode still drive it. */
@@ -393,11 +401,11 @@ function applyBuildsPosition(position) {
   });
 }
 
-/* Main tabs sit in the top bar by default. "left" moves them into the builds
-   rail, above the profile list, and pins the account/profile buttons to the
-   bottom of that rail. */
+/* Main tabs sit in the builds rail on the left by default. "top" moves them
+   back into the top bar; "left" also pins the account/profile buttons to the
+   bottom of the rail. */
 function applyNavPosition(position) {
-  const next = NAV_POSITIONS.includes(position) ? position : "top";
+  const next = NAV_POSITIONS.includes(position) ? position : "left";
   if (next === activeNavPosition) return;
   activeNavPosition = next;
   const tabs = $("#tabs");
@@ -462,6 +470,7 @@ function applyState(next) {
   applyTheme(S.theme);
   applyMode(S.color_mode);
   applyDesign(S.design);
+  applyWinter(S.snow !== false);
   applyNavPosition(S.nav_position);
   // While the rail edge is being dragged, a state poll must not fight the
   // pointer for the width.
@@ -476,6 +485,7 @@ function applyState(next) {
   applyLanguage(S.language);
   if (typeof applyCustomPets === "function") applyCustomPets(S.custom_pets);
   if (typeof applyPet === "function") applyPet(S.pet);
+  if (typeof applyPetSpotState === "function") applyPetSpotState(S.pet_spot);
   if (typeof syncSideAccount === "function") syncSideAccount();
   if (editSlug && (!S.instance || S.instance.slug !== editSlug)) {
     resetCreateMode();
@@ -491,7 +501,8 @@ function applyState(next) {
   // Only rebuild Settings DOM when the Settings screen is active, otherwise
   // the signature-caching inside fillSettings will skip redundant work later.
   if (screen === "settings") fillSettings();
-  if (screen === "account" && typeof loadSkin === "function") loadSkin();
+  if (screen === "settings" && settingsTab === "skin"
+      && typeof loadSkin === "function") loadSkin();
   if (typeof syncSharedAccount === "function") syncSharedAccount();
   if (screen === "home") {
     renderHome();
@@ -536,12 +547,12 @@ function setScreen(name) {
   }
   if (typeof closeCreateModal === "function") closeCreateModal(false);
 
-  /* The bypass lives in Settings → Network now, but older callers (the
-     mirror prompt, the first-run flow) still ask for the "bypass" screen. */
-  let openBypass = false;
-  if (name === "bypass") {
+  /* Accounts now live in Settings → Accounts; old callers still ask for the
+     "account" screen (for example a skin handed over by the Nexi site). */
+  let openAccount = false;
+  if (name === "account") {
     name = "settings";
-    openBypass = true;
+    openAccount = true;
   }
   if (["mods", "loaders"].includes(name) && !S.instance) {
     setStatus("Create or select a profile first.");
@@ -581,7 +592,7 @@ function setScreen(name) {
   if (name !== "settings") stopLogsTimer();
   if (name !== "profiles") stopGameLogsTimer();
   if (name !== "profiles") stopShotsTimer();
-  if (name !== "account") stopSkinView();
+  if (name !== "settings") stopSkinView();
   if (name !== "home") stopHomePanorama();
 
   if (name === "home") {
@@ -606,19 +617,17 @@ function setScreen(name) {
     if (lb.key !== instanceKey()) {
       setTimeout(() => loadLoaderBuilds(), 200);
     }
-  } else if (name === "account") {
-    fillAccount();
-    // Skin API call deferred so the transition runs smoothly.
-    setTimeout(() => loadSkin(), 200);
   } else if (name === "settings") {
     fillSettings();
-    // Logs/network data loads after the transition.
+    // Logs, network and account data load after the transition.
     setTimeout(() => {
       openLogs();
       openNetwork();
-      if (openBypass) {
-        setSettingsTab("bypass", true);
-        openZapret();
+      if (openAccount) {
+        setSettingsTab("account", true);
+      } else if (settingsTab === "skin"
+                 && typeof loadSkin === "function") {
+        loadSkin();
       }
     }, 200);
   }
@@ -631,7 +640,12 @@ function setScreen(name) {
 function renderTabs() {
   $$(".tab[data-screen]").forEach((tab) => {
     const name = tab.dataset.screen;
-    tab.classList.toggle("active", name === screen);
+    // The account button in the rail doubles as a shortcut to
+    // Settings → Accounts/Skins, so it stays lit while either pane is open.
+    const accountShortcut = name === "account" && screen === "settings"
+      && typeof settingsTab !== "undefined"
+      && (settingsTab === "account" || settingsTab === "skin");
+    tab.classList.toggle("active", name === screen || accountShortcut);
     // Every tab stays reachable; screens explain what is missing themselves.
     tab.disabled = false;
   });

@@ -1,9 +1,8 @@
 """Reversible encryption for the local token store (accounts.json).
 
-Account tokens (Microsoft refresh token, Ely.by access/client/refresh tokens,
-the Nexi site token), the Ely.by client secret and the CurseForge API key are
-written to disk encrypted, so copying the JSON is not enough to sign in as
-someone else.
+Account tokens (the Microsoft refresh token and the Nexi site token) and the
+CurseForge API key are written to disk encrypted, so copying the JSON is not
+enough to sign in as someone else.
 
 On Windows the values are sealed with DPAPI (``CryptProtectData``): the key is
 derived from the current Windows user, so another user account — or the same
@@ -37,12 +36,11 @@ ENTROPY = b"nexi-launcher/accounts/v1"
 # skin variant, ...) stays readable so a damaged store can still be inspected.
 ACCOUNT_SECRET_FIELDS = {
     "microsoft": ("refresh_token",),
-    "ely": ("access_token", "client_token", "refresh_token"),
     "nexi": ("token",),
 }
 
 # Sections of accounts.json that hold a secret value directly.
-STORE_SECRET_FIELDS = (("ely", "client_secret"), ("curseforge", "api_key"))
+STORE_SECRET_FIELDS = (("curseforge", "api_key"),)
 
 
 def is_encrypted(value):

@@ -9,8 +9,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from ..config import (ELY_SKIN_SITE, INSTANCES_DIR, LOG_DIR, LOG_FILE, MC,
-                      OFFLINE_ACCOUNTS_ENABLED)
+from ..config import INSTANCES_DIR, LOG_DIR, LOG_FILE, MC
 from .. import media
 from ..curseforge import curseforge_icon
 from ..game_options import normalize_defaults, write_game_options
@@ -137,12 +136,7 @@ class ProfilesApi:
     def state(self):
         with self._lock:
             instance = self.active_instance()
-            offline_unlocked = (OFFLINE_ACCOUNTS_ENABLED
-                                and self._offline_unlocked())
             active_account = self._active_account()
-            if (not offline_unlocked and active_account is not None
-                    and active_account.get("type") == "offline"):
-                active_account = None
             items = [self._summary(item) for item in self.instances]
             active = None
             if instance is not None:
@@ -165,6 +159,7 @@ class ProfilesApi:
                 "theme": self.theme,
                 "design": self.design,
                 "color_mode": self.color_mode,
+                "snow": bool(getattr(self, "snow", True)),
                 "language": self.language,
                 "nav_position": getattr(self, "nav_position", "top"),
                 "side_expanded": bool(getattr(self, "side_expanded", True)),
@@ -172,31 +167,23 @@ class ProfilesApi:
                 "builds_position": getattr(self, "builds_position", "side"),
                 "vcs_folder": str(getattr(self, "vcs_folder", "") or ""),
                 "pet": self.pet,
+                "pet_spot": getattr(self, "pet_spot", "top"),
                 "custom_pets": self._custom_pets_payload(),
                 "onboarded": bool(getattr(self, "_onboarded", False)),
+                "legal_accepted": bool(getattr(self, "_legal_accepted", False)),
                 "java": self.java_path,
-                "mirror": self.mirror,
                 "proxy": self.proxy,
                 "dns": self.dns,
                 "accounts": [self._account_public(account)
-                             for account in self._accounts
-                             if account["type"] != "offline"
-                             or offline_unlocked],
+                             for account in self._accounts],
                 "active_account": (self._active_account_id
                                    if active_account is not None else ""),
-                "offline_enabled": OFFLINE_ACCOUNTS_ENABLED,
-                "ely": {"signed_in": any(account["type"] == "ely"
-                                         for account in self._accounts),
-                        "browser": any(
-                            account["type"] == "ely"
-                            and account.get("kind") == "oauth"
-                            for account in self._accounts)},
                 "nexi": {
                     "base_url": str(getattr(self, "nexi_base_url", "") or ""),
                     "signed_in": any(account["type"] == "nexi"
                                      for account in self._accounts)},
                 "account": (active_account["type"]
-                            if active_account is not None else "offline"),
+                            if active_account is not None else ""),
                 "paths": {"shared": str(MC),
                           "instances": str(INSTANCES_DIR)},
                 "background": self._background_payload(),
@@ -258,9 +245,6 @@ class ProfilesApi:
         name = str(name or "").strip()[:16] or "Player"
         with self._lock:
             self.player = name
-            account = self._active_account()
-            if account is not None and account["type"] == "offline":
-                account["name"] = name
             self._save()
         return {"player": self.player, "state": self.state()}
 
@@ -476,9 +460,6 @@ class ProfilesApi:
         return {"state": state, "message": f'Deleted "{name}"'}
 
     def open(self, kind):
-        if kind == "ely_skins":
-            open_in_system(ELY_SKIN_SITE)
-            return {"ok": True, "url": ELY_SKIN_SITE}
         if kind in ("launcher_log", "launcher_logs"):
             target = Path(LOG_FILE) if kind == "launcher_log" else LOG_DIR
             try:

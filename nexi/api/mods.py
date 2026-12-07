@@ -7,8 +7,9 @@ from ..curseforge import (
 )
 from ..instances import (
     JAR_IMPLICIT_DEPENDS, installed_mod_entry, instance_base_version,
-    instance_contents, instance_mods_dir, mod_state_entry, read_mods_state,
-    resolve_mod_file, write_mods_state,
+    instance_contents, instance_mods_dir, mod_state_entry,
+    read_ignored_conflicts, read_mods_state, resolve_mod_file,
+    write_ignored_conflicts, write_mods_state,
 )
 from ..modrinth import (
     mod_versions, modrinth_get, primary_file, required_dependencies,
@@ -16,8 +17,14 @@ from ..modrinth import (
 )
 from ..net import download_file
 from ..util import safe_filename
-from ..version_range import matches_any
+from ..version_range import is_release_version, matches_any
 from ..versions import detect_loader, load_version, version_meta
+
+
+def _mod_version_key(mod):
+    """Numeric part of a jar's declared version, for duplicate ranking."""
+    return tuple(int(part) for part in
+                 re.findall(r"\d+", str(mod.get("version") or "")))
 
 
 def resolve_modrinth_project(mod_id, game, loader):
@@ -689,6 +696,8 @@ class ModsApi:
                 key=lambda mod: (
                     matches_any(game, mod.get("minecraft") or [])
                     if game[:1].isdigit() else 1,
+                    self._loader_family(mod.get("loader")) == profile_loader,
+                    _mod_version_key(mod),
                     int(mod.get("mtime") or 0),
                     int(mod.get("size") or 0)),
                 reverse=True)
@@ -732,8 +741,10 @@ class ModsApi:
                 "disable": [str(mod.get("filename"))],
             })
 
-        # 3. The jar does not list the profile's Minecraft version.
-        if game[:1].isdigit():
+        # 3. The jar does not list the profile's Minecraft version. Only real
+        # release numbers are checked: snapshot and preview names compare
+        # differently and produced false conflicts.
+        if is_release_version(game):
             for mod in mods:
                 ranges = [str(item) for item in (mod.get("minecraft") or [])
                           if str(item).strip()]
@@ -745,7 +756,7 @@ class ModsApi:
                     "severity": "warning",
                     "title": f"{mod.get('title') or mod.get('filename')} may "
                              f"not support Minecraft {game}",
-                    "detail": ("The jar declares "
+                    "detail": ("The jar's metadata declares "
                                + ", ".join(ranges[:4])
                                + f" while the profile runs {game}."),
                     "files": [str(mod.get("filename"))],
@@ -785,15 +796,66 @@ class ModsApi:
                 "disable": [str(mod.get("filename"))],
             })
 
-        count_error = sum(1 for item in problems
+        # Conflicts the user asked to ignore stay out of the badge and the
+        # "fix all" set, but are returned so the pane can offer a restore.
+        ignored_ids = set(read_ignored_conflicts(root))
+        live_ids = {str(item.get("id")) for item in problems}
+        stale = ignored_ids - live_ids
+        if stale:
+            ignored_ids -= stale
+            try:
+                write_ignored_conflicts(root, ignored_ids)
+            except OSError:
+                pass
+        visible = [item for item in problems
+                   if str(item.get("id")) not in ignored_ids]
+        ignored = [item for item in problems
+                   if str(item.get("id")) in ignored_ids]
+        count_error = sum(1 for item in visible
                           if item["severity"] == "error")
         return {
-            "ok": True, "problems": problems, "game": game,
+            "ok": True, "problems": visible, "ignored": ignored,
+            "ignored_count": len(ignored), "game": game,
             "loader": profile_loader, "checked": len(mods),
-            "counts": {"all": len(problems), "error": count_error,
-                       "warning": len(problems) - count_error},
+            "counts": {"all": len(visible), "error": count_error,
+                       "warning": len(visible) - count_error},
             "error": "",
         }
+
+    def mods_ignore_conflict(self, problem_id, ignored=True,
+                             instance_slug=None):
+        """Hide one conflict card for this profile, or bring it back."""
+        instance, _game, _loader = self._instance_game(instance_slug)
+        if instance is None:
+            return {"ok": False, "error": "No profile selected."}
+        report = self.mods_conflicts(instance_slug)
+        if not report.get("ok"):
+            return report
+        wanted = str(problem_id or "").strip()
+        known = {str(item.get("id")): item
+                 for item in (report.get("problems") or [])
+                 + (report.get("ignored") or [])}
+        problem = known.get(wanted)
+        if problem is None or not wanted:
+            return {"ok": False,
+                    "error": "This conflict is no longer in the profile."}
+        root = instance["_root"]
+        ids = set(read_ignored_conflicts(root))
+        if ignored:
+            ids.add(wanted)
+        else:
+            ids.discard(wanted)
+        try:
+            write_ignored_conflicts(root, ids)
+        except OSError as exc:
+            return {"ok": False,
+                    "error": f"Could not save the ignored conflict: {exc}"}
+        label = str(problem.get("title") or wanted)
+        message = (f"Ignoring {label}." if ignored
+                   else f"Showing {label} again.")
+        self._status("mods", message)
+        return {"ok": True, "message": message, "id": wanted,
+                "ignored": bool(ignored)}
 
     def mods_fix_conflicts(self, kinds=None, instance_slug=None):
         """Switch off the jars behind the safe-to-fix conflicts."""

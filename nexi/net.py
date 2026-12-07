@@ -1,4 +1,9 @@
-"""HTTP download helpers with the Mojang CDN / NeoForge maven mirror fallback."""
+"""HTTP download helpers for the official Mojang CDN and loader mavens.
+
+Game files are only fetched from Mojang's own hosts: the Minecraft EULA
+requires the game to be downloaded from an approved source, so no third-party
+mirror is used here.
+"""
 
 import collections
 import ipaddress
@@ -19,114 +24,6 @@ from pathlib import Path
 
 from .config import MODRINTH_API, USER_AGENT
 from .util import InstallCancelled
-
-
-MIRROR_BASE = "https://bmclapi2.bangbang93.com"
-
-
-NEOFORGE_MAVEN_HOST = "maven.neoforged.net"
-
-
-NEOFORGE_MIRROR_BASE = MIRROR_BASE + "/maven"
-
-
-# A blocked official host should not freeze the interface. This is a hard
-# wall-clock budget for the official attempt before the BMCLAPI copy is tried;
-# a host that fails once is remembered for the rest of the session.
-OFFICIAL_TIMEOUT = 15
-
-
-# Large files (jars, assets) over a bypassed connection can be slow.
-MIRROR_TIMEOUT = 180
-
-
-MIRROR_PREFIXES = {
-    "launchermeta.mojang.com": "",
-    "piston-meta.mojang.com": "",
-    "piston-data.mojang.com": "",
-    "libraries.minecraft.net": "maven",
-    "maven.minecraftforge.net": "maven",
-    "resources.download.minecraft.net": "assets",
-    # BMCLAPI serves Fabric's metadata tree under /fabric-meta and Fabric's
-    # artifacts under /maven (its maven-metadata.xml is not mirrored, but the
-    # launcher only downloads jars from there).
-    "meta.fabricmc.net": "fabric-meta",
-    "maven.fabricmc.net": "maven",
-}
-
-
-# The user's standing choice for the BMCLAPI mirror: "auto" keeps the official
-# host first and falls back when it is blocked, "always" uses the mirror right
-# away, and "never" keeps the official host so the DPI bypass can handle it.
-MIRROR_MODES = ("auto", "always", "never")
-
-
-_mirror_mode = "auto"
-
-
-_mirror_mode_lock = threading.Lock()
-
-
-def set_mirror_mode(mode: str) -> str:
-    global _mirror_mode
-    mode = str(mode or "").strip().lower()
-    with _mirror_mode_lock:
-        _mirror_mode = mode if mode in MIRROR_MODES else "auto"
-        return _mirror_mode
-
-
-def mirror_mode() -> str:
-    with _mirror_mode_lock:
-        return _mirror_mode
-
-
-# The first automatic fallback asks the page to offer a permanent choice
-# between the mirror and the bypass. One prompt per session is enough; after
-# it is dismissed the user decides in Settings.
-_mirror_notice = {"seq": 0, "host": "", "mirror": ""}
-
-
-_mirror_notice_lock = threading.Lock()
-
-
-_mirror_prompted = [False]
-
-
-_mirror_notifier = [None]
-
-
-def set_mirror_notifier(callback) -> None:
-    """Register ``callback(host, mirror_host)`` for the one-time prompt."""
-    _mirror_notifier[0] = callback
-
-
-def _note_mirror_fallback(url: str) -> None:
-    """Tell the page that a host fell back to the mirror (once per session)."""
-    if mirror_mode() != "auto":
-        return
-    host = _url_host(url)
-    if not host:
-        return
-    with _mirror_notice_lock:
-        if _mirror_prompted[0]:
-            return
-        _mirror_prompted[0] = True
-        _mirror_notice["seq"] += 1
-        _mirror_notice["host"] = host
-        _mirror_notice["mirror"] = _url_host(mirror_url(url))
-        payload = dict(_mirror_notice)
-    notifier = _mirror_notifier[0]
-    if notifier is None:
-        return
-    try:
-        notifier(payload["host"], payload["mirror"])
-    except Exception:  # the prompt must never break a download
-        logging.debug("mirror notifier failed", exc_info=True)
-
-
-def mirror_notice() -> dict:
-    with _mirror_notice_lock:
-        return dict(_mirror_notice)
 
 
 # --- proxy and DNS ----------------------------------------------------------
@@ -402,8 +299,7 @@ _unreachable_hosts = set()
 _unreachable_lock = threading.Lock()
 
 
-# Hosts that failed during this session; the zapret card suggests adding
-# them to the bypass list.
+# Hosts that failed during this session, kept for diagnostics.
 _failed_hosts = set()
 
 
@@ -411,7 +307,7 @@ _failed_lock = threading.Lock()
 
 
 def note_failed_host(host: str) -> None:
-    """Remember a host that could not be loaded, for the zapret suggestion."""
+    """Remember a host that could not be loaded, for diagnostics."""
     host = str(host or "").strip().lower()
     if not host or "." not in host:
         return
@@ -499,29 +395,6 @@ def _url_host(url: str) -> str:
         return ""
 
 
-def mirror_url(url: str) -> str:
-    """The BMCLAPI equivalent of a Mojang CDN or NeoForge maven URL."""
-    try:
-        parts = urllib.parse.urlsplit(str(url))
-    except ValueError:
-        return ""
-    host = (parts.hostname or "").lower()
-    if host == NEOFORGE_MAVEN_HOST:
-        path = parts.path.lstrip("/")
-        for folder in ("releases/", "snapshots/"):
-            if path.startswith(folder):
-                path = path[len(folder):]
-                break
-        else:
-            return ""
-        return f"{NEOFORGE_MIRROR_BASE}/{path}"
-    prefix = MIRROR_PREFIXES.get(host)
-    if prefix is None:
-        return ""
-    path = parts.path.lstrip("/")
-    return f"{MIRROR_BASE}/{prefix + '/' if prefix else ''}{path}"
-
-
 def _host_unreachable(url: str) -> bool:
     with _unreachable_lock:
         return _url_host(url) in _unreachable_hosts
@@ -550,95 +423,26 @@ def _mark_host(url: str, unreachable: bool) -> None:
         note_failed_host(host)
     if not was_known:
         if unreachable:
-            network_event("warn", f"{host} is unreachable — "
-                                  f"switched to the BMCLAPI mirror")
+            network_event("warn", f"{host} is unreachable")
         else:
             network_event("ok", f"{host} is reachable again")
 
 
-def _mirrored_get(mirrored: str, timeout: float) -> bytes:
-    request = urllib.request.Request(
-        mirrored, headers={"User-Agent": USER_AGENT})
-    with open_url(request, timeout=timeout) as response:
-        return response.read()
-
-
-def _official_get(request, timeout: float) -> bytes:
-    with open_url(request, timeout=timeout) as response:
-        return response.read()
-
-
-def _official_get_bounded(request, budget: float) -> bytes:
-    """Fetch with a hard wall-clock limit, then let the mirror take over.
-
-    urllib's timeout is per socket operation: a blackholed host can spend it
-    on DNS/connect and again on the TLS handshake, so the real wait can be
-    twice the configured value. The worker thread caps the total at
-    ``budget`` seconds; if it is still stuck it finishes in the background
-    and its answer is simply not used.
-    """
-    box = {}
-
-    def run():
-        try:
-            box["data"] = _official_get(request, budget)
-        except BaseException as exc:  # re-raised in the caller's thread
-            box["error"] = exc
-
-    worker = threading.Thread(target=run, name="net-official", daemon=True)
-    worker.start()
-    worker.join(budget)
-    if "data" in box:
-        return box["data"]
-    if "error" in box:
-        raise box["error"]
-    raise TimeoutError(f"no answer within {budget:g} s")
-
-
 def http_get(url: str, timeout: float = 45, on_fallback=None) -> bytes:
-    mode = mirror_mode()
-    mirrored = mirror_url(url) if mode != "never" else ""
-    if mirrored and (mode == "always" or _host_unreachable(url)):
-        if on_fallback is not None:
-            on_fallback(_url_host(url))
-        if mode == "auto":
-            _note_mirror_fallback(url)
-        return _mirrored_get(mirrored, timeout)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        # A blocked CDN should not stall startup for the full timeout.
-        if mirrored:
-            data = _official_get_bounded(
-                request, min(timeout, OFFICIAL_TIMEOUT))
-        else:
-            data = _official_get(request, timeout)
+        with open_url(request, timeout=timeout) as response:
+            data = response.read()
         _mark_host(url, False)
         return data
     except urllib.error.HTTPError as exc:
         network_event("error", f"{_url_host(url)}: HTTP {exc.code} for {url}")
-        # A 403/451 from a blocked host still means the mirror can help.
-        if not mirrored or exc.code == 404:
-            _note_failed_url(url)
-            raise
-        _mark_host(url, True)
-        logging.info("%s answered HTTP %s; using the mirror",
-                     _url_host(url), exc.code)
-        if on_fallback is not None:
-            on_fallback(_url_host(url))
-        _note_mirror_fallback(url)
-        return _mirrored_get(mirrored, timeout)
+        _note_failed_url(url)
+        raise
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        if not mirrored:
-            network_event("error", f"{_url_host(url)}: {exc}")
-            _note_failed_url(url)
-            raise
-        _mark_host(url, True)
-        logging.info("%s unavailable (%s); using the mirror",
-                     _url_host(url), exc)
-        if on_fallback is not None:
-            on_fallback(_url_host(url))
-        _note_mirror_fallback(url)
-        return _mirrored_get(mirrored, timeout)
+        network_event("error", f"{_url_host(url)}: {exc}")
+        _note_failed_url(url)
+        raise
 
 
 NETWORK_GROUPS = [
@@ -662,8 +466,6 @@ NETWORK_TARGETS = [
     ("resources", "Mojang assets", "game",
      "https://resources.download.minecraft.net/00/"
      "000b09dd0ac7ce50943baa154ca37fe22fadf602"),
-    ("bmclapi", "BMCLAPI mirror", "game",
-     f"{MIRROR_BASE}/mc/game/version_manifest_v2.json"),
     ("mojang-auth", "Mojang auth", "auth",
      "https://authserver.mojang.com/"),
     ("mojang-session", "Mojang session server", "auth",
@@ -679,12 +481,6 @@ NETWORK_TARGETS = [
      "https://user.auth.xboxlive.com/"),
     ("xbox-xsts", "Xbox security token", "auth",
      "https://xsts.auth.xboxlive.com/"),
-    ("ely-auth", "Ely.by auth", "auth",
-     "https://authserver.ely.by/auth/authenticate"),
-    ("ely-account", "Ely.by account", "auth",
-     "https://account.ely.by/"),
-    ("ely-skins", "Ely.by skins", "auth",
-     "https://skinsystem.ely.by/textures/Notch"),
     ("modrinth-api", "Modrinth API", "mods",
      f"{MODRINTH_API}/tag/game_version"),
     ("modrinth-cdn", "Modrinth files", "mods",
@@ -711,9 +507,6 @@ NETWORK_TARGETS = [
      "promotions_slim.json"),
     ("neoforge", "NeoForge maven (official)", "loaders",
      "https://maven.neoforged.net/releases/net/neoforged/neoforge/"
-     "maven-metadata.xml"),
-    ("neoforge-mirror", "NeoForge maven (BMCLAPI)", "loaders",
-     "https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/"
      "maven-metadata.xml"),
     ("prism-meta", "Prism meta (NeoForge fallback)", "loaders",
      "https://meta.prismlauncher.org/v1/net.neoforged/index.json"),
@@ -839,7 +632,7 @@ def download_file(url: str, target: Path, size=None, cancel=None, timeout=180,
                         on_progress(done, total)
                 if total:
                     on_progress(done, total)
-        # A blocked mirror can answer 200 with an HTML error page. Saving that
+        # A blocked CDN can answer 200 with an HTML error page. Saving that
         # as a jar makes the game and the installers fail with a cryptic
         # "not a zip file", so reject it here and let the retry move on.
         if target.suffix.lower() in (".jar", ".zip"):
@@ -857,69 +650,31 @@ def download_file(url: str, target: Path, size=None, cancel=None, timeout=180,
 
 def _download_with_retry(url, target, size, cancel, on_progress=None,
                          on_fallback=None):
-    """Retry transient network failures; fall back to the BMCLAPI mirror.
+    """Download from the official host, retrying transient failures.
 
-    A real 404 on every candidate is reported at once. When a CDN or maven
-    host is known to be unreachable it is skipped for the rest of the session,
-    so a blocked network costs one short timeout instead of one per file.
-    ``on_fallback(host)`` fires once, right before the mirror is used.
+    A real 404 is reported at once. The official Minecraft CDN is the only
+    source: no third-party mirror is used, because the EULA requires the game
+    to come from an approved host.
     """
-    mirrored = mirror_url(url) if mirror_mode() != "never" else ""
-    mirror_announced = False
-
-    def announce_mirror():
-        nonlocal mirror_announced
-        if mirror_announced or not mirrored:
-            return
-        mirror_announced = True
-        _note_mirror_fallback(url)
-        if on_fallback is None:
-            return
-        try:
-            on_fallback(_url_host(url))
-        except Exception:  # feedback must never break a download
-            return
-
     last_error = None
     for attempt in range(3):
-        # Recompute per attempt: a host that just failed is skipped next time.
-        if not mirrored:
-            candidates = [(url, MIRROR_TIMEOUT)]
-        elif mirror_mode() == "always" or _host_unreachable(url):
-            candidates = [(mirrored, MIRROR_TIMEOUT)]
-            announce_mirror()
-        else:
-            # The official try is short: a blocked host should not add
-            # minutes of waiting before the mirror takes over.
-            candidates = [(url, OFFICIAL_TIMEOUT), (mirrored, MIRROR_TIMEOUT)]
-        all_404 = True
-        for candidate, timeout in candidates:
-            if candidate != url:
-                announce_mirror()
-            try:
-                download_file(candidate, target, size, cancel,
-                              timeout=timeout, on_progress=on_progress)
-                _mark_host(candidate, False)
-                from_mirror = candidate != url
-                if from_mirror:
-                    logging.info("CDN unavailable; downloaded %s "
-                                 "from the mirror", Path(target).name)
-                return from_mirror
-            except InstallCancelled:
-                raise
-            except urllib.error.HTTPError as exc:
-                last_error = exc
-                if exc.code != 404:
-                    all_404 = False
-            except (urllib.error.URLError, TimeoutError, OSError) as exc:
-                last_error = exc
-                all_404 = False
-                _mark_host(candidate, True)
-        if all_404:
-            _note_failed_url(url)
-            network_event("error", f"{Path(target).name}: not found (404) "
-                                  f"at {_url_host(candidates[-1][0])}")
-            break
+        try:
+            download_file(url, target, size, cancel,
+                          timeout=45, on_progress=on_progress)
+            _mark_host(url, False)
+            return False
+        except InstallCancelled:
+            raise
+        except urllib.error.HTTPError as exc:
+            last_error = exc
+            if exc.code == 404:
+                _note_failed_url(url)
+                network_event("error", f"{Path(target).name}: not found "
+                                      f"(404) at {_url_host(url)}")
+                break
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            last_error = exc
+            _mark_host(url, True)
         if attempt < 2:
             time.sleep(0.5 * (attempt + 1))
     if last_error is not None:
@@ -932,13 +687,11 @@ def _download_with_retry(url, target, size, cancel, on_progress=None,
 
 def download_with_retry(url, target, size=None, cancel=None, on_progress=None,
                         on_fallback=None):
-    """Download one file with retries and the BMCLAPI mirror fallback.
+    """Download one file from its (official) URL with retries.
 
     ``on_progress(done, total)`` is called while the body arrives when the
-    server reports a size. ``on_fallback(host)`` is called once when the
-    official host fails and the mirror takes over, so the page can explain the
-    switch. Returns True when the file came from the mirror, not the original
-    URL.
+    server reports a size. The return value is always False: the download
+    never switches to a third-party mirror.
     """
     return _download_with_retry(url, Path(target), size, cancel, on_progress,
                                 on_fallback)

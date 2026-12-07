@@ -14,9 +14,8 @@ import uuid
 import zlib
 from pathlib import Path
 
-from ..config import DATA_DIR, OFFLINE_ACCOUNTS_ENABLED
+from ..config import DATA_DIR
 from ..crash import diagnose_crash
-from ..ely_auth import ensure_authlib_injector
 from ..game_options import write_game_options
 from ..instances import (backup_instance_worlds, instance_game_dir,
                          instance_label, instance_mods_dir, parse_java_args,
@@ -896,76 +895,32 @@ class LaunchApi:
         # Settings is used. A pinned account that was removed falls back too.
         account = (self._account_by_id(instance.get("account", ""))
                    or self._active_account())
-        # A Nexi site account carries the Minecraft identity linked to it.
-        # When that identity is a local Microsoft/Ely.by account, sign in with
-        # that account; otherwise start offline with the linked nickname.
-        nexi_offline_name = ""
-        nexi_linked_type = ""
+        # A Nexi site account carries the Minecraft identity linked to it, so
+        # play with the matching local Microsoft account.
         if account is not None and account["type"] == "nexi":
             mc = account.get("mc")
             mc = mc if isinstance(mc, dict) else {}
-            mc_type = str(mc.get("type") or "offline").strip().lower()
-            mc_name = str(mc.get("name") or account.get("name")
-                          or "").strip()[:16] or "Player"
-            linked = None
-            if mc_type in ("microsoft", "ely") and mc.get("uuid"):
+            if str(mc.get("type") or "").lower() == "microsoft" \
+                    and mc.get("uuid"):
                 linked = self._account_for_profile(
-                    mc_type, str(mc.get("uuid")))
-            if linked is not None:
-                account = linked
-            else:
-                nexi_offline_name = mc_name
-                nexi_linked_type = mc_type
-        auth = None
-        if not OFFLINE_ACCOUNTS_ENABLED and (
-                account is None or account.get("type") != "microsoft"):
-            message = ("Sign in with a Microsoft account to play. Offline "
-                       "accounts are disabled in this build.")
+                    "microsoft", str(mc.get("uuid")))
+                if linked is not None:
+                    account = linked
+        if account is None or account.get("type") != "microsoft":
+            message = ("Sign in with a Microsoft account that owns "
+                       "Minecraft: Java Edition to play.")
             self._event("play", ok=False, slug=slug, message=message)
             return {"ok": False, "error": message}
-        if (account is not None and account.get("type") == "offline"
-                and not self._offline_unlocked()):
-            message = ("Sign in with Microsoft before playing with an "
-                       "offline account.")
+        token = self._ms_refresh(account)
+        if not token:
+            message = self._refresh_failed_message(account, "Microsoft")
             self._event("play", ok=False, slug=slug, message=message)
             return {"ok": False, "error": message}
-        if account is not None and account["type"] == "microsoft":
-            token = self._ms_refresh(account)
-            if not token:
-                message = self._refresh_failed_message(account, "Microsoft")
-                self._event("play", ok=False, slug=slug, message=message)
-                return {"ok": False, "error": message}
-            auth = {"name": account["name"],
-                    "uuid": account["uuid"],
-                    "token": token, "xuid": account.get("xuid", ""),
-                    "kind": "microsoft"}
-            player = auth["name"]
-        elif account is not None and account["type"] == "ely":
-            token = self._ely_refresh(account)
-            if not token:
-                message = self._refresh_failed_message(account, "Ely.by")
-                self._event("play", ok=False, slug=slug, message=message)
-                return {"ok": False, "error": message}
-            auth = {"name": account["name"],
-                    "uuid": account["uuid"],
-                    "token": token, "xuid": "", "kind": "ely"}
-            player = auth["name"]
-        else:
-            if nexi_offline_name:
-                player = nexi_offline_name
-                if nexi_linked_type in ("microsoft", "ely"):
-                    label = {"microsoft": "Microsoft",
-                             "ely": "Ely.by"}[nexi_linked_type]
-                    self._game_line(
-                        f"Nexi account is linked to a {label} account that is "
-                        f"not signed in to this launcher — starting offline "
-                        f"as {player}.")
-            else:
-                player = (account["name"] if account is not None
-                          else self.player).strip() or "Player"
-                if account is None:
-                    self.player = player
-                    self._save()
+        auth = {"name": account["name"],
+                "uuid": account["uuid"],
+                "token": token, "xuid": account.get("xuid", ""),
+                "kind": "microsoft"}
+        player = auth["name"]
         self._launching.add(slug)
         self._event("play", ok=True, starting=True, slug=slug,
                     message="Starting…")
@@ -1020,8 +975,6 @@ class LaunchApi:
                         "Game defaults written to options.txt.")
                 except OSError as exc:
                     log.warning("Could not write options.txt: %s", exc)
-            if auth and auth.get("kind") == "ely":
-                auth["authlib"] = str(ensure_authlib_injector())
             # Home's recent worlds launch straight into a save when the
             # version supports Quick Play (1.20+); older versions just open
             # the main menu. Recent servers use Quick Play multiplayer, or
@@ -1093,9 +1046,7 @@ class LaunchApi:
                     "ERROR: could not download the missing files. Use "
                     "Profile → Verify files, then Play again.")
                 raise RuntimeError(f"Missing files: {shown}{extra}")
-            mode = ("Ely.by account"
-                    if auth and auth.get("kind") == "ely"
-                    else "Microsoft account" if auth else "offline mode")
+            mode = "Microsoft account"
             self._game_line(
                 f"--- launching {instance_label(instance)} as {player} "
                 f"({int(self.ram)} GB, {mode}) ---")

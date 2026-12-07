@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import io
 import json
 import logging
 import re
@@ -12,7 +13,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from .config import INSTANCES_DIR, USER_AGENT
+from .config import DATA_DIR, INSTANCES_DIR, USER_AGENT
 from .net import open_url
 from .util import atomic_write_text, safe_filename
 from .versions import game_version_of, version_meta
@@ -109,6 +110,58 @@ def resolve_mod_file(mods_dir: Path, filename: str):
 
 MODS_STATE_FILE = "installed_mods.json"
 
+IGNORED_CONFLICTS_FILE = "ignored_conflicts.json"
+CONFLICT_IGNORES_DIR = DATA_DIR / "conflict-ignores"
+
+
+def _ignored_conflicts_path(root: Path) -> Path:
+    return CONFLICT_IGNORES_DIR / f"{Path(root).name}.json"
+
+
+def _read_ignored_list(path: Path) -> list:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    items = data.get("ignored") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return []
+    return sorted({str(item).strip() for item in items
+                   if str(item).strip()})
+
+
+def read_ignored_conflicts(root: Path) -> list:
+    """Conflict ids the user chose to hide for this profile.
+
+    The list belongs to the launcher, not to the build: it lives in the
+    launcher data directory so sharing or moving a profile never carries
+    personal "ignore" choices along. Older versions wrote the same file next
+    to the profile folder; it is migrated on first read.
+    """
+    root = Path(root)
+    path = _ignored_conflicts_path(root)
+    legacy = root / IGNORED_CONFLICTS_FILE
+    if legacy.is_file():
+        try:
+            if not path.is_file():
+                write_ignored_conflicts(root, _read_ignored_list(legacy))
+            legacy.unlink()
+        except OSError:
+            pass
+    return _read_ignored_list(path)
+
+
+def write_ignored_conflicts(root: Path, ids):
+    payload = {"ignored": sorted({str(item).strip() for item in ids
+                                  if str(item).strip()})}
+    path = _ignored_conflicts_path(Path(root))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(path, json.dumps(payload, indent=2, ensure_ascii=False))
+    try:
+        (Path(root) / IGNORED_CONFLICTS_FILE).unlink()
+    except OSError:
+        pass
+
 
 def read_mods_state(root: Path) -> dict:
     """project_id -> {filename, version_id, …} of mods installed by us."""
@@ -167,6 +220,7 @@ def _icon_data_url(data: bytes, name: str) -> str:
 JAR_IMPLICIT_DEPENDS = {
     "minecraft", "java", "fabricloader", "fabric-loader", "fabric",
     "forge", "neoforge", "quilt_loader", "quiltloader", "quilt_base",
+    "mixinextras",
 }
 
 
@@ -217,6 +271,43 @@ def jar_mod_meta(path: Path) -> dict:
                             info["provides"] = [
                                 str(item).strip().lower() for item in provided
                                 if str(item).strip()]
+                        # Fabric API and many mods bundle their modules as
+                        # nested jars (JiJ). Those jars satisfy dependencies
+                        # too, so collect their ids and provides.
+                        nested_ids = set()
+                        for item in data.get("jars") or []:
+                            if not isinstance(item, dict):
+                                continue
+                            member = str(item.get("file") or "").lstrip("/")
+                            if not member or member not in names:
+                                continue
+                            try:
+                                with zipfile.ZipFile(io.BytesIO(
+                                        read_bytes(member))) as nested:
+                                    nested_data = json.loads(
+                                        nested.read("fabric.mod.json").decode(
+                                            "utf-8"))
+                            except (KeyError, OSError, ValueError,
+                                    UnicodeDecodeError,
+                                    zipfile.BadZipFile):
+                                continue
+                            if not isinstance(nested_data, dict):
+                                continue
+                            for key in ("id",):
+                                value = str(nested_data.get(key)
+                                            or "").strip().lower()
+                                if value:
+                                    nested_ids.add(value)
+                            inner = nested_data.get("provides")
+                            if isinstance(inner, str):
+                                inner = [inner]
+                            if isinstance(inner, list):
+                                nested_ids.update(
+                                    str(entry).strip().lower()
+                                    for entry in inner
+                                    if str(entry).strip())
+                        info["provides"] = sorted(
+                            set(info["provides"]) | nested_ids)
                     icon = data.get("icon")
                     if isinstance(icon, dict):
                         # {"128": "icon_128.png"}: take the largest entry.
@@ -225,58 +316,64 @@ def jar_mod_meta(path: Path) -> dict:
                     if icon in names:
                         info["icon"] = _icon_data_url(read_bytes(icon), icon)
 
-            if not info["name"]:
-                member = ""
-                for candidate in ("META-INF/neoforge.mods.toml",
-                                  "META-INF/mods.toml"):
-                    if candidate in names:
-                        member = candidate
-                        break
-                if member:
-                    try:
-                        data = tomllib.loads(
-                            read_bytes(member).decode("utf-8"))
-                    except (ValueError, UnicodeDecodeError):
-                        data = {}
-                    blocks = data.get("mods") if isinstance(data, dict) else None
-                    block = blocks[0] if isinstance(blocks, list) and blocks else {}
-                    if isinstance(blocks, list):
-                        info["provides"] = sorted({
-                            str(item.get("modId")).strip().lower()
-                            for item in blocks
-                            if isinstance(item, dict)
-                            and str(item.get("modId") or "").strip()})
-                    if isinstance(block, dict):
-                        info["id"] = info["id"] or str(block.get("modId") or "")
-                        info["name"] = str(block.get("displayName") or "")
-                        info["version"] = str(block.get("version") or "")
-                        info["loader"] = ("neoforge" if "neoforge" in member
-                                          else "forge")
-                        logo = str(block.get("logoFile") or "").lstrip("/")
-                        if logo and logo in names:
-                            info["icon"] = info["icon"] or _icon_data_url(
-                                read_bytes(logo), logo)
-                    ranges = []
-                    required = []
-                    deps = data.get("dependencies") if isinstance(data, dict) else None
-                    for group in (deps.values() if isinstance(deps, dict) else []):
-                        for dep in (group if isinstance(group, list) else []):
-                            if not isinstance(dep, dict):
-                                continue
-                            mod_id = str(dep.get("modId") or "").strip().lower()
-                            if mod_id == "minecraft":
-                                value = str(dep.get("versionRange") or "").strip()
-                                if value:
-                                    ranges.append(value)
-                                continue
-                            mandatory = dep.get("mandatory")
-                            if isinstance(mandatory, str):
-                                mandatory = mandatory.strip().lower() == "true"
-                            if (mandatory and mod_id
-                                    and mod_id not in JAR_IMPLICIT_DEPENDS):
-                                required.append(mod_id)
-                    info["minecraft"] = ranges
-                    info["depends"] = sorted(set(required))
+            member = ""
+            for candidate in ("META-INF/neoforge.mods.toml",
+                              "META-INF/mods.toml"):
+                if candidate in names:
+                    member = candidate
+                    break
+            if member:
+                try:
+                    data = tomllib.loads(
+                        read_bytes(member).decode("utf-8"))
+                except (ValueError, UnicodeDecodeError):
+                    data = {}
+                blocks = data.get("mods") if isinstance(data, dict) else None
+                block = blocks[0] if isinstance(blocks, list) and blocks else {}
+                if isinstance(blocks, list):
+                    toml_ids = {
+                        str(item.get("modId")).strip().lower()
+                        for item in blocks
+                        if isinstance(item, dict)
+                        and str(item.get("modId") or "").strip()}
+                    info["provides"] = sorted(set(info["provides"]) | toml_ids)
+                if isinstance(block, dict):
+                    info["id"] = info["id"] or str(block.get("modId") or "")
+                    info["name"] = info["name"] or str(
+                        block.get("displayName") or "")
+                    info["version"] = info["version"] or str(
+                        block.get("version") or "")
+                    toml_loader = ("neoforge" if "neoforge" in member
+                                   else "forge")
+                    # A jar carrying both fabric.mod.json and a Forge manifest
+                    # is multi-loader: leave the loader blank so it is never
+                    # reported as the wrong loader for either profile.
+                    info["loader"] = "" if info["loader"] else toml_loader
+                    logo = str(block.get("logoFile") or "").lstrip("/")
+                    if logo and logo in names:
+                        info["icon"] = info["icon"] or _icon_data_url(
+                            read_bytes(logo), logo)
+                ranges = list(info["minecraft"])
+                required = list(info["depends"])
+                deps = data.get("dependencies") if isinstance(data, dict) else None
+                for group in (deps.values() if isinstance(deps, dict) else []):
+                    for dep in (group if isinstance(group, list) else []):
+                        if not isinstance(dep, dict):
+                            continue
+                        mod_id = str(dep.get("modId") or "").strip().lower()
+                        if mod_id == "minecraft":
+                            value = str(dep.get("versionRange") or "").strip()
+                            if value:
+                                ranges.append(value)
+                            continue
+                        mandatory = dep.get("mandatory")
+                        if isinstance(mandatory, str):
+                            mandatory = mandatory.strip().lower() == "true"
+                        if (mandatory and mod_id
+                                and mod_id not in JAR_IMPLICIT_DEPENDS):
+                            required.append(mod_id)
+                info["minecraft"] = list(dict.fromkeys(ranges))
+                info["depends"] = sorted(set(required))
 
             if not info["name"]:
                 manifest = read_bytes("META-INF/MANIFEST.MF").decode(
@@ -296,7 +393,7 @@ def _jar_meta_cached(path: Path, jars: dict) -> dict:
         stat = path.stat()
     except OSError:
         return {}
-    signature = f"icon4:{stat.st_size}:{stat.st_mtime_ns}"
+    signature = f"meta6:{stat.st_size}:{stat.st_mtime_ns}"
     entry = jars.get(path.name)
     if isinstance(entry, dict) and entry.get("signature") == signature:
         return entry

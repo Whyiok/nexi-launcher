@@ -24,9 +24,10 @@ const PET_TOP_DROP_MARGIN = 26;
    it stuck until the cursor really moves away again. */
 const PET_SNAP_MARGIN = 24;
 const PET_SNAP_RELEASE = 40;
-/* Idle pacing: wait a while, take a few short steps, then rest again. */
+/* Idle pacing: wait a while (up to four seconds), take a few short steps,
+   then rest again. */
 const PET_WALK_IDLE_MIN = 1400;
-const PET_WALK_IDLE_MAX = 2800;
+const PET_WALK_IDLE_MAX = 4000;
 const PET_WALK_STEP_MIN = 2000;
 const PET_WALK_STEP_MAX = 3000;
 
@@ -184,11 +185,11 @@ function petSnapTarget(spot) {
   if (!origin) return null;
   const rect = petPerchRect(spot);
   if (!rect) return null;
-  /* On the shelves the feet rest on the ledge (4px padding), not in the
-     middle of the box; the top bar seat is the slot itself. */
+  /* On the shelves the feet rest on the bottom edge; the top bar seat is the
+     slot itself. */
   const y = spot === "top"
     ? (rect.top + rect.bottom) / 2 - origin.top - origin.height / 2
-    : rect.bottom - 4 - origin.top - origin.height;
+    : rect.bottom - 2 - origin.top - origin.height;
   return {
     x: (rect.left + rect.right) / 2 - origin.left - origin.width / 2,
     y,
@@ -250,6 +251,9 @@ function applyPetSpot(spot, options) {
   document.body.dataset.petSpot = next;
   if (opts.persist) {
     try { localStorage.setItem(PET_SPOT_KEY, next); } catch (err) { /* noop */ }
+    if (typeof call === "function") {
+      try { call("set_pet_spot", next).catch(() => {}); } catch (err) { /* noop */ }
+    }
   }
   if (before) {
     const after = axi.el.getBoundingClientRect();
@@ -268,6 +272,13 @@ function applyPetSpot(spot, options) {
       }, 340);
     }
   }
+}
+
+/* Move the companion to the spot saved in settings.json. Called on every
+   state sync, so it only does work when the spot really changed. */
+function applyPetSpotState(spot) {
+  if (!PET_SPOTS.includes(spot) || spot === petSpot) return;
+  applyPetSpot(spot, { persist: false });
 }
 
 const axi = {
@@ -425,15 +436,22 @@ function petWalkBounds() {
     if (!petVisible(slot) || !petVisible(topbar)) return { min: 0, max: 0 };
     const slotRect = slot.getBoundingClientRect();
     const bar = topbar.getBoundingClientRect();
-    const centre = slotRect.left + slotRect.width / 2;
-    const half = slotRect.width / 2;
-    const right = document.querySelector(".topbar-right");
+    /* The stroll stays in the empty run next to the slot: the brand lockup
+       and the orb on its left, the search field and the tabs on its right,
+       are interface the companion must never sit on. */
+    const before = slot.previousElementSibling;
+    const leftEdge = petVisible(before)
+      ? before.getBoundingClientRect().right + 8
+      : bar.left + 6;
+    const right = document.querySelector(".topbar-search")
+      || document.querySelector(".topbar-center")
+      || document.querySelector(".topbar-right");
     const rightEdge = petVisible(right)
       ? right.getBoundingClientRect().left - 12
       : bar.right - 26;
     return {
-      min: bar.left + 6 - centre + half,
-      max: Math.max(0, rightEdge - centre - half),
+      min: Math.min(0, leftEdge - slotRect.left),
+      max: Math.max(0, rightEdge - slotRect.right),
     };
   }
   const parent = axi.el.parentElement;
@@ -520,7 +538,7 @@ function petBeginWalk() {
     /* Rest for a moment at the end of the stroll, then head the other way. */
     petStopWalking(false);
     axi.walkDir = -axi.walkDir;
-    petScheduleWalk(900 + Math.random() * 1100);
+    petScheduleWalk(1200 + Math.random() * 2800);
   }, duration + 140);
 }
 

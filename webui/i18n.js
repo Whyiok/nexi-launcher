@@ -15,8 +15,6 @@
     "Profiles": "Сборки",
     "New": "Новая",
     "Skins": "Скины",
-    "Bypass": "Обход",
-    "Network bypass (zapret) for blocked Minecraft servers and mod sites. Changes are saved automatically.": "Обход блокировок (zapret) для серверов Minecraft и сайтов модов. Изменения сохраняются автоматически.",
     "Settings": "Настройки",
     "PROFILES": "СБОРКИ",
     "empty": "пусто",
@@ -40,6 +38,8 @@
     "Launcher error": "Ошибка лаунчера",
     "Dismiss": "Закрыть",
     "Dismiss notification": "Закрыть уведомление",
+    "Show full": "Открыть полностью",
+    "Show less": "Свернуть",
     "Done": "Готово",
     "Mod installed": "Мод установлен",
     "Resource pack installed": "Ресурспак установлен",
@@ -69,6 +69,10 @@
     "Disable": "Отключить",
     "Disable mod": "Отключить мод",
     "Hide": "Скрыть",
+    "Ignore": "Игнорировать",
+    "Restore": "Вернуть",
+    "Show or hide ignored conflicts": "Показать или скрыть игнорируемые конфликты",
+    "Hide this conflict until you restore it": "Скрыть конфликт, пока вы его не вернёте",
     "Enable this mod": "Включить мод",
     "Disable this mod": "Отключить мод",
     "switched off": "выключен",
@@ -163,6 +167,8 @@
     "Install": "Установить",
     "Uninstall": "Удалить",
     "Update": "Обновить",
+    "Choose version": "Выбрать версию",
+    "Update this mod": "Обновить этот мод",
     "Add profile": "Добавить сборку",
     "Select a profile to install a loader.": "Выберите сборку, чтобы установить загрузчик.",
     "Refresh builds": "Обновить сборки",
@@ -253,71 +259,25 @@
     /* Accounts */
     "Account and Minecraft launch options. Changes are saved automatically.": "Аккаунт и параметры запуска Minecraft. Изменения сохраняются автоматически.",
     "Sign in, pick the account this launcher plays with, and change your skin. Changes are saved automatically.": "Войдите, выберите аккаунт, с которым играет лаунчер, и смените скин. Изменения сохраняются автоматически.",
-    "Minecraft launch options, appearance and the launcher itself. Changes are saved automatically.": "Параметры запуска Minecraft, оформление и сам лаунчер. Изменения сохраняются автоматически.",
+    "Accounts, Minecraft launch options, appearance and the launcher itself. Changes are saved automatically.": "Аккаунты, параметры запуска Minecraft, оформление и сам лаунчер. Изменения сохраняются автоматически.",
     "Account and skin": "Аккаунт и скин",
     "Shared folder": "Общая папка",
     "ACCOUNT": "АККАУНТ",
-    "offline": "оффлайн",
     "Drag an account with the mouse to change its order.": "Перетаскивайте аккаунт мышью, чтобы изменить порядок.",
     "ADD ACCOUNT": "ДОБАВИТЬ АККАУНТ",
     "Microsoft": "Microsoft",
-    "Ely.by": "Ely.by",
-    "Offline": "Оффлайн",
     "Not signed in": "Вход не выполнен",
     "Sign in to add a Microsoft account. You can add more than one and switch between them at any time.": "Войдите, чтобы добавить аккаунт Microsoft. Аккаунтов может быть несколько — переключайтесь между ними в любое время.",
     "Sign in": "Войти",
-    "SIGN-IN CODE": "КОД ДЛЯ ВХОДА",
-    "Enter this code at": "Введите этот код на",
-    ". The browser should open by itself; you can also open the page on any device.": ". Браузер должен открыться сам; страницу можно открыть и на другом устройстве.",
-    "Advanced: Azure Client ID": "Дополнительно: Azure Client ID",
-    "A built-in Client ID is already configured — leave the field empty to use it. Paste your own Azure application ID only if you want a different app registration.": "Встроенный Client ID уже настроен — оставьте поле пустым, чтобы использовать его. Вставляйте свой Azure Application ID, только если нужна другая регистрация приложения.",
-    "AZURE CLIENT ID": "AZURE CLIENT ID",
+    "Finish signing in in the browser window that just opened. If it did not open, visit": "Завершите вход в только что открывшемся окне браузера. Если оно не открылось, перейдите на",
     "Save": "Сохранить",
-    "How to get your own Client ID (free, ~5 minutes)": "Как получить свой Client ID (бесплатно, ~5 минут)",
-    "and sign in.": "и войдите.",
-    "Go to": "Перейдите в",
-    "Name it anything, pick": "Назовите как угодно, выберите",
-    "Personal Microsoft accounts only": "Только личные аккаунты Microsoft",
-    ", then press": ", затем нажмите",
-    "Register": "Register",
     "Copy the": "Скопируйте",
-    "from the overview page.": "со страницы обзора.",
     ", set": ", установите",
     "to": "в",
-    "and save.": "и сохраните.",
-    "Paste the ID above, press Save, then Sign in.": "Вставьте ID выше, нажмите Save, затем Sign in.",
-    "Sign in with browser": "Войти через браузер",
-    "A browser page opens on ely.by — sign in there and the launcher picks your account up automatically. No password to type here.": "Откроется страница ely.by — войдите там, и лаунчер подхватит аккаунт автоматически. Пароль здесь вводить не нужно.",
-    "Waiting for the browser…": "Ждём браузер…",
-    "Finish signing in on the ely.by page that just opened.": "Завершите вход на только что открытой странице ely.by.",
-    "Sign in with password instead": "Войти по паролю",
-    "ELY.BY EMAIL OR USERNAME": "ELY.BY: ПОЧТА ИЛИ НИК",
-    "PASSWORD": "ПАРОЛЬ",
-    "TWO-FACTOR CODE": "КОД ДВУХФАКТОРКИ",
-    "Sign in with Ely.by": "Войти через Ely.by",
-    "The password goes only to ely.by and is never stored. First launch downloads authlib-injector, which signs the game in and loads Ely.by skins.": "Пароль отправляется только на ely.by и не сохраняется. При первом запуске скачается authlib-injector — он выполняет вход в игру и загружает скины Ely.by.",
-    "Advanced: browser sign-in (OAuth) setup": "Дополнительно: настройка входа через браузер (OAuth)",
-    "Browser sign-in only needs an Ely.by Client ID for a “Desktop application” (PKCE, no secret). A “Website” app also works — then paste its Client Secret too. Enter them here once; everyone using this copy of the launcher can then sign in with the button above.": "Для входа через браузер нужен Client ID приложения Ely.by типа “Desktop application” (PKCE, без секрета). Подойдёт и “Website” — тогда добавьте Client Secret. Введите их один раз: после этого кнопка входа будет работать для всех, кто пользуется этой копией лаунчера.",
-    "OAUTH CLIENT ID": "OAUTH CLIENT ID",
-    "OAUTH CLIENT SECRET (OPTIONAL)": "OAUTH CLIENT SECRET (НЕОБЯЗАТЕЛЬНО)",
-    "REDIRECT URI": "REDIRECT URI",
-    "How to get a Client ID (and a Secret)": "Как получить Client ID (и Secret)",
-    "Open your applications page and create a new application.": "Откройте страницу приложений и создайте новое приложение.",
-    "is the simplest choice: it uses PKCE, so only a Client ID is needed.": "— простейший вариант: используется PKCE, поэтому нужен только Client ID.",
-    "also works but then the Client Secret is required.": "тоже подойдёт, но тогда потребуется Client Secret.",
-    "Add the exact": "Добавьте точный",
-    "shown above (by default": "указанный выше (по умолчанию",
-    ") to that application.": ") в это приложение.",
-    "Copy the application's": "Скопируйте",
-    "— and its": "— и",
-    "if it has one — into the fields above and press Save.": "если он есть — в поля выше и нажмите Save.",
     "Press": "Нажмите",
     "Add": "Добавить",
-    "Offline accounts skip signing in. The game uses the name you type here; skins come from the profile files.": "Оффлайн-аккаунты не требуют входа. Игра использует введённое имя; скины берутся из файлов сборки.",
     "No accounts yet — add one below.": "Аккаунтов пока нет — добавьте ниже.",
     "Microsoft account": "Аккаунт Microsoft",
-    "Ely.by account": "Аккаунт Ely.by",
-    "Offline account": "Оффлайн-аккаунт",
     "Sign in with your Nexi account": "Войдите в аккаунт Nexi",
     "Use the Nexi ID, e-mail or @username of your account on the Nexi site.": "Введите Nexi ID, email или @имя пользователя вашего аккаунта на сайте Nexi.",
     "NEXI ID, E-MAIL OR @USERNAME": "NEXI ID, EMAIL ИЛИ @ИМЯ ПОЛЬЗОВАТЕЛЯ",
@@ -336,7 +296,7 @@
     "signed in": "вход выполнен",
     "not signed in": "вход не выполнен",
     "Change linked account": "Сменить аккаунт",
-    "The Minecraft account linked to your Nexi profile on the site. Microsoft and Ely.by nicknames are verified by the site before they are saved.": "Minecraft-аккаунт, привязанный к вашему профилю Nexi на сайте. Ники Microsoft и Ely.by проверяются сайтом перед сохранением.",
+    "The Minecraft account linked to your Nexi profile on the site. Microsoft nicknames are verified by the site before they are saved.": "Minecraft-аккаунт, привязанный к вашему профилю Nexi на сайте. Ники Microsoft проверяются сайтом перед сохранением.",
     "Refresh profile": "Обновить профиль",
     "Sign out": "Выйти",
     "Advanced: Nexi site address": "Дополнительно: адрес сайта Nexi",
@@ -430,15 +390,6 @@
     "Nexi site address saved.": "Адрес сайта Nexi сохранён.",
     "Active": "Активный",
     "Use": "Использовать",
-    "Built-in Client ID is used": "Используется встроенный Client ID",
-    "Application (client) ID": "Application (client) ID",
-    "Client ID from account.ely.by": "Client ID из account.ely.by",
-    "Leave blank to use PKCE (no secret)": "Оставьте пустым для PKCE (без секрета)",
-    "Saved — leave blank to keep": "Сохранено — оставьте пустым, чтобы не менять",
-    "A browser page opens on ely.by — sign in there and the launcher adds that account automatically. No password to type here.": "Откроется страница ely.by — войдите там, и лаунчер автоматически добавит аккаунт. Пароль здесь вводить не нужно.",
-    "Browser sign-in is not configured yet. Open “Advanced: browser sign-in (OAuth) setup” below and add an Ely.by Client ID — a “Desktop application” app (PKCE) needs no secret — or use the password form.": "Вход через браузер ещё не настроен. Откройте ниже «Дополнительно: настройка входа через браузер (OAuth)» и добавьте Client ID Ely.by — приложению “Desktop application” (PKCE) секрет не нужен — или войдите по паролю.",
-    "Browser sign-in is ready — a built-in Ely.by Client ID is used (PKCE, no secret). You can override it below.": "Вход через браузер готов — используется встроенный Client ID Ely.by (PKCE, без секрета). Его можно переопределить ниже.",
-    "Browser sign-in is configured. You can change the credentials below at any time.": "Вход через браузер настроен. Учётные данные можно изменить ниже в любое время.",
 
     /* Settings tabs and per-profile game defaults */
     "Settings sections": "Разделы настроек",
@@ -508,6 +459,13 @@
     "Design: M3 Expressive.": "Дизайн: M3 Expressive.",
     "Colour mode": "Цветовая тема",
     "Dark is the default; light switches to white surfaces.": "Тёмная используется по умолчанию; светлая делает фон белым.",
+    "Snowfall": "Снег",
+    "Snow across the whole launcher. Turn it off for a calmer look.": "Снег по всему лаунчеру. Выключите его, если хотите более спокойный вид.",
+    "On": "Вкл.",
+    "Off": "Выкл.",
+    "Could not save the snowfall.": "Не удалось сохранить настройку снега.",
+    "Snowfall: on.": "Снег: включён.",
+    "Snowfall: off.": "Снег: выключен.",
     "Dark": "Тёмная",
     "Light": "Светлая",
     "Language": "Язык",
@@ -619,7 +577,6 @@
     "Mojang game files": "Файлы игры Mojang",
     "Mojang libraries": "Библиотеки Mojang",
     "Mojang assets": "Ресурсы Mojang",
-    "BMCLAPI mirror": "Зеркало BMCLAPI",
     "Modrinth API": "API Modrinth",
     "Modrinth files": "Файлы Modrinth",
     "CurseForge API": "API CurseForge",
@@ -632,7 +589,6 @@
     "Forge promotions": "Промо-версии Forge",
     "NeoForge maven": "Maven NeoForge",
     "NeoForge maven (official)": "Maven NeoForge (официальный)",
-    "NeoForge maven (BMCLAPI)": "Maven NeoForge (BMCLAPI)",
     "Prism meta (NeoForge fallback)": "Метаданные Prism (резерв NeoForge)",
     "Mojang auth": "Авторизация Mojang",
     "Mojang session server": "Сессии Mojang",
@@ -641,9 +597,6 @@
     "Microsoft sign-in": "Вход Microsoft",
     "Xbox Live auth": "Авторизация Xbox Live",
     "Xbox security token": "Токен безопасности Xbox",
-    "Ely.by auth": "Авторизация Ely.by",
-    "Ely.by account": "Аккаунт Ely.by",
-    "Ely.by skins": "Скины Ely.by",
     "GitHub API (updates)": "API GitHub (обновления)",
     "GitHub release files": "Файлы релизов GitHub",
     /* Host categories */
@@ -652,40 +605,6 @@
     "Loaders": "Загрузчики",
     "Updates": "Обновления",
 
-    /* Bypass (zapret) */
-    "BYPASS (ZAPRET)": "ОБХОД (ZAPRET)",
-    "DPI bypass": "Обход блокировок DPI",
-    "Checking for an installed copy…": "Проверяем, установлен ли zapret…",
-    "STRATEGY": "СТРАТЕГИЯ",
-    "Enable bypass": "Включить обход",
-    "Apply domains again": "Добавить адреса и включить",
-    "Download & enable": "Скачать и настроить",
-    "Confirm download": "Подтвердить скачивание",
-    "Turn the bypass on when the launcher starts": "Включать обход при запуске лаунчера",
-    "Something failed to load": "Что-то не загрузилось",
-    "Enable bypass and add address": "Включить обход и добавить адрес",
-    /* Mirror / bypass choice */
-    "MIRROR / BYPASS": "ЗЕРКАЛО / ОБХОД",
-    "Automatic — use the mirror only when a host is blocked":
-      "Автоматически — зеркало только когда адрес заблокирован",
-    "Always use the BMCLAPI mirror": "Всегда использовать зеркало BMCLAPI",
-    "Never use the mirror — rely on the bypass":
-      "Не использовать зеркало — полагаться на обход",
-    "MIRROR OR BYPASS": "ЗЕРКАЛО ИЛИ ОБХОД",
-    "Something is blocked on this network": "Часть сети заблокирована",
-    "The server did not answer directly, so the launcher switched to the BMCLAPI mirror. Choose what it should do from now on — the choice is saved, and you can change it later in Settings → Network.":
-      "Сервер не ответил напрямую, поэтому лаунчер переключился на зеркало BMCLAPI. Выберите, что делать дальше: решение сохранится, и его можно изменить в «Настройки → Сеть».",
-    "Always use the mirror": "Всегда использовать зеркало",
-    "Downloads go straight to the BMCLAPI mirror. No bypass and no administrator prompt.":
-      "Скачивание идёт сразу с зеркала BMCLAPI. Без обхода и без запроса прав администратора.",
-    "Always use the bypass": "Всегда использовать обход",
-    "Keep the official servers and turn on zapret. The mirror is never used again.":
-      "Оставить официальные серверы и включить zapret. Зеркало больше не используется.",
-    "Decide automatically every time": "Решать автоматически каждый раз",
-    "Not now": "Не сейчас",
-    "Uses unsigned third-party binaries (WinDivert). Antivirus may flag them, Windows will ask for administrator rights, and the network may briefly drop while the bypass restarts.": "Используются сторонние неподписанные бинарники (WinDivert). Антивирус может на них ругаться, Windows запросит права администратора, а сеть может на несколько секунд прерваться при перезапуске обхода.",
-    "Adds the launcher's hosts to the general list (list-general-user.txt) and turns the bypass on. Existing entries are never duplicated.": "Добавляет адреса лаунчера в общий список (list-general-user.txt) и включает обход. Уже существующие строки не дублируются.",
-    "Not checked yet.": "Проверка не выполнялась.",
     "LAUNCHER UPDATE": "ОБНОВЛЕНИЕ ЛАУНЧЕРА",
     "Not checked": "Не проверялось",
     "Up to date": "Последняя версия",
@@ -714,19 +633,13 @@
     "Classic": "Классическая",
     "Slim": "Тонкая",
     "A skin is a 64×64 or 64×32 PNG. The file is stored by the launcher and never sent anywhere except the account you apply it to.": "Скин — это PNG 64×64 или 64×32. Лаунчер хранит файл и отправляет его только тому аккаунту, к которому вы применяете скин.",
-    "Change skin on ely.by →": "Сменить скин на ely.by →",
     "Ready.": "Готово.",
     "No account selected": "Аккаунт не выбран",
     "No account": "Нет аккаунта",
     "No accounts": "Нет аккаунтов",
     "Add an account in Settings first.": "Сначала добавьте аккаунт в настройках.",
-    "Ely.by keeps skins on its website; the game loads them through authlib-injector.": "Ely.by хранит скины на своём сайте; игра загружает их через authlib-injector.",
     "The skin belongs to this account and shows in every profile.": "Скин принадлежит этому аккаунту и отображается во всех сборках.",
-    "Offline accounts cannot use server-side skins.": "Оффлайн-аккаунты не могут использовать серверные скины.",
-    "The skin cannot be changed from the launcher. Use the link below to open ely.by/skins, upload the PNG there and it will show up in game.": "Скин нельзя сменить из лаунчера. Откройте по ссылке ниже ely.by/skins, загрузите туда PNG — и он появится в игре.",
     "A skin is a 64×64 or 64×32 PNG. It is stored by the launcher and only sent to the account you apply it to.": "Скин — это PNG 64×64 или 64×32. Лаунчер хранит его и отправляет только тому аккаунту, к которому вы применяете скин.",
-    "Offline accounts cannot change their skin. Add a Microsoft or Ely.by account to manage one.": "Оффлайн-аккаунты не могут менять скин. Добавьте аккаунт Microsoft или Ely.by.",
-    "Current skin loaded from ely.by": "Текущий скин загружен с ely.by",
     "Built-in default skin — choose a PNG to replace it.": "Встроенный скин по умолчанию — выберите PNG, чтобы заменить его.",
     "No skin chosen yet": "Скин ещё не выбран",
     "SKIN HISTORY": "ИСТОРИЯ СКИНОВ",
@@ -736,7 +649,6 @@
     "Confirm clear": "Подтвердить очистку",
     "Skin history cleared.": "История скинов очищена.",
     "Could not clear the skin history.": "Не удалось очистить историю скинов.",
-    "offline mode · mojang + modrinth": "оффлайн-режим · mojang + modrinth",
 
     /* Empty-state and misc UI */
     "Edit": "Изменить",
@@ -766,8 +678,6 @@
     "Search versions": "Поиск версий",
     "Search by name": "Поиск по названию",
     "6-digit code": "6-значный код",
-    "Only for Website apps — leave blank for PKCE": "Только для Website-приложений — оставьте пустым для PKCE",
-    "Offline player name": "Имя оффлайн-игрока",
     "Automatic — downloaded for each version": "Автоматически — загружается для каждой версии",
 
     /* Dynamic status messages */
@@ -777,16 +687,6 @@
     "Done.": "Готово.",
     "Profile icon updated.": "Иконка сборки обновлена.",
     "Profile icon removed.": "Иконка сборки удалена.",
-    "Enter your Ely.by e-mail/username and password.": "Введите почту/ник и пароль Ely.by.",
-    "Signing in to Ely.by…": "Вход в Ely.by…",
-    "Ely.by sign-in failed.": "Не удалось войти в Ely.by.",
-    "Could not start Ely.by browser sign-in.": "Не удалось запустить вход через браузер Ely.by.",
-    "Waiting for Ely.by sign-in in the browser…": "Ждём вход в Ely.by в браузере…",
-    "Ely.by browser sign-in cancelled.": "Вход в Ely.by через браузер отменён.",
-    "Enter the Ely.by OAuth Client ID.": "Введите OAuth Client ID Ely.by.",
-    "Could not save the OAuth settings.": "Не удалось сохранить настройки OAuth.",
-    "Browser sign-in is ready. Press “Sign in with browser”.": "Вход через браузер готов. Нажмите «Войти через браузер».",
-    "Saved. Add the Ely.by Client ID before browser sign-in works.": "Сохранено. Добавьте Client ID Ely.by, чтобы включить вход через браузер.",
     "Could not switch accounts.": "Не удалось переключить аккаунт.",
     "Could not change the account.": "Не удалось сменить аккаунт.",
     "Active account switched.": "Активный аккаунт переключён.",
@@ -811,11 +711,7 @@
     "Custom colour applied: ": "Свой цвет применён: ",
     "Could not remove the account.": "Не удалось удалить аккаунт.",
     "Account removed.": "Аккаунт удалён.",
-    "Type an offline player name first.": "Сначала введите имя оффлайн-игрока.",
     "Could not add the account.": "Не удалось добавить аккаунт.",
-    "Could not save the Client ID.": "Не удалось сохранить Client ID.",
-    "Client ID saved.": "Client ID сохранён.",
-    "Client ID cleared.": "Client ID очищен.",
     "Could not start Microsoft sign-in.": "Не удалось запустить вход Microsoft.",
     "Waiting for Microsoft sign-in…": "Ждём вход Microsoft…",
     "Microsoft sign-in cancelled.": "Вход Microsoft отменён.",
@@ -851,7 +747,6 @@
     "Enter the sign-in code in the browser to finish.": "Введите код входа в браузере, чтобы завершить.",
     "Microsoft sign-in failed.": "Не удалось войти в Microsoft.",
     "Microsoft account removed.": "Аккаунт Microsoft удалён.",
-    "Ely.by browser sign-in failed.": "Не удалось войти в Ely.by через браузер.",
     "Select a Minecraft version first.": "Сначала выберите версию Minecraft.",
     "Saving changes…": "Сохраняем изменения…",
     "Creating…": "Создаём…",
@@ -919,7 +814,6 @@
     "Game settings": "Настройки игры",
     "Appearance settings": "Настройки оформления",
     "Network settings": "Настройки сети",
-    "Bypass settings": "Настройки обхода",
     "Launcher settings": "Настройки лаунчера",
     "New profile": "Новая сборка",
     "Create another isolated build": "Создать ещё одну отдельную сборку",
@@ -944,11 +838,20 @@
     "A few quick choices and you are ready to play.": "Пара быстрых настроек — и можно играть.",
     "Interface language": "Язык интерфейса",
     "Theme and colour mode": "Тема и режим оформления",
-    "Network bypass for blocked Minecraft servers": "Обход блокировок для серверов Minecraft",
     "LANGUAGE": "ЯЗЫК",
     "Choose your language": "Выберите язык",
     "The interface changes right away; everything else follows.": "Интерфейс переключится сразу, остальное — следом.",
     "APPEARANCE": "ОФОРМЛЕНИЕ",
+    "TERMS & PRIVACY": "УСЛОВИЯ И КОНФИДЕНЦИАЛЬНОСТЬ",
+    "Before you start": "Перед началом",
+    "Nexi Launcher is an unofficial launcher for Minecraft: Java Edition. The documents below explain what it does and which data it stores on your computer.": "Nexi Launcher — неофициальный лаунчер для Minecraft: Java Edition. В документах ниже описано, что он делает и какие данные хранит на вашем компьютере.",
+    "Terms of Use and Privacy Policy": "Условия использования и политика конфиденциальности",
+    "I have read and accept the": "Я прочитал(а) и принимаю",
+    "Terms of Use": "Условия использования",
+    "and the": "и",
+    "Privacy Policy": "Политику конфиденциальности",
+    "The documents the launcher asks you to accept at first launch: what it does, which data it stores and which services it talks to.": "Документы, которые лаунчер предлагает принять при первом запуске: что он делает, какие данные хранит и к каким сервисам обращается.",
+    "Read": "Прочитать",
     "Make it yours": "Настройте под себя",
     "Pick an accent colour and a colour mode.": "Выберите акцентный цвет и режим оформления.",
     "Pick an accent colour, a colour mode and a design.": "Выберите акцентный цвет, режим оформления и дизайн.",
@@ -956,28 +859,12 @@
     "Accent colour": "Акцентный цвет",
     "Colour mode": "Режим оформления",
     "Dark is the default; light switches to white surfaces.": "Тёмный — по умолчанию; светлый переключает на белые поверхности.",
-    "BYPASS": "ОБХОД",
-    "Network bypass (zapret)": "Обход блокировок (zapret)",
-    "Minecraft servers and mod sites are often blocked by the provider. The bypass brings them back.": "Провайдеры часто блокируют серверы Minecraft и сайты модов. Обход возвращает к ним доступ.",
-    "Checking for zapret…": "Ищем zapret…",
-    "zapret and WinDivert are third-party unsigned binaries. Windows asks for administrator rights and some antivirus tools flag them. You can skip this step and enable the bypass later in the Bypass tab.": "zapret и WinDivert — сторонние неподписанные программы. Windows запросит права администратора, а некоторые антивирусы могут на них ругаться. Шаг можно пропустить и включить обход позже на вкладке «Обход».",
-    "Turn the bypass on": "Включить обход",
-    "Download and enable": "Скачать и включить",
     "Back": "Назад",
     "Get started": "Начать",
     "Continue": "Продолжить",
     "Finish": "Готово",
     "Setup skipped — everything can be changed in Settings.": "Настройка пропущена — всё можно изменить в «Настройках».",
     "Ready.": "Готово.",
-    "Could not check for zapret.": "Не удалось проверить zapret.",
-    "zapret is not installed on this computer.": "zapret не установлен на этом компьютере.",
-    "Turning the bypass on… Confirm the Windows administrator prompt.": "Включаем обход… Подтвердите запрос прав администратора Windows.",
-    "Downloading zapret and turning the bypass on… Confirm the Windows administrator prompt.": "Скачиваем zapret и включаем обход… Подтвердите запрос прав администратора Windows.",
-    "Could not run the bypass.": "Не удалось запустить обход.",
-    "The bypass is running. You can change it later in the Bypass tab.": "Обход включён. Изменить его можно позже на вкладке «Обход».",
-    "Cancelled — the bypass was not changed.": "Отменено — обход не изменён.",
-    "zapret is not installed. Use “Download and enable” to install it.": "zapret не установлен. Нажмите «Скачать и включить», чтобы установить его.",
-    "Could not turn the bypass on.": "Не удалось включить обход.",
 
     /* First-run game and performance defaults */
     "PERFORMANCE & GAME": "ПРОИЗВОДИТЕЛЬНОСТЬ И ИГРА",
@@ -994,18 +881,18 @@
     "Memory size was not detected — choose how much RAM Minecraft should use.": "Объём памяти не определён — выберите, сколько ОЗУ выделить Minecraft.",
     "FIRST-RUN SETUP": "ПЕРВЫЙ ЗАПУСК",
     "Run the welcome screen again": "Открыть экран приветствия снова",
-    "Review the language, appearance, network bypass and Minecraft defaults chosen at first launch. Nothing is reset.": "Ещё раз пройдите выбор языка, оформления, обхода блокировок и настроек Minecraft, сделанный при первом запуске. Ничего не сбрасывается.",
+    "Review the language, appearance and Minecraft defaults chosen at first launch. Nothing is reset.": "Ещё раз пройдите выбор языка, оформления и настроек Minecraft, сделанный при первом запуске. Ничего не сбрасывается.",
     "Open welcome screen": "Открыть приветствие",
 
     /* Site-initiated Minecraft account link */
     "Link a Minecraft account?": "Привязать аккаунт Minecraft?",
     "Link account": "Привязать аккаунт",
     "Choose an account in the launcher window.": "Выберите аккаунт в окне лаунчера.",
-    "No Microsoft or Ely.by account is signed in here. Sign in under Settings → Accounts, then start the link again.": "Здесь нет аккаунтов Microsoft или Ely.by со входом. Войдите в «Настройки → Аккаунты» и начните привязку снова.",
+    "No Microsoft account is signed in here. Sign in under Settings → Accounts, then start the link again.": "Здесь нет аккаунта Microsoft. Войдите в «Настройки → Аккаунты» и начните привязку снова.",
     "Linking…": "Привязываем…",
     "Could not link the Minecraft account.": "Не удалось привязать Minecraft-аккаунт.",
     "Could not start linking the Minecraft account.": "Не удалось начать привязку Minecraft-аккаунта.",
-    "Links your Minecraft account through the Nexi site. The site opens the launcher and asks which Microsoft or Ely.by account you are signed in with.": "Привязывает Minecraft-аккаунт через сайт Nexi. Сайт открывает лаунчер и спрашивает, под каким аккаунтом Microsoft или Ely.by вы вошли.",
+    "Links your Minecraft account through the Nexi site. The site opens the launcher and asks which Microsoft account you are signed in with.": "Привязывает Minecraft-аккаунт через сайт Nexi. Сайт открывает лаунчер и спрашивает, под каким аккаунтом Microsoft вы вошли.",
 
     /* Status bar and its session history */
     "Copy status": "Копировать статус",
@@ -1036,12 +923,6 @@
     "Drop a modpack to install": "Перетащите модпак для установки",
     ".mrpack or .zip — it becomes a new profile": ".mrpack или .zip — он станет новой сборкой",
 
-    /* Offline accounts are gated behind a Microsoft sign-in */
-    "Offline accounts unlock after you sign in with Microsoft.": "Оффлайн-аккаунты станут доступны после входа через Microsoft.",
-    "Sign in with Microsoft before adding an offline account.": "Войдите через Microsoft, чтобы добавить оффлайн-аккаунт.",
-    "Sign in with Microsoft before using an offline account.": "Войдите через Microsoft, чтобы использовать оффлайн-аккаунт.",
-    "Sign in with Microsoft before playing with an offline account.": "Войдите через Microsoft, чтобы играть с оффлайн-аккаунтом.",
-    "Offline accounts are disabled in this build.": "Оффлайн-аккаунты отключены в этой сборке.",
 
     /* Build versions (snapshots) */
     "Versions": "Версии",
@@ -1277,128 +1158,6 @@
     [/^Could not check for updates: (.+)$/, (m) =>
       `Не удалось проверить обновления: ${m[1]}`],
     [/^Update failed\.$/, () => "Не удалось обновить."],
-    /* Bypass (zapret) */
-    [/^(.+) · service running(?: · (.+))?$/, (m) =>
-      `${m[1]} · служба запущена${m[2] ? ` · ${m[2]}` : ""}`],
-    [/^(.+) · service stopped(?: · (.+))?$/, (m) =>
-      `${m[1]} · служба остановлена${m[2] ? ` · ${m[2]}` : ""}`],
-    [/^(.+) · running(?: · (.+))?$/, (m) =>
-      `${m[1]} · работает${m[2] ? ` · ${m[2]}` : ""}`],
-    [/^(.+) · not running$/, (m) => `${m[1]} · не работает`],
-    [/^Not installed$/, () => "Не установлен"],
-    [/^not found$/, () => "не найден"],
-    [/^zapret found · bypass is running \((.+)\)\.$/, (m) =>
-      `zapret найден · обход включён (${m[1]}).`],
-    [/^zapret found · bypass is running\.$/, () =>
-      "zapret найден · обход включён."],
-    [/^zapret found in (.+) · the bypass is not running\.$/, (m) =>
-      `zapret найден в ${m[1]} · обход не включён.`],
-    [/^Checking…$/, () => "Проверяем…"],
-    [/^zapret was not found\. Downloading puts it in the launcher's data folder and configures the general list automatically\.$/, () =>
-      "zapret не найден. При скачивании он попадёт в папку данных лаунчера, а общий список настроится автоматически."],
-    [/^The zapret service is running, but its folder could not be read\. Choose the folder manually\.$/, () =>
-      "Служба zapret запущена, но её папку прочитать не удалось. Укажите папку вручную."],
-    [/^(\d+) launcher address\(es\) missing from (.+)\.$/, (m) =>
-      `В ${m[2]} не хватает адресов лаунчера: ${m[1]}.`],
-    [/^All launcher addresses are already in (.+)\.$/, (m) =>
-      `Все адреса лаунчера уже есть в ${m[1]}.`],
-    [/^Using (.+)\.$/, (m) => `Используется ${m[1]}.`],
-    [/^Strategy: (.+)\.$/, (m) => `Стратегия: ${m[1]}.`],
-    [/^Click again to download the latest zapret release and configure it\.$/, () =>
-      "Нажмите ещё раз, чтобы скачать свежий релиз zapret и настроить его."],
-    [/^Click again to confirm\.$/, () => "Нажмите ещё раз для подтверждения."],
-    [/^Downloading zapret — confirm the administrator prompt…$/, () =>
-      "Скачиваем zapret — подтвердите запрос прав администратора…"],
-    [/^Applying the list — confirm the administrator prompt…$/, () =>
-      "Применяем список — подтвердите запрос прав администратора…"],
-    [/^Adding the failed address and turning the bypass on — confirm the administrator prompt…$/, () =>
-      "Добавляем адрес, который не загрузился, и включаем обход — подтвердите запрос прав администратора…"],
-    [/^(.+) did not load\. Add (these addresses|this address) to the bypass list and turn the bypass on\?$/, (m) =>
-      `${m[1]} не загрузилось. Добавить ${m[2] === "this address" ? "этот адрес" : "эти адреса"} в список обхода и включить его?`],
-    [/^The bypass will start together with the launcher\.$/, () =>
-      "Обход будет включаться вместе с лаунчером."],
-    [/^The bypass will not start automatically\.$/, () =>
-      "Обход больше не будет включаться автоматически."],
-    /* Mirror / bypass choice */
-    [/^(.+) is blocked on this network\. Choose how the launcher should download from now on\.$/, (m) =>
-      `${m[1]} заблокирован в этой сети. Как лаунчеру скачивать дальше?`],
-    [/^A download server is blocked on this network\. Choose how the launcher should download from now on\.$/, () =>
-      "Сервер загрузки заблокирован в этой сети. Как лаунчеру скачивать дальше?"],
-    [/^The launcher will pick the mirror automatically\.$/, () =>
-      "Лаунчер будет сам выбирать зеркало при необходимости."],
-    [/^The launcher will always use the BMCLAPI mirror\.$/, () =>
-      "Лаунчер всегда будет использовать зеркало BMCLAPI."],
-    [/^The launcher will never use the mirror\.$/, () =>
-      "Лаунчер больше не будет использовать зеркало."],
-    [/^Saving the choice…$/, () => "Сохраняем выбор…"],
-    [/^The choice could not be saved\.$/, () => "Не удалось сохранить выбор."],
-    [/^Checking the bypass…$/, () => "Проверяем обход…"],
-    [/^Turning the bypass on — confirm the administrator prompt…$/, () =>
-      "Включаем обход — подтвердите запрос прав администратора…"],
-    [/^The bypass is on; the mirror will not be used\.$/, () =>
-      "Обход включён; зеркало больше не будет использоваться."],
-    [/^Confirm the zapret download in the Bypass tab to use the bypass\.$/, () =>
-      "Подтвердите скачивание zapret на вкладке «Обход», чтобы использовать обход."],
-    [/^Could not turn the bypass on\.$/, () => "Не удалось включить обход."],
-    [/^Stopping the bypass…$/, () => "Останавливаем обход…"],
-    [/^Looking for zapret…$/, () => "Ищем zapret…"],
-    [/^Downloading zapret…$/, () => "Скачиваем zapret…"],
-    [/^Downloading the latest zapret release from GitHub…$/, () =>
-      "Скачиваем последний релиз zapret с GitHub…"],
-    [/^Turning the bypass on…$/, () => "Включаем обход…"],
-    [/^Applying the list and \(re\)starting the bypass — confirm the Windows administrator prompt…$/, () =>
-      "Применяем список и перезапускаем обход — подтвердите запрос администратора Windows…"],
-    [/^zapret (.+) unpacked\.$/, (m) => `zapret ${m[1]} распакован.`],
-    [/^Added (\d+) address\(es\) to (.+)\.$/, (m) =>
-      `Добавлено адресов в ${m[2]}: ${m[1]}.`],
-    [/^(.+) already contains every launcher address\.$/, (m) =>
-      `В ${m[1]} уже есть все адреса лаунчера.`],
-    [/^Bypass is running \((.+)\); added (\d+) address\(es\)\.$/, (m) =>
-      `Обход включён (${m[1]}); добавлено адресов: ${m[2]}.`],
-    [/^Bypass is running \((.+)\)\.$/, (m) => `Обход включён (${m[1]}).`],
-    [/^Bypass stopped\.$/, () => "Обход остановлен."],
-    [/^Cancelled\.$/, () => "Отменено."],
-    [/^Cancelled\. The elevated step may still finish in the background\.$/, () =>
-      "Отменено. Шаг с правами администратора может ещё завершиться в фоне."],
-    [/^Administrator rights were not granted\.$/, () =>
-      "Права администратора не выданы."],
-    [/^Could not start the elevated helper \(code (\d+)\)\.$/, (m) =>
-      `Не удалось запустить процесс с правами администратора (код ${m[1]}).`],
-    [/^The elevated helper exited without a result\. Run it again; if it keeps failing, check the log\.$/, () =>
-      "Процесс с правами администратора завершился без результата. Запустите ещё раз; если это повторяется, проверьте журнал."],
-    [/^The elevated helper did not finish\. Check whether the Windows prompt is still open\.$/, () =>
-      "Процесс с правами администратора не завершился. Проверьте, не висит ли запрос прав администратора Windows."],
-    [/^Another zapret instance is running from a different folder\. Stop it first\.$/, () =>
-      "Другой экземпляр zapret запущен из другой папки. Сначала остановите его."],
-    [/^The zapret service did not start\.$/, () =>
-      "Служба zapret не запустилась."],
-    [/^Preset not found: (.+)$/, (m) => `Пресет не найден: ${m[1]}`],
-    [/^winws\.exe did not start\. Check the strategy and antivirus\.$/, () =>
-      "winws.exe не запустился. Проверьте стратегию и антивирус."],
-    [/^ERROR: winws\.exe did not start\. Check the strategy and antivirus\.$/, () =>
-      "ОШИБКА: winws.exe не запустился. Проверьте стратегию и антивирус."],
-    [/^ERROR: Another zapret instance is running from a different folder\. Stop it first\.$/, () =>
-      "ОШИБКА: другой экземпляр zapret запущен из другой папки. Сначала остановите его."],
-    [/^ERROR: The zapret service did not start\.$/, () =>
-      "ОШИБКА: служба zapret не запустилась."],
-    [/^ERROR: Preset not found: (.+)$/, (m) => `ОШИБКА: пресет не найден: ${m[1]}`],
-    [/^ERROR: (.+)$/, (m) => `ОШИБКА: ${m[1]}`],
-    [/^list: added (\d+) domain\(s\)$/, (m) =>
-      `список: добавлено адресов: ${m[1]}`],
-    [/^helper started$/, () => "служебный процесс запущен"],
-    [/^list: nothing to add$/, () => "список: добавлять нечего"],
-    [/^service: Running$/, () => "служба: запущена"],
-    [/^service: Stopped$/, () => "служба: остановлена"],
-    [/^service stopped$/, () => "служба остановлена"],
-    [/^service started$/, () => "служба запущена"],
-    [/^stop failed: (.+)$/, (m) => `остановить не удалось: ${m[1]}`],
-    [/^winws stopped$/, () => "winws остановлен"],
-    [/^preset started: (.+)$/, (m) => `стратегия запущена: ${m[1]}`],
-    [/^Cancelling…$/, () => "Отменяем…"],
-    [/^Could not configure zapret: (.+)$/, (m) =>
-      `Не удалось настроить zapret: ${m[1]}`],
-    [/^Could not turn the bypass on\.$/, () => "Не удалось включить обход."],
-    [/^Could not stop the bypass\.$/, () => "Не удалось остановить обход."],
     [/^(.*) — Minecraft (.*) · vanilla$/, (m) =>
       `${m[1]} — Minecraft ${m[2]} · ванильная`],
     [/^Minecraft (.+) · vanilla$/, (m) => `Minecraft ${m[1]} · ванильная`],
@@ -1410,9 +1169,6 @@
         .replace("all versions", "все версии")
         .replace("any loader", "любой загрузчик")
         .replace("installs as a new profile", "устанавливаются как новая сборка")}`],
-    [/^(.*) · Offline — unavailable$/, (m) =>
-      `${m[1]} · оффлайн — недоступен`],
-    [/^(.*) · Offline$/, (m) => `${m[1]} · оффлайн`],
     [/^Launcher default · (.*)$/, (m) => `Как в настройках · ${m[1]}`],
     [/^Uses the active account: (.*)$/, (m) =>
       `Используется активный аккаунт: ${m[1]}`],
@@ -1439,12 +1195,12 @@
       `Нет сборок ${m[1]} для ${m[2]} — попробуйте другой загрузчик или «Обновить».`],
     [/^No (.+) builds for (.+) — try another loader\.$/, (m) =>
       `Нет сборок ${m[1]} для ${m[2]} — попробуйте другой загрузчик.`],
-    [/^(.+) is unreachable — the build list came from the BMCLAPI mirror\.$/, (m) =>
-      `${m[1]} недоступен — список сборок получен с зеркала BMCLAPI.`],
-    [/^Could not list builds: maven\.neoforged\.net is unreachable; set Settings → Network → Mirror to Auto, or add the host to the bypass in the Bypass tab\.$/, () =>
-      "Не удалось получить список сборок: maven.neoforged.net недоступен. Включите зеркало в «Настройки → Сеть» или добавьте хост в обход на вкладке «Обход»."],
-    [/^Install failed: maven\.neoforged\.net is unreachable; set Settings → Network → Mirror to Auto, or add the host to the bypass in the Bypass tab\.$/, () =>
-      "Ошибка установки: maven.neoforged.net недоступен. Включите зеркало в «Настройки → Сеть» или добавьте хост в обход на вкладке «Обход»."],
+    [/^(.+) is unreachable — the build list came from the Prism meta index\.$/, (m) =>
+      `${m[1]} недоступен — список сборок получен из метаданных Prism.`],
+    [/^Could not list builds: maven\.neoforged\.net is unreachable; check the connection or the proxy in Settings → Network\.$/, () =>
+      "Не удалось получить список сборок: maven.neoforged.net недоступен. Проверьте подключение или прокси в «Настройки → Сеть»."],
+    [/^Install failed: maven\.neoforged\.net is unreachable; check the connection or the proxy in Settings → Network\.$/, () =>
+      "Ошибка установки: maven.neoforged.net недоступен. Проверьте подключение или прокси в «Настройки → Сеть»."],
     [/^Could not list builds: The NeoForge build list could not be read: (.*)$/, (m) =>
       `Не удалось получить список сборок: не удалось прочитать список сборок NeoForge: ${m[1]}`],
     [/^Could not list builds: (.*)$/, (m) =>
@@ -1477,7 +1233,6 @@
     [/^Language: (.*)\.$/, (m) => `Язык: ${m[1]}.`],
     [/^Companion: (.*)\.$/, (m) => `Компаньон: ${m[1]}.`],
     [/^Removed (.*)\.$/, (m) => `${m[1]} удалён.`],
-    [/^Signed in to Ely.by as (.*)\.$/, (m) => `Вход в Ely.by выполнен: ${m[1]}.`],
     [/^Signed in as (.*)\.$/, (m) => `Вход выполнен: ${m[1]}.`],
     [/^Signed in to Nexi as (.*)\.$/, (m) =>
       `Вы вошли в Nexi как ${m[1]}.`],
@@ -1486,8 +1241,6 @@
       `${m[1]} · Minecraft не привязан`],
     [/^Could not listen for the browser redirect: (.*)$/, (m) =>
       `Не удалось открыть локальный порт для возврата из браузера: ${m[1]}`],
-    [/^Offline account “(.*)” is active\.$/, (m) =>
-      `Активен оффлайн-аккаунт «${m[1]}».`],
     [/^Starting "(.*)"…$/, (m) => `Запускаем «${m[1]}»…`],
     /* Home */
     [/^Starting "(.*)" in "(.*)"…$/, (m) =>
@@ -1541,6 +1294,12 @@
       + `среди ${m[2]} ${plural(+m[2], "включённого мода", "включённых модов", "включённых модов")}`],
     [/^No conflicts in (\d+) enabled mods?$/, (m) =>
       `Конфликтов нет среди ${m[1]} ${plural(+m[1], "включённого мода", "включённых модов", "включённых модов")}`],
+    [/^Ignored \((\d+)\)$/, (m) => `Игнор (${m[1]})`],
+    [/^Ignoring (.*)\.$/, (m) => `Игнорируем: ${m[1]}.`],
+    [/^Showing (.*) again\.$/, (m) => `Снова показываем: ${m[1]}.`],
+    [/^This conflict is no longer in the profile\.$/, "Этого конфликта больше нет в сборке."],
+    [/^Could not save the ignored conflict: (.*)$/, (m) =>
+      `Не удалось сохранить игнорируемый конфликт: ${m[1]}`],
     [/^(.+) is installed more than once$/, (m) =>
       `${m[1]} установлен несколько раз`],
     [/^Several jars provide the same mod id\. Minecraft loads one of them at random and usually crashes\. Keeping (.*)\.$/,
@@ -1553,7 +1312,7 @@
         + `отклонит этот jar, и игра обычно не запускается.`],
     [/^(.+) may not support Minecraft (.*)$/, (m) =>
       `${m[1]} может не поддерживать Minecraft ${m[2]}`],
-    [/^The jar declares (.*) while the profile runs (.*)\.$/, (m) =>
+    [/^The jar(?:'s metadata)? declares (.*) while the profile runs (.*)\.$/, (m) =>
       `Мод заявляет ${m[1]}, а сборка работает на ${m[2]}.`],
     [/^(.+) is missing a dependency$/, (m) =>
       `${m[1]}: не хватает зависимости`],
@@ -1626,14 +1385,8 @@
     [/^(.*) is already installed\.$/, (m) => `${m[1]} уже установлен.`],
     [/^Installed (.*)\.$/, (m) => `${m[1]} установлен.`],
     [/^(.*) is running\.$/, (m) => `${m[1]} запущена.`],
-    [/^Invalid Ely\.by e-mail\/username or password\.$/,
-      "Неверная почта/ник или пароль Ely.by."],
-    [/^Microsoft rejected this Client ID\. (.*)$/, (m) =>
-      `Microsoft отклонил этот Client ID. ${m[1]}`],
     [/^This Microsoft account needs to sign in again\.(.*)$/, (m) =>
       `Этому аккаунту Microsoft нужно войти снова.${m[1]}`],
-    [/^This Ely\.by account needs to sign in again\.(.*)$/, (m) =>
-      `Этому аккаунту Ely.by нужно войти снова.${m[1]}`],
 
     /* First-run setup: dynamic memory and recommendation lines */
     [/^(\d+) GB$/, (m) => `${m[1]} ГБ`],

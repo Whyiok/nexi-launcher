@@ -1,18 +1,16 @@
 "use strict";
 
-/* First-run setup: language, theme, performance, network bypass, and optional
- * build import.
+/* First-run setup: language, theme, performance and optional build import.
  *
  * Shown once, before the launcher is usable, while settings.json has no
  * "onboarded" flag. Everything it changes goes through the same API as the
  * Settings screen, so the result is indistinguishable from a manual setup.
  * The final step calls complete_onboarding() and never appears again. */
 
-const WELCOME_STEPS = ["language", "appearance", "game", "bypass", "packs"];
+const WELCOME_STEPS = ["language", "legal", "appearance", "game", "packs"];
 let welcomeStep = 0;
 let welcomeBound = false;
-let welcomeZapretBusy = false;
-let welcomeZapretFound = null;
+let welcomeLegalOnly = false;
 let welcomeSetup = null;
 let welcomeSetupLoading = false;
 let welcomePackSource = "modrinth";
@@ -31,14 +29,21 @@ function welcomeShown() {
 }
 
 function maybeShowWelcome() {
-  if (!S || S.onboarded !== false) return;
-  showWelcome();
+  if (!S) return;
+  if (S.onboarded === false) {
+    showWelcome(false);
+    return;
+  }
+  // Existing installations still have to accept the terms once; they see only
+  // the legal step instead of the whole setup again.
+  if (S.legal_accepted !== true) showWelcome(true);
 }
 
-function showWelcome() {
+function showWelcome(legalOnly = false) {
   const root = welcomeRoot();
   if (!root) return;
-  welcomeStep = 0;
+  welcomeLegalOnly = !!legalOnly;
+  welcomeStep = welcomeLegalOnly ? WELCOME_STEPS.indexOf("legal") : 0;
   root.classList.remove("hidden");
   renderWelcome();
   // The theme/language switches were hidden a moment ago, so their sliding
@@ -58,15 +63,14 @@ function reopenWelcome() {
   // Drop cached step data so the setup reads the current saved values again.
   welcomeSetup = null;
   welcomeSetupLoading = false;
-  welcomeZapretFound = null;
-  welcomeZapretBusy = false;
   welcomePackSource = "modrinth";
   welcomePackBusy = false;
   welcomeInstances = [];
   welcomeInstancesError = "";
   welcomeInstanceSelected = new Set();
   welcomeInstancesLoading = false;
-  showWelcome();
+  welcomeLegalOnly = false;
+  showWelcome(false);
 }
 
 /* ---------------------------------------------------------------- steps */
@@ -103,7 +107,9 @@ function welcomeAnimateCard(update) {
 }
 
 function welcomeNextLabel() {
-  if (welcomeStep === WELCOME_STEPS.length - 1) return "Finish";
+  if (welcomeLegalOnly || welcomeStep === WELCOME_STEPS.length - 1) {
+    return "Finish";
+  }
   return "Continue";
 }
 
@@ -124,8 +130,20 @@ function renderWelcome(animate = false) {
   });
 
   const back = $("#btn-welcome-back");
-  back.classList.toggle("hidden", welcomeStep === 0);
-  $("#btn-welcome-next").textContent = welcomeNextLabel();
+  back.classList.toggle("hidden", welcomeStep === 0 || welcomeLegalOnly);
+  const next = $("#btn-welcome-next");
+  next.textContent = welcomeNextLabel();
+  if (step === "legal") renderWelcomeLegal();
+  const accept = $("#welcome-legal-accept");
+  const legalAccepted = S.legal_accepted === true
+    || (step === "legal" && !!accept && accept.checked);
+  next.disabled = step === "legal" && !legalAccepted;
+  // Setup can only be skipped once the terms were accepted (or the legal step
+  // is already behind us).
+  const legalPassed = S.legal_accepted === true
+    || WELCOME_STEPS.indexOf("legal") < welcomeStep;
+  $("#btn-welcome-skip").classList.toggle(
+    "hidden", welcomeLegalOnly || !legalPassed);
   renderWelcomeChoices();
 
   if (step === "game") loadWelcomeSetup();
@@ -137,9 +155,24 @@ function renderWelcome(animate = false) {
       renderWelcomeInstances();
     }
   }
-  else if (step === "bypass") loadWelcomeZapret();
+
 
   welcomeAnimateHeight(card, fromHeight);
+}
+
+/* The terms live in a bundled page so they work offline and in both
+   languages; the frame only reloads when the language or colour mode actually
+   changes. */
+function renderWelcomeLegal() {
+  const frame = $("#welcome-legal-frame");
+  const accept = $("#welcome-legal-accept");
+  // Keep an already checked box checked; a fresh install starts unchecked.
+  if (accept && S.legal_accepted === true) accept.checked = true;
+  if (!frame) return;
+  const lang = (window.I18n && I18n.language) || "en";
+  const mode = S.color_mode === "light" ? "light" : "dark";
+  const src = `legal.html?lang=${lang}&mode=${mode}`;
+  if (frame.getAttribute("src") !== src) frame.setAttribute("src", src);
 }
 
 function renderWelcomeChoices() {
@@ -168,6 +201,7 @@ function renderWelcomeChoices() {
 }
 
 function welcomeGo(delta) {
+  if (welcomeLegalOnly) return;
   const next = welcomeStep + delta;
   if (next < 0 || next >= WELCOME_STEPS.length) return;
   welcomeStep = next;
@@ -175,6 +209,25 @@ function welcomeGo(delta) {
 }
 
 async function finishWelcome(skipped) {
+  // The terms must be accepted before the setup can be finished or skipped.
+  // The button is disabled without the checkbox, but a stray click or a
+  // keyboard shortcut must not get around it.
+  if (S.legal_accepted !== true) {
+    const accept = $("#welcome-legal-accept");
+    if (!accept || !accept.checked) {
+      welcomeStep = WELCOME_STEPS.indexOf("legal");
+      welcomeLegalOnly = false;
+      renderWelcome(true);
+      return;
+    }
+    try {
+      const result = await call("accept_legal");
+      if (result && result.state) applyState(result.state);
+    } catch (_) {
+      /* The flag will be written next time; do not block the app on it. */
+    }
+    S.legal_accepted = true;
+  }
   // Only save the game step when it was actually shown and loading worked;
   // skipping from an earlier step must not overwrite anything.
   if (!skipped && welcomeSetup) {
@@ -186,11 +239,13 @@ async function finishWelcome(skipped) {
       /* Onboarding should never be blocked by a failed save. */
     }
   }
-  try {
-    const result = await call("complete_onboarding");
-    if (result && result.state) applyState(result.state);
-  } catch (_) {
-    /* The flag will be written next time; not worth blocking the app. */
+  if (!welcomeLegalOnly) {
+    try {
+      const result = await call("complete_onboarding");
+      if (result && result.state) applyState(result.state);
+    } catch (_) {
+      /* The flag will be written next time; not worth blocking the app. */
+    }
   }
   S.onboarded = true;
   hideWelcome();
@@ -539,105 +594,6 @@ async function importWelcomePack() {
   });
 }
 
-/* --------------------------------------------------------------- bypass */
-
-function welcomeSetStatus(text, error = false) {
-  const node = $("#welcome-zapret-status");
-  if (!node) return;
-  // English on purpose: the i18n observer swaps the text when the interface
-  // language is Russian and restores it when the user switches back.
-  node.textContent = text;
-  node.classList.toggle("welcome-status-error", !!error);
-}
-
-function welcomeZapretButtons() {
-  const apply = $("#btn-welcome-zapret");
-  const download = $("#btn-welcome-zapret-download");
-  apply.disabled = welcomeZapretBusy || welcomeZapretFound === false;
-  apply.classList.toggle("hidden", welcomeZapretFound === true);
-  download.disabled = welcomeZapretBusy;
-  download.classList.toggle("hidden", welcomeZapretFound !== false);
-  const warn = $("#welcome-zapret-warn");
-  if (warn) warn.classList.toggle("hidden", welcomeZapretFound === true);
-}
-
-async function loadWelcomeZapret() {
-  welcomeAnimateCard(() => welcomeSetStatus("Checking for zapret…"));
-  let result = null;
-  try {
-    result = await call("zapret_status");
-  } catch (_) {
-    result = null;
-  }
-  if (!result || !result.ok) {
-    welcomeZapretFound = null;
-    const text = (result && result.error) || "Could not check for zapret.";
-    welcomeAnimateCard(() => {
-      welcomeSetStatus(text, true);
-      welcomeZapretButtons();
-    });
-    return;
-  }
-  const status = result.status || {};
-  welcomeZapretFound = !!status.found;
-  let text;
-  if (!status.found) {
-    text = "zapret is not installed on this computer.";
-  } else if (status.running || status.service === "running") {
-    const label = status.strategy || status.preset || "";
-    text = "zapret found" + (label ? " · bypass is running ("
-      + label + ")" : " · bypass is running") + ".";
-  } else {
-    text = "zapret found in " + (status.root || "") + " · the bypass "
-      + "is not running.";
-  }
-  welcomeAnimateCard(() => {
-    welcomeSetStatus(text);
-    welcomeZapretButtons();
-  });
-}
-
-async function runWelcomeZapret(download) {
-  if (welcomeZapretBusy) return;
-  welcomeZapretBusy = true;
-  welcomeAnimateCard(() => {
-    welcomeZapretButtons();
-    welcomeSetStatus(download
-      ? "Downloading zapret and turning the bypass on… Confirm the Windows "
-        + "administrator prompt."
-      : "Turning the bypass on… Confirm the Windows administrator prompt.");
-  });
-  let result = null;
-  try {
-    result = await call("zapret_apply", !!download);
-  } catch (_) {
-    result = null;
-  }
-  welcomeZapretBusy = false;
-  let text;
-  let error = false;
-  if (!result) {
-    text = "Could not run the bypass.";
-    error = true;
-  } else if (result.ok) {
-    welcomeZapretFound = true;
-    text = "The bypass is running. You can change it later in the Bypass tab.";
-  } else if (result.cancelled) {
-    text = "Cancelled — the bypass was not changed.";
-  } else if (result.needs_download) {
-    welcomeZapretFound = false;
-    text = "zapret is not installed. Use “Download and enable” to install it.";
-  } else {
-    text = result.error || "Could not turn the bypass on.";
-    error = true;
-  }
-  welcomeAnimateCard(() => {
-    welcomeSetStatus(text, error);
-    welcomeZapretButtons();
-  });
-  if (result && result.ok) refreshState();
-}
-
 /* --------------------------------------------------------------- wiring */
 
 function bindWelcome() {
@@ -645,17 +601,33 @@ function bindWelcome() {
   welcomeBound = true;
 
   $("#btn-welcome-next").addEventListener("click", () => {
-    if (welcomeStep === WELCOME_STEPS.length - 1) finishWelcome(false);
-    else welcomeGo(1);
+    // In "legal only" mode (reopened from Settings) the button is the Finish
+    // button even though the step index is not the last one.
+    if (welcomeLegalOnly || welcomeStep === WELCOME_STEPS.length - 1) {
+      finishWelcome(false);
+    } else {
+      welcomeGo(1);
+    }
   });
   $("#btn-welcome-back").addEventListener("click", () => welcomeGo(-1));
   $("#btn-welcome-skip").addEventListener("click", () => finishWelcome(true));
   $("#btn-reopen-welcome").addEventListener("click", reopenWelcome);
+  $("#btn-open-legal").addEventListener("click", () => {
+    welcomeLegalOnly = true;
+    showWelcome(true);
+  });
+  $("#welcome-legal-accept").addEventListener("change", (event) => {
+    if (WELCOME_STEPS[welcomeStep] === "legal") {
+      $("#btn-welcome-next").disabled =
+        !event.target.checked && S.legal_accepted !== true;
+    }
+  });
 
   $$("#welcome [data-wlang]").forEach((button) => {
     button.addEventListener("click", async () => {
       await changeLanguage(button.dataset.wlang);
       renderWelcomeChoices();
+      if (WELCOME_STEPS[welcomeStep] === "legal") renderWelcomeLegal();
     });
   });
   $("#welcome-themes").addEventListener("click", async (event) => {
@@ -696,9 +668,6 @@ function bindWelcome() {
   });
   $("#btn-welcome-instance-import").addEventListener("click", importWelcomePack);
 
-  $("#btn-welcome-zapret").addEventListener("click", () => runWelcomeZapret(false));
-  $("#btn-welcome-zapret-download").addEventListener(
-    "click", () => runWelcomeZapret(true));
 }
 
 if (document.readyState === "loading") {

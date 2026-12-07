@@ -4,13 +4,15 @@
 
 ## Русский
 
-Лёгкий кастомный лаунчер Minecraft для Windows. Бэкенд написан на Python,
-интерфейс — обычные HTML/CSS/JS, которые рендерит
+Лёгкий лаунчер для Minecraft: Java Edition на Windows. Бэкенд написан на
+Python, интерфейс — обычные HTML/CSS/JS, которые рендерит
 [pywebview](https://pywebview.flowrl.com/) (Edge WebView2), а релизная сборка —
 это один `Nexi-Portable.exe`, собранный PyInstaller.
 
 > Неофициальный проект. Не связан с Mojang, Microsoft или Modrinth.
-> Для игры по сети у вас всё равно должна быть купленная копия Minecraft.
+> Для игры нужен собственный аккаунт Microsoft с купленной копией Minecraft:
+> Java Edition. Лаунчер не поддерживает офлайн-аккаунты и стороннюю
+> аутентификацию.
 
 ### Скачать
 
@@ -56,10 +58,11 @@ Microsoft Edge WebView2 Runtime (в Windows 11 он уже есть).
   и синхронизируются перед запуском. У модпаков своя страница в верхней панели;
   `.mrpack`, CurseForge `.zip` и обычные архивы можно импортировать как новые
   профили.
-- **Аккаунты**: Microsoft (браузерный OAuth с PKCE), Ely.by (пароль Yggdrasil
-  или OAuth2 + PKCE) и офлайн-аккаунты — это список, который можно
-  переключать и сортировать. Каждый профиль может закрепить свой аккаунт в
-  настройках профиля; профили без закрепления используют активный аккаунт.
+- **Аккаунты**: только Microsoft (браузерный OAuth с PKCE) — список, который
+  можно переключать и сортировать. Играть можно лишь с аккаунтом, которому
+  принадлежит Minecraft: Java Edition; владение проверяется через официальный
+  эндпоинт `entitlements/mcstore`. Каждый профиль может закрепить свой аккаунт
+  в настройках профиля; профили без закрепления используют активный аккаунт.
 - **Автоматическая Java**: подходящий рантайм Mojang переиспользуется или
   скачивается по требованию.
 - **Инструменты профиля**: дублирование, автоматические и ручные бэкапы миров,
@@ -73,11 +76,8 @@ Microsoft Edge WebView2 Runtime (в Windows 11 он уже есть).
   восстановлением и перетаскивание файлов и папок.
 - **Скины**: 3D-превью, которое поворачивается влево и вправо, переключатель
   классической/тонкой модели, встроенный скин по умолчанию и выбор PNG. На
-  странице скинов свой выбор аккаунта; офлайн-аккаунты неактивны. Выбранный
-  скин применяется к выбранному аккаунту Microsoft, а аккаунт Ely.by показывает
-  скин, который сейчас отдаёт его сайт, и ссылается на
-  [ely.by/skins](https://ely.by/skins) для смены (у Ely.by нет API загрузки —
-  игра загружает скин через authlib-injector).
+  странице скинов свой выбор аккаунта. Выбранный скин применяется к выбранному
+  аккаунту Microsoft.
 - **Темы и языки**: три акцентные палитры в настройках — Mint (по умолчанию),
   Soft orange и Indigo — перекрашивают кнопки, подсветку и свечение. Режим
   тёмный/светлый (по умолчанию тёмный) переключает весь интерфейс между
@@ -159,7 +159,7 @@ nexi/
   config.py               пути, общие папки и константы
   logging_setup.py        ротируемый лог, перенаправление вывода, обработчики падений
   util.py                 небольшие общие помощники
-  net.py                  HTTP-загрузки, зеркало Mojang CDN, проверка сети
+  net.py                  HTTP-загрузки с CDN Mojang, проверка сети
   modrinth.py             поиск Modrinth и помощники зависимостей
   versions.py             JSON версий, classpath и аргументы запуска
   java_runtime.py         загрузка Java Runtime Mojang и поиск Java
@@ -169,13 +169,12 @@ nexi/
   modpacks.py             помощники импорта `.zip` / `.mrpack`
   media.py                локальный сервер картинок/видео (превью, фоны)
   ms_auth.py              Microsoft OAuth и вход в сервисы Minecraft
-  ely_auth.py             Ely.by Yggdrasil, OAuth2 PKCE, authlib-injector
   skin_images.py          обработка и загрузка PNG-скинов
   app.py                  логирование, создание окна и цикл pywebview
   api/                    мост pywebview, собирается в `LauncherApi`
     base.py               инфраструктура моста, настройки и хранение аккаунтов
     profiles.py           выбор профиля, состояние и содержимое
-    accounts.py           потоки аккаунтов Microsoft и Ely.by
+    accounts.py           вход и токены аккаунта Microsoft
     create.py             создание / изменение / импорт / проверка профилей
     mods.py               установка, обновление и удаление модов
     content.py            браузер контента (моды, паки, шейдеры, миры)
@@ -208,23 +207,26 @@ Runtime-файлы живут в `%APPDATA%\NexiLauncher` (не рядом с ex
 git:
 
 - `settings.json` — только настройки: игрок, RAM, Java, тема, язык;
-- `accounts.json` — список аккаунтов и их токены (refresh-токен Microsoft,
-  access/client/refresh-токены Ely.by) плюс OAuth client secret Ely.by;
+- `accounts.json` — список аккаунтов и их refresh-токены Microsoft;
 - `logs\launcher.log` — ротируемый диагностический лог;
 - `skins\` — PNG-скины, выбранные на экране скинов;
-- `instances\` — каждый профиль (свои моды, миры, конфиги и игровая папка);
-- `authlib-injector-*.jar` — скачивается автоматически для запусков Ely.by.
+- `instances\` — каждый профиль (свои моды, миры, конфиги и игровая папка).
 
 Старые версии хранили настройки, логи, скины и профили в другом месте (рядом с
 exe или в `%APPDATA%\.minecraft\instances`). При первом запуске они
 автоматически переносятся в `%APPDATA%\NexiLauncher`; общие файлы Mojang в
 `.minecraft` не трогаются.
 
-Пароли и OAuth-секреты Ely.by никогда не пишутся в лог (соответствующие вызовы
-API исключены из трассировки). Держите `accounts.json` и `logs\` приватными —
-в них могут быть токены аккаунтов. Версии до 2026-11-15 хранили токены внутри
-`settings.json`; лаунчер переносит их в `accounts.json` при первом запуске и
-вычищает старый файл.
+Пароли и токены никогда не пишутся в лог (вызовы с секретами исключены из
+трассировки). Держите `accounts.json` и `logs\` приватными — в них могут быть
+токены аккаунтов. Версии до 2026-11-15 хранили токены внутри `settings.json`;
+лаунчер переносит их в `accounts.json` при первом запуске и вычищает старый
+файл, включая блоки удалённых способов входа.
+
+При первом запуске лаунчер показывает Условия использования и Политику
+конфиденциальности: без отметки «принимаю» настройка не завершается. Те же
+документы открываются из «Настройки → О программе» и опубликованы на сайте
+проекта: <https://whyiok.github.io/nexi-launcher/legal.html>.
 
 ### Примечания
 
@@ -235,6 +237,10 @@ API исключены из трассировки). Держите `accounts.js
   pywebview. Выбор файлов и папок использует нативные диалоги Win32, поэтому
   приложение не запускает скрытые процессы PowerShell.
 
+### Связь
+
+Почта: [nexi-mc@mail.ru](mailto:nexi-mc@mail.ru) · [GitHub Issues](https://github.com/Whyiok/nexi-launcher/issues) · [Telegram](https://t.me/nexus_mcgg)
+
 ### Лицензия
 
 [MIT](LICENSE) © 2026 Whyiok
@@ -243,13 +249,15 @@ API исключены из трассировки). Держите `accounts.js
 
 ## English
 
-A lightweight custom Minecraft launcher for Windows. The backend is Python,
-the interface is plain HTML/CSS/JS rendered with
+A lightweight launcher for Minecraft: Java Edition on Windows. The backend is
+Python, the interface is plain HTML/CSS/JS rendered with
 [pywebview](https://pywebview.flowrl.com/) (Edge WebView2), and the release
 build is a single `Nexi-Portable.exe` produced by PyInstaller.
 
 > Unofficial project. Not affiliated with Mojang, Microsoft or Modrinth.
-> You still need to own a copy of Minecraft to play online.
+> Playing requires your own Microsoft account with a purchased copy of
+> Minecraft: Java Edition. The launcher supports no offline accounts and no
+> third-party authentication.
 
 ### Download
 
@@ -294,10 +302,11 @@ and the Microsoft Edge WebView2 Runtime are required (Windows 11 includes it).
   worlds and synced before launch. Modpacks have their own page in the top bar,
   and `.mrpack`, CurseForge `.zip` and plain archives can be imported as new
   profiles.
-- **Accounts**: Microsoft (browser OAuth with PKCE), Ely.by (Yggdrasil password or
-  OAuth2 + PKCE) and offline accounts, kept as a list you can reorder and
-  switch between. Each profile can also pin its own account in Profile
-  settings; profiles left on the default use the active account.
+- **Accounts**: Microsoft only (browser OAuth with PKCE), kept as a list you
+  can reorder and switch between. Playing requires an account that owns
+  Minecraft: Java Edition; ownership is checked through the official
+  `entitlements/mcstore` endpoint. Each profile can also pin its own account in
+  Profile settings; profiles left on the default use the active account.
 - **Automatic Java**: the Mojang runtime matching the selected version is
   reused or downloaded on demand.
 - **Profile tools**: duplicate, automatic and manual world backups, file
@@ -311,11 +320,7 @@ and the Microsoft Edge WebView2 Runtime are required (Windows 11 includes it).
   trash, and drag files or folders in.
 - **Skins**: a 3D preview that turns left and right, the classic/slim model
   toggle, a built-in default skin, and a PNG chooser. The skin page has its own
-  account picker; offline accounts are greyed out. The chosen skin is applied
-  to the picked Microsoft account, while an Ely.by account shows the skin its
-  website currently serves and links to
-  [ely.by/skins](https://ely.by/skins) for changes (Ely.by exposes no upload API
-  — the game loads the skin through authlib-injector).
+  account picker. The chosen skin is applied to the picked Microsoft account.
 - **Themes and languages**: three accent palettes picked in Settings — Mint
   (default), Soft orange and Indigo — recolour the buttons, highlights and
   glows. A dark/light colour mode (dark by default) switches the whole
@@ -397,7 +402,7 @@ nexi/
   config.py               paths, shared directories and constants
   logging_setup.py        rotating log, stream redirection, crash hooks
   util.py                 small shared helpers
-  net.py                  HTTP downloads, Mojang CDN mirror, network probe
+  net.py                  HTTP downloads from the Mojang CDN, network probe
   modrinth.py             Modrinth search and dependency helpers
   versions.py             version JSON, classpath and launch arguments
   java_runtime.py         Mojang Java runtime download and Java discovery
@@ -407,13 +412,12 @@ nexi/
   modpacks.py             `.zip` / `.mrpack` import helpers
   media.py                loopback image/video server (previews, backgrounds)
   ms_auth.py              Microsoft OAuth and Minecraft services login
-  ely_auth.py             Ely.by Yggdrasil, OAuth2 PKCE, authlib-injector
   skin_images.py          skin PNG handling and uploads
   app.py                  logging, window creation and the pywebview loop
   api/                    pywebview bridge, composed into `LauncherApi`
     base.py               bridge plumbing, settings and account storage
     profiles.py           profile selection, state and contents
-    accounts.py           Microsoft and Ely.by account flows
+    accounts.py           Microsoft account sign-in and tokens
     create.py             create / edit / import / verify profiles
     mods.py               mod install, update and uninstall
     content.py            content browser (mods, packs, shaders, worlds)
@@ -446,23 +450,26 @@ Runtime files live in `%APPDATA%\NexiLauncher` (not next to the executable) and
 are excluded from git:
 
 - `settings.json` — preferences only: player, RAM, Java, theme, language;
-- `accounts.json` — the account list and its tokens (Microsoft refresh token,
-  Ely.by access/client/refresh tokens) plus the Ely.by OAuth client secret;
+- `accounts.json` — the account list and its Microsoft refresh tokens;
 - `logs\launcher.log` — rotating diagnostic log;
 - `skins\` — PNG skins picked in the Skins screen;
-- `instances\` — every profile (its own mods, worlds, configs and game dir);
-- `authlib-injector-*.jar` — downloaded automatically for Ely.by launches.
+- `instances\` — every profile (its own mods, worlds, configs and game dir).
 
 Older versions wrote the settings, logs, skins and profiles somewhere else
 (next to the exe, or in `%APPDATA%\.minecraft\instances`). They are moved into
 `%APPDATA%\NexiLauncher` automatically on the first start; the shared Mojang
 files in `.minecraft` are left untouched.
 
-Passwords and Ely.by OAuth secrets are never written to the log (the
-corresponding API calls are excluded from tracing). Keep `accounts.json` and
-`logs\` private — they can contain account tokens. Versions before 2026-11-15
-kept the tokens inside `settings.json`; the launcher moves them into
-`accounts.json` on the first start and scrubs the old file.
+Passwords and tokens are never written to the log (calls that receive secrets
+are excluded from tracing). Keep `accounts.json` and `logs\` private — they can
+contain account tokens. Versions before 2026-11-15 kept the tokens inside
+`settings.json`; the launcher moves them into `accounts.json` on the first start
+and scrubs the old file, including blocks from removed sign-in methods.
+
+On the first start the launcher shows its Terms of Use and Privacy Policy;
+setup cannot be finished without ticking “I accept”. The same documents open
+from Settings → About and are published on the project site:
+<https://whyiok.github.io/nexi-launcher/legal.html>.
 
 ### Notes
 
@@ -472,6 +479,10 @@ kept the tokens inside `settings.json`; the launcher moves them into
 - The launcher is Windows-only: it relies on WinForms/WebView2 through
   pywebview. File and folder pickers use the native Win32 common dialogs, so
   the app does not spawn hidden PowerShell processes.
+
+### Contact
+
+E-mail: [nexi-mc@mail.ru](mailto:nexi-mc@mail.ru) · [GitHub Issues](https://github.com/Whyiok/nexi-launcher/issues) · [Telegram](https://t.me/nexus_mcgg)
 
 ### License
 

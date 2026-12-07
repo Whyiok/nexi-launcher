@@ -84,7 +84,7 @@ function friendRow(person, kind) {
   const row = document.createElement("div");
   row.className = "friend-row";
   const mc = person.mc || {};
-  const avatar = siteSkinNode(mc.type || "offline",
+  const avatar = siteSkinNode(mc.type || "",
     mc.name || person.display_name, mc.uuid || "");
   avatar.classList.add("friend-avatar");
   row.appendChild(avatar);

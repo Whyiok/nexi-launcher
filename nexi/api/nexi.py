@@ -77,9 +77,6 @@ class _NexiLoginHandler(http.server.BaseHTTPRequestHandler):
 NEXI_RETRY_DELAYS = (0.5, 1.5)
 
 
-MC_TYPES = ("offline", "microsoft", "ely")
-
-
 def _refused(exc) -> bool:
     reason = getattr(exc, "reason", exc)
     text = (str(reason) or str(exc)).lower()
@@ -162,7 +159,7 @@ class NexiApi:
     def _nexi_mc(mc):
         mc = mc if isinstance(mc, dict) else {}
         return {
-            "type": str(mc.get("type") or "offline").strip().lower(),
+            "type": str(mc.get("type") or "").strip().lower(),
             "label": str(mc.get("label") or ""),
             "name": str(mc.get("name") or "")[:16],
             "uuid": str(mc.get("uuid") or "").lower(),
@@ -615,36 +612,8 @@ class NexiApi:
         return {"ok": True, "minutes": data.get("minutes"),
                 "hours": data.get("hours")}
 
-    def nexi_link_minecraft(self, mc_type="offline", name=""):
-        """Link a Minecraft nickname to the Nexi profile on the site."""
-        mc_type = str(mc_type or "offline").strip().lower()
-        name = str(name or "").strip()
-        if mc_type not in MC_TYPES:
-            return {"ok": False, "error": "Unknown Minecraft account type."}
-        if not name:
-            return {"ok": False, "error": "Type the Minecraft nickname."}
-        account, token, error = self._nexi_token_account()
-        if account is None or not token:
-            return {"ok": False, "error": error, "state": self.state()}
-        ok, data = self._nexi_call(
-            "/api/nexi/minecraft", {"type": mc_type, "name": name},
-            token=token)
-        if not ok:
-            return {"ok": False,
-                    "error": data.get("error") or "Could not link the "
-                                                  "Minecraft account.",
-                    "state": self.state()}
-        user = data.get("user") if isinstance(data.get("user"), dict) else {}
-        stored = self._nexi_apply_user(account, user)
-        mc = (stored or {}).get("mc") or {}
-        log.info("Nexi Minecraft linked: %s (%s)", mc.get("name"),
-                 mc.get("type"))
-        self._event("refresh")
-        return {"ok": True, "message": f"Linked {mc.get('name') or name}.",
-                "state": self.state()}
-
     def nexi_unlink_minecraft(self):
-        """Restore the default offline nickname on the Nexi profile."""
+        """Remove the Minecraft link from the Nexi profile."""
         account, token, error = self._nexi_token_account()
         if account is None or not token:
             return {"ok": False, "error": error, "state": self.state()}
@@ -660,7 +629,7 @@ class NexiApi:
         log.info("Nexi Minecraft unlinked")
         self._event("refresh")
         return {"ok": True,
-                "message": "Minecraft link reset to the offline nickname.",
+                "message": "Minecraft link removed.",
                 "state": self.state()}
 
     # ---------------------------------------------------- linking via the site
@@ -725,10 +694,9 @@ class NexiApi:
         with self._lock:
             return [self._account_public(account)
                     for account in self._accounts
-                    if account.get("type") in ("microsoft", "ely")
+                    if account.get("type") == "microsoft"
                     and account.get("uuid")
-                    and (account.get("refresh_token")
-                         or account.get("access_token"))]
+                    and account.get("refresh_token")]
 
     # ------------------------------------------------------- skins from the site
     # The skin editor on the Nexi site uploads the drawn PNG to the site and
@@ -826,18 +794,17 @@ class NexiApi:
             account = self._account_by_id(account_id)
             chosen = None
             if (account is not None
-                    and account.get("type") in ("microsoft", "ely")
+                    and account.get("type") == "microsoft"
                     and account.get("uuid")
-                    and (account.get("refresh_token")
-                         or account.get("access_token"))):
+                    and account.get("refresh_token")):
                 chosen = {
                     "type": account["type"],
                     "name": str(account.get("name") or "").strip()[:16],
                     "uuid": str(account.get("uuid") or "").lower(),
                 }
         if chosen is None:
-            return {"ok": False, "error": "Choose a Microsoft or Ely.by "
-                                          "account that is signed in."}
+            return {"ok": False, "error": "Choose a Microsoft account that "
+                                          "is signed in."}
         ok, data = self._nexi_call(
             "/api/nexi/link/" + urllib.parse.quote(token, safe=""),
             {"type": chosen["type"], "name": chosen["name"],

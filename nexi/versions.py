@@ -4,11 +4,10 @@ import json
 import os
 import re
 import shutil
-import uuid
 import zipfile
 from pathlib import Path
 
-from .config import APP_NAME, ARCH, ELY_JAVA_AGENT, MC, OS_NAME
+from .config import APP_NAME, ARCH, MC, OS_NAME
 from .java_runtime import java_executable
 
 
@@ -352,6 +351,11 @@ def prepare_legacy_assets(version: dict, game_dir: Path) -> Path:
 def build_command(version: dict, meta: Path, player: str, ram_gb: int,
                   game_dir: Path = None, auth: dict = None,
                   extra_args=None, java_args=None):
+    # Minecraft is launched only with a real Microsoft session: there is no
+    # offline or third-party authentication path.
+    if not isinstance(auth, dict) or not auth.get("token"):
+        raise RuntimeError(
+            "A Microsoft account session is required to launch Minecraft.")
     version_id = version.get("id", Path(meta).stem)
     jars, missing = collect_classpath(version)
     client = client_jar(version, meta)
@@ -362,48 +366,36 @@ def build_command(version: dict, meta: Path, player: str, ram_gb: int,
     assets_root = prepare_legacy_assets(version, game_directory)
 
     classpath = os.pathsep.join(str(jar) for jar in jars + [client])
-    player_uuid = str(uuid.uuid3(uuid.NAMESPACE_DNS, "OfflinePlayer:" + player))
+    token = str(auth.get("token") or "")
     variables = {
         "natives_directory": str(natives),
         "launcher_name": APP_NAME,
         "launcher_version": "1",
         "classpath": classpath,
-        "auth_player_name": player,
+        "auth_player_name": str(auth.get("name") or player),
         "version_name": version_id,
         "game_directory": str(game_directory),
         "assets_root": str(assets_root),
         "game_assets": str(assets_root),
         "assets_index_name": (version.get("assetIndex") or {}).get("id")
         or version.get("assets", ""),
-        "auth_uuid": player_uuid,
-        "auth_access_token": "0",
-        "auth_session": "0",
-        "user_type": "legacy",
+        "auth_uuid": str(auth.get("uuid") or ""),
+        "auth_access_token": token,
+        # Pre-1.6.x versions take the token as the legacy session id.
+        "auth_session": token,
+        "user_type": "msa",
         "version_type": version.get("type", "release"),
         "user_properties": "{}",
         "clientid": "0",
-        "auth_xuid": "0",
+        "auth_xuid": str(auth.get("xuid") or "0"),
         "classpath_separator": os.pathsep,
         "library_directory": str(MC / "libraries"),
     }
-    if auth:
-        variables.update({
-            "auth_player_name": str(auth.get("name") or player),
-            "auth_uuid": str(auth.get("uuid") or ""),
-            "auth_access_token": str(auth.get("token") or ""),
-            # Pre-1.6.x versions take the token as the legacy session id.
-            "auth_session": str(auth.get("token") or "0"),
-            "user_type": "mojang" if auth.get("kind") == "ely" else "msa",
-            "auth_xuid": str(auth.get("xuid") or "0"),
-        })
 
     command = [java_executable(version), f"-Xmx{ram_gb}G", f"-Xms{ram_gb}G"]
     # Per-profile JVM arguments sit after the memory flags and before the
     # arguments the version JSON itself requires.
     command += [str(arg) for arg in (java_args or [])]
-    if auth and auth.get("authlib"):
-        # Redirects the game's session/skin servers to Ely.by.
-        command.append(f"-javaagent:{auth['authlib']}={ELY_JAVA_AGENT}")
 
     if "arguments" in version:
         for entry in version["arguments"].get("jvm", []):

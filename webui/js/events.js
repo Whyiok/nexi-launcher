@@ -8,18 +8,15 @@ function handleEvent(ev) {
       if (ev.screen === "create") screenStatus("create", ev.text, ev.error);
       else if (ev.screen === "loaders") setLoaderStatus(ev.text, ev.error);
       else if (ev.screen === "mods") screenStatus("mods", ev.text, ev.error);
-      else if (ev.screen === "zapret") setZapretStatus(ev.text, ev.error);
       else if (ev.screen === "update") setUpdateStatus(ev.text, ev.error);
       else setStatus(ev.text, ev.error);
       break;
     case "log":
       if (ev.channel === "create") appendCreateLog(ev.line);
       else if (ev.channel === "loaders") appendLoaderLog(ev.line);
-      else if (ev.channel === "zapret") appendZapretLog(ev.line);
       break;
     case "progress":
-      if (S.busy === "zapret") setZapretProgress(ev.value, ev.total);
-      else if (S.busy === "update") setUpdateProgress(ev.value, ev.total);
+      if (S.busy === "update") setUpdateProgress(ev.value, ev.total);
       else setProgress(ev.value, ev.total);
       break;
     case "busy":
@@ -27,9 +24,7 @@ function handleEvent(ev) {
         : (ev.on ? ev.task : "");
       movingProgress("#loader-progress", S.busy === "loaders");
       movingProgress("#create-progress",
-        !!S.busy && S.busy !== "loaders" && S.busy !== "zapret"
-        && S.busy !== "update");
-      movingProgress("#zapret-progress", S.busy === "zapret");
+        !!S.busy && S.busy !== "loaders" && S.busy !== "update");
       // The file counter belongs to the task that is running right now.
       const createFiles = $("#create-progress-files");
       if (createFiles && S.busy !== "create") createFiles.textContent = "";
@@ -45,14 +40,11 @@ function handleEvent(ev) {
       refreshState();
       if (typeof maybeReloadHome === "function") maybeReloadHome();
       break;
-    case "mirror":
-      if (typeof showMirrorPrompt === "function") {
-        showMirrorPrompt(ev.host || "", ev.mirror || "");
-      }
-      break;
     case "msauth":
       if (ev.status === "browser") {
-        showMsBrowser(ev.verification_uri);
+        if (typeof showMsBrowser === "function") {
+          showMsBrowser(ev.verification_uri);
+        }
         setStatus("Waiting for Microsoft sign-in in the browser…");
       } else if (ev.status === "ok") {
         msFlow.active = false;
@@ -69,26 +61,6 @@ function handleEvent(ev) {
         setStatus(ev.status === "signed_out"
           ? "Microsoft account removed."
           : "Microsoft sign-in cancelled.");
-      }
-      break;
-    case "elyauth":
-      if (ev.status === "waiting") {
-        elyFlow.active = true;
-        fillAccount();
-        setStatus("Waiting for Ely.by sign-in in the browser…");
-      } else if (ev.status === "ok") {
-        elyFlow.active = false;
-        setStatus(`Signed in to Ely.by as ${ev.name}.`);
-        fillAccount();
-        refreshState();
-      } else if (ev.status === "error") {
-        elyFlow.active = false;
-        setStatus(ev.message || "Ely.by browser sign-in failed.", true);
-        fillAccount();
-      } else if (ev.status === "cancelled") {
-        elyFlow.active = false;
-        fillAccount();
-        setStatus("Ely.by browser sign-in cancelled.");
       }
       break;
     case "nexi_link":
@@ -244,6 +216,5 @@ function syncBusy() {
   }
   syncVersionEditor();
   syncPlay();
-  syncZapret();
   if (typeof syncUpdate === "function") syncUpdate();
 }

@@ -18,7 +18,6 @@ from .manage import ManageApi
 from .background import BackgroundApi
 from .launch import LaunchApi
 from .window import WindowApi
-from .zapret import ZapretApi
 from .update import UpdateApi
 from .vcs import VcsApi
 
@@ -42,7 +41,6 @@ class LauncherApi(
     BackgroundApi,
     LaunchApi,
     WindowApi,
-    ZapretApi,
     UpdateApi,
     VcsApi,
 ):

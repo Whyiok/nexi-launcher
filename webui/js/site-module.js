@@ -38,18 +38,6 @@ function siteSkinNode(type, name, uuid) {
       holder.textContent = initial;
     });
     holder.replaceChildren(img);
-  } else if (type === "ely" && name) {
-    const url = "https://skinsystem.ely.by/skins/"
-      + encodeURIComponent(name) + ".png";
-    const probe = new Image();
-    probe.addEventListener("load", () => {
-      if (!holder.isConnected) return;
-      const head = document.createElement("div");
-      head.className = "skin-head";
-      head.style.backgroundImage = `url("${url}")`;
-      holder.replaceChildren(head);
-    });
-    probe.src = url;
   }
   return holder;
 }
@@ -62,11 +50,10 @@ function renderSiteButton() {
   const active = accounts.find((account) => account.active)
     || accounts.find((account) => account.id === S.active_account) || null;
   const linked = (nexi && nexi.mc) || {};
-  const linkedSkin = (linked.type === "microsoft"
-    && /^[0-9a-f]{32}$/i.test(linked.uuid || ""))
-    || (linked.type === "ely" && !!linked.name);
+  const linkedSkin = linked.type === "microsoft"
+    && /^[0-9a-f]{32}$/i.test(linked.uuid || "");
   const source = linkedSkin ? linked : (active || {});
-  const type = source.type || "offline";
+  const type = source.type || "";
   const uuid = source.uuid || "";
   let name = source.name || "";
   if (!name && nexi) name = nexi.name;
@@ -100,7 +87,7 @@ async function openSiteProfile() {
 /* --------------------------------------------------------- nexi account */
 
 /* The Nexi part of the Accounts settings tab. settings.js keeps the rest of
-   the tab (Microsoft/Ely.by/offline) and simply calls this. */
+   the tab (Microsoft accounts) and simply calls this. */
 function fillNexiAccount(accounts) {
   if (!siteModuleEnabled()) return;
   const nexiAccount = (accounts || []).find((account) => account.type === "nexi")
@@ -136,7 +123,7 @@ function fillNexiProfile(account) {
   $("#nexi-handle").textContent = handle.join(" · ") || "—";
 
   $("#nexi-mc-name").textContent = mc.name || "—";
-  const mcHint = [mc.label || "Offline", mc.custom ? "linked" : "default"];
+  const mcHint = [mc.label || "Not linked", mc.custom ? "linked" : "default"];
   if (mc.uuid) mcHint.push(mc.uuid);
   $("#nexi-mc-hint").textContent = mcHint.join(" · ");
 
@@ -271,7 +258,7 @@ function nexiLinkStatus(text, error = false) {
 }
 
 function nexiLinkAccountType(account) {
-  return account.type === "microsoft" ? "Microsoft" : "Ely.by";
+  return account.type === "microsoft" ? "Microsoft" : "Account";
 }
 
 function syncNexiLinkButtons() {
@@ -290,7 +277,7 @@ function renderNexiLinkAccounts(accounts) {
   if (!accounts.length) {
     const empty = document.createElement("p");
     empty.className = "nexi-link-empty";
-    empty.textContent = "No Microsoft or Ely.by account is signed in here. "
+    empty.textContent = "No Microsoft account is signed in here. "
       + "Sign in under Settings → Accounts, then start the link again.";
     box.appendChild(empty);
     return;

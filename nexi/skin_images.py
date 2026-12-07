@@ -6,7 +6,7 @@ import uuid
 import zlib
 from pathlib import Path
 
-from .config import ELY_SKIN_TEXTURE_URL, USER_AGENT
+from .config import USER_AGENT
 from .net import open_url
 
 
@@ -159,41 +159,3 @@ def _upload_skin(url, token, fields, skin, method="POST"):
         else:
             message = raw
         raise RuntimeError(str(message or f"HTTP {exc.code}")) from None
-
-
-def _ely_skin_png(account):
-    """Return (png_bytes, variant) of an Ely.by account's current skin.
-
-    Ely.by serves skins through its public skins system; the texture endpoint
-    returns the skin URL and model, so the launcher can show the real skin.
-    ``(None, "")`` when the account has none or the network is unavailable.
-    """
-    name = str(account.get("name", "") or "").strip()
-    if not name:
-        return None, ""
-
-    def fetch(url, limit):
-        request = urllib.request.Request(
-            url, headers={"User-Agent": USER_AGENT})
-        with open_url(request, timeout=6) as response:
-            return response.read(limit)
-
-    try:
-        raw = fetch(ELY_SKIN_TEXTURE_URL.format(
-            name=urllib.parse.quote(name, safe="")), 1_000_000)
-        meta = json.loads(raw.decode("utf-8", "replace"))
-        skin = meta.get("SKIN") if isinstance(meta, dict) else None
-        if not isinstance(skin, dict):
-            return None, ""
-        url = str(skin.get("url") or "")
-        metadata = skin.get("metadata")
-        model = str(metadata.get("model") or "") \
-            if isinstance(metadata, dict) else ""
-        if not url.startswith(("http://", "https://")):
-            return None, ""
-        data = fetch(url, 4_000_000)
-    except (OSError, ValueError):
-        return None, ""
-    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return None, ""
-    return data, ("slim" if model.lower() == "slim" else "classic")

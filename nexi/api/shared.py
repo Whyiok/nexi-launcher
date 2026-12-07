@@ -16,6 +16,7 @@ from pathlib import Path
 
 from ..config import USER_AGENT
 from ..curseforge import curseforge_versions, resolve_manifest_file
+from ..features import SHARED_UPLOAD_ENABLED
 from ..instances import (
     create_instance, instance_base_version, instance_mods_dir,
     instance_pack_dir, mod_state_entry, profile_loader_version,
@@ -231,6 +232,7 @@ class SharedApi:
             loader = "any"
         loader_version = (profile_loader_version(version_id, loader, base)
                           if loader != "any" else "")
+        self._shared_skipped_direct = 0
         mods = []
         mods_dir = instance_mods_dir(root)
         for project, entry in read_mods_state(root).items():
@@ -239,8 +241,14 @@ class SharedApi:
             if not (mods_dir / safe_filename(entry["filename"])).is_file():
                 continue
             item = _shared_entry(dict(entry, project_id=str(project)))
-            if item["project_id"]:
-                mods.append(item)
+            if not item["project_id"]:
+                continue
+            if not SHARED_UPLOAD_ENABLED and item.get("source") == "file":
+                # Hand-installed jars are not re-hosted on the Nexi site, so
+                # they are left out of the shared definition.
+                self._shared_skipped_direct += 1
+                continue
+            mods.append(item)
         mods.sort(key=lambda item: item["project_id"])
         packs = {}
         pack_state = read_packs_state(root)
@@ -255,8 +263,12 @@ class SharedApi:
                 if not (folder / safe_filename(entry["filename"])).is_file():
                     continue
                 item = _shared_entry(dict(entry, project_id=str(project)))
-                if item["project_id"]:
-                    items.append(item)
+                if not item["project_id"]:
+                    continue
+                if not SHARED_UPLOAD_ENABLED and item.get("source") == "file":
+                    self._shared_skipped_direct += 1
+                    continue
+                items.append(item)
             items.sort(key=lambda item: item["project_id"])
             packs[kind] = items
         return {
@@ -372,6 +384,8 @@ class SharedApi:
 
     def _shared_upload_missing(self, instance, definition, build, token):
         """Upload direct files the site does not have yet."""
+        if not SHARED_UPLOAD_ENABLED:
+            return []
         if not token:
             return []
         build = build if isinstance(build, dict) else {}
@@ -893,6 +907,7 @@ class SharedApi:
                  build.get("id"), instance.get("_slug"),
                  build.get("revision"))
         self._event("refresh", select=instance.get("_slug"))
+        skipped = int(getattr(self, "_shared_skipped_direct", 0) or 0)
         if upload_failed:
             message = (f"Shared build saved, but {len(upload_failed)} direct "
                        "file(s) could not be uploaded: "
@@ -902,6 +917,9 @@ class SharedApi:
         message = (f"Shared build updated (revision {build.get('revision')})."
                    if old else
                    f'Published "{build_name}" to your friends.')
+        if skipped:
+            message += (f" {skipped} hand-installed file(s) stay local — use "
+                        "Export profile to pass them along.")
         return {"ok": True, "message": message, "state": self.state()}
 
     def shared_unpublish(self):

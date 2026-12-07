@@ -2743,7 +2743,37 @@ a { color: inherit; }
         transform: none !important;
     }
 }
-  </style>
+    /* --- Footer with legal links and the non-affiliation notice ---------- */
+  .lp-footer {
+    width: min(1240px, calc(100% - 32px));
+    margin: 0 auto;
+    padding: 26px 0 40px;
+    border-top: 1px solid var(--line-soft);
+    color: var(--faint);
+    font-size: 12.5px;
+    line-height: 1.7;
+  }
+  .lp-footer-inner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px 28px;
+  }
+  .lp-footer-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+  }
+  .lp-footer a {
+    color: var(--dim);
+    text-decoration: none;
+  }
+  .lp-footer a:hover { color: var(--fg); }
+  .lp-footer-legal { max-width: 760px; }
+  @media (max-width: 640px) {
+    .lp-footer { width: calc(100% - 24px); padding-bottom: 28px; }
+  }</style>
 </head>
 <body>
 <div class="page launcher-page">
@@ -2788,7 +2818,7 @@ a { color: inherit; }
 
         <div class="lp-hero-copy">
             <h2 class="lp-title" id="lp-title">
-                Твой Minecraft.<br>
+                Твой мир Minecraft.<br>
                 <span class="lp-title-grad">Без лишней возни.</span>
             </h2>
 
@@ -2984,8 +3014,8 @@ a { color: inherit; }
                         <path d="M16 5.5a3 3 0 0 1 0 5.8M17.5 20a5.5 5.5 0 0 0-2.2-4.4" />
                     </svg>
                 </span>
-                <h3>Аккаунты Microsoft и Ely.by</h3>
-                <p>Войдите в игровой аккаунт или играйте с локальным ником.</p>
+                <h3>Только аккаунт Microsoft</h3>
+                <p>Войдите в аккаунт Microsoft, которому принадлежит Minecraft: Java Edition.</p>
                 <span class="lp-feature-glow" aria-hidden="true"></span>
             </article>
 
@@ -3085,7 +3115,7 @@ a { color: inherit; }
             <article class="lp-step lp-reveal" style="--d:.1s">
                 <span class="lp-step-num">02</span>
                 <h3>Выберите аккаунт</h3>
-                <p>Войдите через Microsoft или Ely.by либо выберите локальный ник.</p>
+                <p>Войдите в аккаунт Microsoft, которому принадлежит игра.</p>
             </article>
             <article class="lp-step lp-reveal" style="--d:.18s">
                 <span class="lp-step-num">03</span>
@@ -3148,7 +3178,7 @@ a { color: inherit; }
             </details>
             <details>
                 <summary>Можно ли играть без аккаунта?</summary>
-                <p>Да. Для одиночной игры можно выбрать локальный ник. Для серверов с проверкой лицензии нужен аккаунт Microsoft.</p>
+                <p>Нет. Лаунчер запускает игру только с аккаунтом Microsoft, которому принадлежит Minecraft: Java Edition. Офлайн-аккаунтов и сторонних способов входа нет.</p>
             </details>
             <details>
                 <summary>Где хранятся профили и моды?</summary>
@@ -3187,6 +3217,26 @@ a { color: inherit; }
         </p>
     </section>
 </div>
+  <!-- Footer: legal links and the non-affiliation notice. -->
+  <footer class="lp-footer">
+    <div class="lp-footer-inner">
+      <div class="lp-footer-links">
+        <a href="legal.html#terms">Условия использования</a>
+        <a href="legal.html#privacy">Конфиденциальность</a>
+        <a href="legal.html#about">О проекте</a>
+        <a href="mailto:nexi-mc@mail.ru">nexi-mc@mail.ru</a>
+        <a href="https://github.com/Whyiok/nexi-launcher" target="_blank" rel="noopener">Исходный код</a>
+        <a href="https://t.me/nexus_mcgg" target="_blank" rel="noopener">Telegram</a>
+      </div>
+      <span>© 2026 NEXI Launcher</span>
+    </div>
+    <p class="lp-footer-legal">NEXI Launcher — независимый неофициальный лаунчер.
+      Не связан с Mojang Studios, Microsoft или Xbox, не одобрен и не спонсируется
+      ими. Minecraft является торговой маркой Mojang Studios.</p>
+    <p class="lp-footer-legal">NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY
+      OR ASSOCIATED WITH MOJANG OR MICROSOFT.</p>
+  </footer>
+
   <script src="launcher.js" defer></script>
 </body>
 </html>

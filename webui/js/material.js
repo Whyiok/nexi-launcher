@@ -878,7 +878,7 @@ function downgradeMaterialSliders() {
 const m3CheckObservers = new WeakMap();
 
 function m3CheckboxTag(native) {
-  if (native.closest(".zapret-check, .setting-row")) return "md-switch";
+  if (native.closest(".setting-check, .setting-row")) return "md-switch";
   return "md-checkbox";
 }
 

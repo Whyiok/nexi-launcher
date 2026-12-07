@@ -9,12 +9,6 @@ from pathlib import Path
 
 APP_NAME = "Nexi Launcher"
 
-# Offline ("pirate") accounts. Keep ``True`` for normal builds; set to
-# ``False`` for store / Mojang review builds, where only Microsoft sign-in is
-# accepted. The flag hides the Offline method in the UI, rejects adding and
-# selecting offline accounts, and blocks launching without a Microsoft account.
-OFFLINE_ACCOUNTS_ENABLED = True
-
 
 def app_dir() -> Path:
     """Folder that holds the exe (frozen) or this script."""
@@ -86,7 +80,6 @@ def migrate_legacy_files():
             return
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         names = ["settings.json", "skins"]
-        names += [path.name for path in legacy.glob("authlib-injector-*.jar")]
     except OSError:
         return
     for name in names:
@@ -192,9 +185,6 @@ UI_LOADER_KEYS = {"Fabric": "fabric", "Forge": "forge", "NeoForge": "neoforge"}
 MAX_LOG_BACKLOG = 200_000
 
 
-ELY_OAUTH_REDIRECT_DEFAULT = "http://localhost:26206/ely-callback"
-
-
 # Nexi site used for account sign-in. The default is the LAN address of the
 # site, so every launcher in the local network can sign in, not only the
 # machine that hosts it. Kept editable in Settings → Accounts for a public
@@ -206,12 +196,3 @@ NEXI_BASE_URL_DEFAULT = "http://192.168.0.32:5000"
 # hosting the site, so they are treated as "not chosen" and replaced with
 # ``NEXI_BASE_URL_DEFAULT``.
 NEXI_BASE_URL_LEGACY = ("http://127.0.0.1:5000", "http://localhost:5000")
-
-
-ELY_JAVA_AGENT = "ely.by"
-
-
-ELY_SKIN_SITE = "https://ely.by/skins"
-
-
-ELY_SKIN_TEXTURE_URL = "https://skinsystem.ely.by/textures/{name}"

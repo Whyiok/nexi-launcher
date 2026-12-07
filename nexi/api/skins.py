@@ -10,14 +10,14 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from ..config import ELY_SKIN_SITE, SKINS_DIR
+from ..config import SKINS_DIR
 from ..logging_setup import log
 from ..ms_auth import MC_SKIN_URL
 from ..net import http_get, _host_is_private
 from ..skin_images import (
-    _default_skin_png, _ely_skin_png, _skin_dimensions, _upload_skin,
+    _default_skin_png, _skin_dimensions, _upload_skin,
 )
-from ..util import open_in_system, pick_file
+from ..util import pick_file
 
 SKIN_HISTORY_LIMIT = 24
 SITE_SKIN_MAX_BYTES = 1024 * 1024
@@ -50,20 +50,8 @@ class SkinsApi:
             except OSError:
                 data = None
         default = data is None
-        remote = False
         variant = account.get("skin_variant", "classic")
         variant = "slim" if variant == "slim" else "classic"
-        manage_url = ""
-        if account["type"] == "ely":
-            # The website owns the skin; show what it currently serves.
-            manage_url = ELY_SKIN_SITE
-            remote_data, remote_variant = _ely_skin_png(account)
-            if remote_data is not None:
-                data = remote_data
-                default = False
-                remote = True
-                if remote_variant:
-                    variant = remote_variant
         if data is None:
             data = _default_skin_png()
         skin = "data:image/png;base64," + base64.b64encode(data).decode("ascii")
@@ -74,16 +62,13 @@ class SkinsApi:
             "type": account["type"],
             "uuid": account.get("uuid", ""),
             # Nexi accounts only point at a Minecraft identity on the site;
-            # their skins are managed through the linked Microsoft/Ely.by
-            # account, not here.
-            "online": account["type"] in ("microsoft", "ely")
+            # their skins are managed through the linked Microsoft account.
+            "online": account["type"] == "microsoft"
                       and bool(account.get("uuid", "")),
             "variant": variant,
             "skin": skin,
             "default": default,
-            "remote": remote,
-            "manage_url": manage_url,
-            "path": "" if (default or remote) else str(path),
+            "path": "" if default else str(path),
         }
 
     def skin_state(self, account_id=""):
@@ -274,13 +259,10 @@ class SkinsApi:
         if account is None:
             return {"ok": False,
                     "error": "Add an account in Settings first."}
-        if account["type"] == "offline":
+        if account["type"] != "microsoft":
             return {"ok": False,
-                    "error": "Offline accounts cannot change their skin."}
-        if account["type"] == "ely":
-            return {"ok": False,
-                    "error": "Ely.by skins are changed on ely.by/skins — "
-                             "use the link on this page."}
+                    "error": "Sign in with a Microsoft account to change "
+                             "the skin."}
         if os.name != "nt":
             return {"ok": False, "error": "The image picker needs Windows."}
         try:
@@ -323,8 +305,7 @@ class SkinsApi:
         return self._skin_payload(account["id"])
 
     def skin_apply(self, account_id=""):
-        """Apply the chosen skin to the chosen (or active) account. Ely.by has
-        no upload API, so its skin page is opened instead."""
+        """Apply the chosen skin to the chosen (or active) account."""
         account = self._skin_account(account_id)
         if account is None:
             return {"ok": False,
@@ -336,32 +317,18 @@ class SkinsApi:
             return {"ok": False, "error": f"Could not read the skin file: {exc}"}
         variant = account.get("skin_variant", "classic")
         variant = "slim" if variant == "slim" else "classic"
+        if account["type"] != "microsoft":
+            return {"ok": False,
+                    "error": "Sign in with a Microsoft account to change "
+                             "the in-game skin."}
         try:
-            if account["type"] == "microsoft":
-                token = self._ms_refresh(account)
-                if not token:
-                    return {"ok": False,
-                            "error": self._refresh_failed_message(account,
-                                                                  "Microsoft")}
-                _upload_skin(MC_SKIN_URL, token,
-                             [("variant", variant)], data)
-            elif account["type"] == "ely":
-                # Ely.by has no public API for changing skins — the website
-                # owns them, and authlib-injector already makes the game load
-                # them from there. Send the user to the site instead of
-                # calling an endpoint that does not exist.
-                open_in_system(ELY_SKIN_SITE)
-                log.info("Ely.by skin page opened for account %s",
-                         account["name"])
-                return {"ok": True, "opened": True,
-                        "message": "Ely.by changes skins on its website — "
-                                   "ely.by/skins is open in your browser. "
-                                   "Upload the PNG there and the game will "
-                                   "load it through authlib-injector."}
-            else:
+            token = self._ms_refresh(account)
+            if not token:
                 return {"ok": False,
-                        "error": "Offline accounts cannot change the in-game "
-                                 "skin. Add a Microsoft or Ely.by account."}
+                        "error": self._refresh_failed_message(account,
+                                                              "Microsoft")}
+            _upload_skin(MC_SKIN_URL, token,
+                         [("variant", variant)], data)
         except Exception as exc:
             log.warning("Skin upload failed: %s", exc)
             return {"ok": False, "error": f"Skin upload failed: {exc}"}

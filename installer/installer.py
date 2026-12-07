@@ -47,7 +47,7 @@ APP_NAME = "Nexi Launcher"
 # File name (and therefore the label) of the shortcuts. The launcher's
 # wordmark is uppercase, and the setup keeps the shortcut in the same case.
 SHORTCUT_NAME = "NEXI Launcher"
-VERSION = "1.8.8"
+VERSION = "1.0.0-beta"
 EXE_NAME = "NexiLauncher.exe"
 # The setup used to install a single-file build under this name; it is removed
 # on upgrade so a folder does not end up with two launchers in it.
@@ -766,8 +766,10 @@ TEXTS = {
     "ru": {
         "setup_title": "Установка Nexi Launcher",
         "uninstall_title": "Удаление Nexi Launcher",
-        "subtitle_setup": "Установка лаунчера Minecraft",
+        "subtitle_setup": "Установка Nexi Launcher",
         "subtitle_uninstall": "Удаление с этого компьютера",
+        "disclaimer": "NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR "
+                      "ASSOCIATED WITH MOJANG OR MICROSOFT.",
         "folder": "ПАПКА УСТАНОВКИ",
         "browse": "Обзор…",
         "desktop": "Создать ярлык на рабочем столе",
@@ -824,8 +826,10 @@ TEXTS = {
     "en": {
         "setup_title": "Nexi Launcher Setup",
         "uninstall_title": "Uninstall Nexi Launcher",
-        "subtitle_setup": "Minecraft launcher setup",
+        "subtitle_setup": "Nexi Launcher setup",
         "subtitle_uninstall": "Remove it from this computer",
+        "disclaimer": "NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR "
+                      "ASSOCIATED WITH MOJANG OR MICROSOFT.",
         "folder": "INSTALL FOLDER",
         "browse": "Browse…",
         "desktop": "Create a desktop shortcut",
@@ -1327,6 +1331,12 @@ class SetupWindow:
             self._build_install_form()
         else:
             self._build_uninstall_form()
+
+        tk.Frame(outer, bg=BORDER, height=1).pack(fill="x", pady=(16, 10))
+        tk.Label(
+            outer, text=self.text["disclaimer"], bg=BG, fg=FAINT,
+            font=(FONT, 8), anchor="w", justify="left",
+            wraplength=self.wrap).pack(fill="x")
 
         self.root.update_idletasks()
         width = max(self.root.winfo_reqwidth(), int(600 * self.ui))

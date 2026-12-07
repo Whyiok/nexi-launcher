@@ -14,13 +14,11 @@ from pathlib import Path
 
 from .. import config
 from .. import media
-from ..config import (DATA_DIR, ELY_OAUTH_REDIRECT_DEFAULT, MC,
-                      NEXI_BASE_URL_DEFAULT, NEXI_BASE_URL_LEGACY, PETS_DIR,
-                      app_dir)
+from ..config import (DATA_DIR, MC, NEXI_BASE_URL_DEFAULT, NEXI_BASE_URL_LEGACY,
+                      PETS_DIR, app_dir)
 from ..game_options import normalize_defaults
 from ..logging_setup import log
-from ..net import (MIRROR_MODES, normalize_proxy, set_dns, set_mirror_mode,
-                   set_mirror_notifier, set_proxy)
+from ..net import normalize_proxy, set_dns, set_proxy
 from ..secret_store import (protect_account,
                             store_needs_encryption, unprotect_store)
 from ..util import (_read_json, atomic_write_text, open_in_system,
@@ -38,7 +36,7 @@ class BaseApi:
         "pick_modrinth_instance": "import", "pick_prism_instance": "import",
         "import_launcher_instance": "import",
         "import_modpack": "import", "import_modpack_upload": "import",
-        "update_install": "update",        "zapret_apply": "zapret", "zapret_stop": "zapret",
+        "update_install": "update",
         "shared_publish": "shared", "shared_join": "shared",
         "shared_sync": "shared", "shared_auto_sync": "shared",
         "modpack_install": "modpack", "modpack_update": "modpack",
@@ -114,14 +112,17 @@ class BaseApi:
         self.design = design if design in self.DESIGNS else "classic"
         mode = str(self._saved("color_mode", "dark") or "dark").strip().lower()
         self.color_mode = mode if mode in ("dark", "light") else "dark"
+        # Winter snowfall over the launcher; on by default so the seasonal
+        # dressing appears for everyone, and switchable in Settings.
+        self.snow = bool(self._saved("snow", True))
         language = str(self._saved("language", "en") or "en").strip().lower()
         self.language = language if language in ("en", "ru") else "en"
-        # Where the main tabs sit: the usual top bar or the builds rail on the
-        # left, with the profile avatars pinned below the builds.
+        # Where the main tabs sit: the builds rail on the left by default, or
+        # the usual top bar, with the profile avatars pinned below the builds.
         nav_position = str(
-            self._saved("nav_position", "top") or "top").strip().lower()
+            self._saved("nav_position", "left") or "left").strip().lower()
         self.nav_position = (nav_position
-                             if nav_position in self.NAV_POSITIONS else "top")
+                             if nav_position in self.NAV_POSITIONS else "left")
         # The left rail opens with labels by default; it can still be dragged
         # down to the icon-only column.
         self.side_expanded = bool(self._saved("side_expanded", True))
@@ -168,8 +169,13 @@ class BaseApi:
         self.custom_pets = self._normalize_custom_pets(stored_pets)
         pet = str(self._saved("pet", "axi") or "axi").strip().lower()
         self.pet = pet if self._pet_known(pet) else "axi"
+        spot = str(self._saved("pet_spot", "top") or "top").strip().lower()
+        self.pet_spot = spot if spot in ("top", "home", "main") else "top"
         # First-run setup is shown until the user finishes or skips it.
         self._onboarded = bool(self._saved("onboarded", False))
+        # Terms of Use and Privacy Policy acceptance is recorded once and kept
+        # even when the welcome screen is reopened.
+        self._legal_accepted = bool(self._saved("legal_accepted", False))
         self.java_path = str(self._saved("java", "") or "")
         config.JAVA_OVERRIDE = self.java_path
         # Home background: {"file", "name", "kind"} or {} for the panorama.
@@ -177,19 +183,6 @@ class BaseApi:
         self._background = background if isinstance(background, dict) else {}
         history = self._saved("background_history", [])
         self._background_history = history if isinstance(history, list) else []
-        # DPI bypass: only the folder and preset name, never any credentials.
-        zapret = self._saved("zapret", {})
-        if not isinstance(zapret, dict):
-            zapret = {}
-        self._zapret = zapret
-        self._zapret_path = str(zapret.get("path", "") or "")
-        self._zapret_preset = str(zapret.get("preset", "") or "")
-        self._zapret_auto = zapret.get("auto") is True
-        # Mirror policy: "auto" falls back to BMCLAPI when a host is blocked,
-        # "always" skips the official host, "never" keeps it for the bypass.
-        mirror = str(self._saved("mirror", "auto") or "auto").strip().lower()
-        self.mirror = mirror if mirror in MIRROR_MODES else "auto"
-        set_mirror_mode(self.mirror)
         # Proxy and custom DNS for the launcher's own connections only.
         try:
             self.proxy = normalize_proxy(self._saved("proxy", ""))
@@ -210,31 +203,11 @@ class BaseApi:
                            or self._saved("active_account", "") or "")
         self._active_account_id = saved_active if saved_active in ids \
             else (self._accounts[0]["id"] if self._accounts else "")
-        active_account = self._active_account()
-        if active_account is not None and active_account["type"] == "offline":
-            self.player = active_account["name"]
         self._ms_device_stop = threading.Event()
         self._ms_device_thread = None
-        ely = self._saved("ely", {})
-        if not isinstance(ely, dict):
-            ely = {}
-        oauth = ely.get("oauth")
-        if not isinstance(oauth, dict):
-            oauth = {}
-        self._ely_oauth_client_id = str(oauth.get("client_id", "") or "")
-        stored_ely = (stored or {}).get("ely")
-        stored_ely = stored_ely if isinstance(stored_ely, dict) else {}
-        self._ely_oauth_secret = str(stored_ely.get("client_secret", "")
-                                     or oauth.get("client_secret", "") or "")
-        self._ely_oauth_redirect = str(
-            oauth.get("redirect_uri", "") or ELY_OAUTH_REDIRECT_DEFAULT)
-        self._ely_oauth_stop = threading.Event()
-        self._ely_oauth_thread = None
         # Attributes starting with "_" are skipped by pywebview when it builds
         # the JS bridge, so internal queues/events never get exposed.
         self._events = queue.Queue()
-        # The first automatic mirror fallback shows the two-option prompt.
-        set_mirror_notifier(self._mirror_fallback_event)
         self._log_queue = queue.Queue()
         self.busy = ""
         self._cancel_event = None
@@ -304,12 +277,12 @@ class BaseApi:
         """Log every bridged call: if the UI hangs, the log shows the culprit."""
         for name, func in inspect.getmembers(type(self), inspect.isfunction):
             if name.startswith("_") or name in {
-                    "poll", "log_js", "ely_login",
+                    "poll", "log_js",
                     "nexi_login", "nexi_verify", "nexi_handle_link",
                     "nexi_link_start", "nexi_link_account",
                     "set_proxy",
                     "logs_open", "logs_read", "network_log"}:
-                # ely_login/nexi_login receive a password; never write it to
+                # nexi_login receives a password; never write it to
                 # the log. nexi_verify takes
                 # the e-mail code; the nexi_link* calls carry a short-lived
                 # one-time link token. logs_read/network_log are polled every
@@ -350,10 +323,6 @@ class BaseApi:
         # a stalled page from ballooning memory with queued game log lines.
         if self._events.qsize() < 4000:
             self._events.put(payload)
-
-    def _mirror_fallback_event(self, host, mirror=""):
-        """Ask the page to offer a permanent mirror-or-bypass choice."""
-        self._event("mirror", host=str(host), mirror=str(mirror))
 
     def _busy_event_locked(self, task=""):
         """Publish the active-task snapshot while the scheduler lock is held."""
@@ -475,9 +444,9 @@ class BaseApi:
     def _saved(self, key, default):
         for path in (Path(self._settings_path()), app_dir() / "settings.json"):
             data = _read_json(path)
-            if not isinstance(data, dict):
+            if not isinstance(data, dict) or key not in data:
                 continue
-            return data.get(key, default)
+            return data[key]
         return default
 
     @staticmethod
@@ -517,29 +486,26 @@ class BaseApi:
             pass
 
     def _settings_has_secrets(self):
-        """True while any settings.json still carries account tokens."""
-        found = False
+        """True while a settings.json still carries account data.
+
+        Older builds wrote the account list, Microsoft tokens and the
+        third-party provider block straight into settings.json. Any leftover
+        provider block counts as stale so the migration rewrites the file
+        without it.
+        """
         for path in (Path(self._settings_path()), app_dir() / "settings.json"):
             data = _read_json(path)
             if not isinstance(data, dict):
                 continue
             if data.get("accounts") or data.get("active_account"):
-                found = True
-            ely = data.get("ely") if isinstance(data.get("ely"), dict) else {}
-            if any(ely.get(key) for key in (
-                    "access_token", "client_token", "refresh_token", "profile")):
-                found = True
-            oauth = ely.get("oauth")
-            if isinstance(oauth, dict) and oauth.get("client_secret"):
-                found = True
-            ms = data.get("ms") if isinstance(data.get("ms"), dict) else {}
-            if any(ms.get(key) for key in (
-                    "refresh_token", "access_token", "profile", "xuid")):
-                found = True
-        return found
+                return True
+            if any(isinstance(data.get(key), dict) and data.get(key)
+                   for key in ("ms", "ely")):
+                return True
+        return False
 
     def _scrub_legacy_settings(self):
-        """Remove tokens from an old settings.json left next to the exe."""
+        """Remove account data from an old settings.json next to the exe."""
         path = app_dir() / "settings.json"
         if path.resolve() == Path(self._settings_path()).resolve():
             return
@@ -547,26 +513,9 @@ class BaseApi:
         if not isinstance(data, dict):
             return
         changed = False
-        for key in ("accounts", "active_account"):
+        for key in ("accounts", "active_account", "ms", "ely"):
             if key in data:
                 data.pop(key)
-                changed = True
-        ms = data.get("ms")
-        if isinstance(ms, dict):
-            for key in ("refresh_token", "access_token", "profile", "xuid"):
-                if key in ms:
-                    ms.pop(key)
-                    changed = True
-        ely = data.get("ely")
-        if isinstance(ely, dict):
-            for key in ("access_token", "client_token", "refresh_token",
-                        "profile"):
-                if key in ely:
-                    ely.pop(key)
-                    changed = True
-            oauth = ely.get("oauth")
-            if isinstance(oauth, dict) and "client_secret" in oauth:
-                oauth.pop("client_secret")
                 changed = True
         if changed:
             try:
@@ -579,7 +528,7 @@ class BaseApi:
         if not isinstance(item, dict):
             return None
         kind = str(item.get("type", "") or "")
-        if kind not in ("microsoft", "ely", "offline", "nexi"):
+        if kind not in ("microsoft", "nexi"):
             return None
         name = str(item.get("name", "") or "").strip()[:16]
         account = {
@@ -592,14 +541,6 @@ class BaseApi:
             account["refresh_token"] = str(
                 item.get("refresh_token", "") or "")
             account["xuid"] = str(item.get("xuid", "") or "")
-        elif kind == "ely":
-            account["access_token"] = str(
-                item.get("access_token", "") or "")
-            account["client_token"] = str(
-                item.get("client_token", "") or "")
-            account["refresh_token"] = str(
-                item.get("refresh_token", "") or "")
-            account["kind"] = str(item.get("kind", "") or "")
         elif kind == "nexi":
             # Nexi site account: the signed token, the public profile and the
             # Minecraft identity linked to it on the site.
@@ -612,7 +553,7 @@ class BaseApi:
             mc = item.get("mc")
             mc = mc if isinstance(mc, dict) else {}
             account["mc"] = {
-                "type": str(mc.get("type") or "offline").strip().lower(),
+                "type": str(mc.get("type") or "").strip().lower(),
                 "label": str(mc.get("label") or ""),
                 "name": str(mc.get("name") or "")[:16],
                 "uuid": str(mc.get("uuid") or "").lower(),
@@ -648,23 +589,6 @@ class BaseApi:
                 "uuid": str(profile.get("id", "") or ""),
                 "refresh_token": str(legacy_ms.get("refresh_token", "") or ""),
                 "xuid": str(legacy_ms.get("xuid", "") or "")})
-        ely = self._saved("ely", {})
-        if not isinstance(ely, dict):
-            ely = {}
-        ely_profile = ely.get("profile")
-        ely_profile = ely_profile if isinstance(ely_profile, dict) else {}
-        if ely_profile.get("id") and ely.get("access_token"):
-            accounts.append({
-                "id": uuid.uuid4().hex, "type": "ely",
-                "name": str(ely_profile.get("name", "") or ""),
-                "uuid": str(ely_profile.get("id", "") or ""),
-                "access_token": str(ely.get("access_token", "") or ""),
-                "client_token": str(ely.get("client_token", "") or ""),
-                "refresh_token": str(ely.get("refresh_token", "") or ""),
-                "kind": str(ely.get("kind", "") or "")})
-        if not accounts:
-            accounts.append({"id": uuid.uuid4().hex, "type": "offline",
-                             "name": self.player, "uuid": ""})
         return accounts
 
     def _account_by_id(self, account_id):
@@ -676,11 +600,6 @@ class BaseApi:
 
     def _active_account(self):
         return self._account_by_id(self._active_account_id)
-
-    def _offline_unlocked(self):
-        """Offline accounts are only offered after a Microsoft sign-in."""
-        return any(account.get("type") == "microsoft"
-                   for account in getattr(self, "_accounts", []) or [])
 
     def _account_for_profile(self, kind, profile_id):
         profile_id = str(profile_id or "")
@@ -696,11 +615,10 @@ class BaseApi:
             "name": account["name"],
             "uuid": account.get("uuid", ""),
             "active": account["id"] == self._active_account_id,
-            "signed_in": account["type"] == "offline" or (
-                account["type"] == "nexi" and bool(account.get("token")))
+            "signed_in": (account["type"] == "nexi"
+                          and bool(account.get("token")))
             or bool(account.get("uuid")
-                    and (account.get("refresh_token")
-                         or account.get("access_token"))),
+                    and account.get("refresh_token")),
         }
         if account["type"] == "nexi":
             handle_name = (account.get("username") or account.get("nexi_id")
@@ -713,14 +631,14 @@ class BaseApi:
     def _account_label(self):
         account = self._active_account()
         if account is None:
-            return "offline"
+            return "none"
         return f'{account["name"]} ({account["type"]})'
 
     def _upsert_account(self, account):
         """Store an account and make it active; returns the stored entry."""
         if account.get("type") == "nexi":
-            # Two site accounts can share a Minecraft UUID (both may use the
-            # same offline nickname), so match them by their Nexi ID.
+            # Site accounts are keyed by their Nexi ID, not by the Minecraft
+            # profile they link to.
             existing = next(
                 (item for item in self._accounts
                  if item.get("type") == "nexi"
@@ -748,6 +666,7 @@ class BaseApi:
                 "custom_color": self.custom_color,
                 "design": self.design,
                 "color_mode": self.color_mode,
+                "snow": bool(self.snow),
                 "language": self.language,
                 "nav_position": self.nav_position,
                 "side_expanded": self.side_expanded,
@@ -755,23 +674,18 @@ class BaseApi:
                 "builds_position": self.builds_position,
                 "vcs_folder": self.vcs_folder,
                 "pet": self.pet,
+                "pet_spot": self.pet_spot,
                 "custom_pets": self.custom_pets,
                 "onboarded": bool(self._onboarded),
+                "legal_accepted": bool(self._legal_accepted),
                 "java": self.java_path,
                 "instance": self.selected_slug,
                 "instance_order": self.instance_order,
                 "background": self._background,
                 "background_history": self._background_history,
-                "mirror": self.mirror,
                 "proxy": self.proxy,
                 "dns": self.dns,
-                "zapret": {"path": self._zapret_path,
-                           "preset": self._zapret_preset,
-                           "auto": bool(self._zapret_auto)},
-                "nexi": {"base_url": self.nexi_base_url},
-                "ely": {"oauth": {
-                    "client_id": self._ely_oauth_client_id,
-                    "redirect_uri": self._ely_oauth_redirect}}}
+                "nexi": {"base_url": self.nexi_base_url}}
         if isinstance(self.default_game_options, dict):
             data["default_game_options"] = normalize_defaults(
                 self.default_game_options)
@@ -839,6 +753,13 @@ class BaseApi:
             self.color_mode = mode
             self._save()
         log.info("Colour mode: %s", mode)
+        return {"ok": True, "state": self.state()}
+
+    def set_snow(self, enabled):
+        with self._lock:
+            self.snow = bool(enabled)
+            self._save()
+        log.info("Snowfall: %s", "on" if self.snow else "off")
         return {"ok": True, "state": self.state()}
 
     def set_side_expanded(self, expanded):
@@ -998,6 +919,19 @@ class BaseApi:
         log.info("Companion: %s", pet)
         return {"ok": True, "state": self.state()}
 
+    def set_pet_spot(self, spot):
+        """Remember where the companion sits: the top bar or a bottom perch."""
+        spot = str(spot or "").strip().lower()
+        if spot not in ("top", "home", "main"):
+            return {"ok": False, "error": "Unknown companion spot."}
+        if spot == self.pet_spot:
+            return {"ok": True}
+        with self._lock:
+            self.pet_spot = spot
+            self._save()
+        log.info("Companion spot: %s", spot)
+        return {"ok": True}
+
     def pet_remove(self, pet):
         """Forget a custom companion and delete its stored picture."""
         pet = str(pet or "").strip()
@@ -1030,6 +964,14 @@ class BaseApi:
             self._onboarded = True
             self._save()
         log.info("First-run setup completed")
+        return {"ok": True, "state": self.state()}
+
+    def accept_legal(self):
+        """Remember that the Terms of Use and Privacy Policy were accepted."""
+        with self._lock:
+            self._legal_accepted = True
+            self._save()
+        log.info("Terms of Use accepted")
         return {"ok": True, "state": self.state()}
 
     def set_java(self, path):

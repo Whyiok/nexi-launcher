@@ -1,16 +1,22 @@
 """Microsoft OAuth (browser code flow) and Minecraft services login."""
 
+import base64
+import hashlib
+import http.server
 import json
+import secrets
+import threading
 import urllib.parse
 import urllib.request
 
+from .logging_setup import log
 from .net import open_url
 
 
 MS_SCOPE = "XboxLive.signin offline_access"
 
 
-MS_CLIENT_ID_DEFAULT = "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb"
+MS_CLIENT_ID_DEFAULT = "e0940eeb-b136-4711-ad12-d40ac761cd4d"
 
 
 MS_AUTHORIZE_URL = ("https://login.microsoftonline.com/consumers/"
@@ -33,6 +39,10 @@ MC_LOGIN_URL = ("https://api.minecraftservices.com/"
 MC_PROFILE_URL = "https://api.minecraftservices.com/minecraft/profile"
 
 
+MC_ENTITLEMENTS_URL = ("https://api.minecraftservices.com/"
+                       "entitlements/mcstore")
+
+
 MC_SKIN_URL = ("https://api.minecraftservices.com/minecraft/profile/skins")
 
 
@@ -45,6 +55,10 @@ XSTS_ERRORS = {
     "2148916238": "This is a child account. Ask an adult in your Microsoft "
                   "family to allow it, then try again.",
 }
+
+
+class MCNotOwnedError(RuntimeError):
+    """The signed-in account owns no Minecraft: Java Edition licence."""
 
 
 class MSRequestError(Exception):
@@ -175,13 +189,34 @@ def minecraft_login(xsts_token, uhs):
     return token, int(data.get("expires_in") or 86400)
 
 
+def minecraft_entitlements(token):
+    """Verify that the account owns Minecraft: Java Edition.
+
+    Microsoft asks third-party launchers to call the mcstore entitlement
+    endpoint after the Xbox/Minecraft login. An empty ``items`` list means the
+    account has no game licence, so the launcher must not start the game even
+    if a profile happens to exist.
+    """
+    data = _http_json(MC_ENTITLEMENTS_URL, token=token)
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list) or not items:
+        raise MCNotOwnedError(
+            "This Microsoft account does not own Minecraft: Java Edition.")
+    return items
+
+
 def minecraft_profile(token):
-    """Fetch the player's UUID and name. 404 means the account owns no game."""
+    """Fetch the player's UUID and name.
+
+    Minecraft only serves a profile to accounts that own Java Edition: a 404
+    means the account has no licence, so the launcher refuses to continue
+    instead of starting the game unauthenticated.
+    """
     try:
         data = _http_json(MC_PROFILE_URL, token=token)
     except MSRequestError as exc:
         if (exc.payload or {}).get("http_status") == 404:
-            raise RuntimeError(
+            raise MCNotOwnedError(
                 "This Microsoft account does not own Minecraft: Java Edition."
             ) from None
         raise
@@ -190,3 +225,54 @@ def minecraft_profile(token):
     if not profile_id or not name:
         raise RuntimeError("Minecraft returned an empty profile.")
     return {"id": profile_id, "name": name}
+
+
+def pkce_pair():
+    """Return (verifier, S256 challenge) for the OAuth2 PKCE flow."""
+    verifier = secrets.token_urlsafe(64)
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return verifier, challenge
+
+
+class LoopbackServer(http.server.HTTPServer):
+    """Local receiver for the OAuth redirect on ``http://localhost:{port}/``."""
+
+    allow_reuse_address = True
+
+    def __init__(self, address, callback_path, brand="Microsoft"):
+        super().__init__(address, _LoopbackHandler)
+        self.callback_path = callback_path.rstrip("/") or "/"
+        self.brand = brand
+        self.result = None
+        self.event = threading.Event()
+
+
+class _LoopbackHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path.rstrip("/") or "/"
+        if path != self.server.callback_path:
+            self._reply(404, "<!doctype html><meta charset='utf-8'>"
+                             "<h1>Not found</h1>")
+            return
+        self.server.result = urllib.parse.parse_qs(parsed.query)
+        self.server.event.set()
+        self._reply(200, "<!doctype html><meta charset='utf-8'>"
+                         f"<title>{self.server.brand}</title>"
+                         "<body style='font:16px Segoe UI,sans-serif;"
+                         "background:#0a0a0a;color:#f4f4f4;display:grid;"
+                         "place-items:center;height:100vh;margin:0'>"
+                         f"<p>{self.server.brand} sign-in complete — you can "
+                         "close this tab and return to the launcher.</p>")
+
+    def _reply(self, status, html):
+        body = html.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, fmt, *args):
+        log.debug("Microsoft callback: " + fmt, *args)

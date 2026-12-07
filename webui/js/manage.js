@@ -462,7 +462,9 @@ async function joinServer(server) {
 
 /* ----------------------------------------------------------------- packs */
 
-const packView = { kind: "", entries: [], data: null, slug: "" };
+/* Packs are managed per kind: resource packs and shaders live in separate
+   panes and separate config keys, so each list keeps its own view state. */
+const packViews = { resourcepacks: null, shaderpacks: null };
 
 function packEntryFor(entries, filename) {
   return entries.find((entry) => entry.filename === filename) || null;
@@ -493,11 +495,30 @@ function packDisplay(kind, entries, data) {
   return { enabled, disabled };
 }
 
+function packMetaText(kind, entry, on) {
+  return [entry && entry.kind === "folder" ? "folder" : "pack",
+          on ? (kind === "shaderpacks" ? "active" : "enabled") : "disabled"]
+    .filter(Boolean).join(" · ");
+}
+
+function packToggle(kind, entry, on) {
+  const toggle = elem("button", "mod-switch" + (on ? " on" : ""));
+  toggle.type = "button";
+  toggle.setAttribute("role", "switch");
+  toggle.setAttribute("aria-checked", on ? "true" : "false");
+  toggle.title = on ? "Disable this pack" : "Enable this pack";
+  /* Rows are repainted in place, so read the live state instead of the
+     captured one: after the first toggle the closure's `on` is stale. */
+  toggle.addEventListener("click", () =>
+    togglePack(kind, entry, !toggle.classList.contains("on")));
+  return toggle;
+}
+
 function renderPackManager(kind, list, entries, data) {
-  packView.kind = kind;
-  packView.entries = entries;
-  packView.data = data;
-  packView.slug = S.instance ? S.instance.slug : "";
+  packViews[kind] = {
+    kind, entries, data, list,
+    slug: S.instance ? S.instance.slug : "",
+  };
   const { enabled, disabled } = packDisplay(kind, entries, data);
   const isShader = kind === "shaderpacks";
   const rows = enabled.map((entry) => ({ entry, on: true }))
@@ -512,37 +533,54 @@ function renderPackManager(kind, list, entries, data) {
     const text = elem("div", "pane-row-text");
     text.appendChild(elem("span", "pane-row-title", title));
     text.appendChild(elem("span", "pane-row-meta",
-      [entry.kind === "folder" ? "folder" : "pack",
-       on ? (isShader ? "active" : "enabled") : "disabled"]
-        .filter(Boolean).join(" · ")));
+      packMetaText(kind, entry, on)));
     row.appendChild(text);
 
     const actions = elem("div", "pane-row-actions");
-    if (on && !isShader) {
-      const up = worldButton("i-chev", "Higher priority",
-        () => movePack(entry, -1));
-      up.classList.add("pack-up");
-      actions.appendChild(up);
-      const down = worldButton("i-chev", "Lower priority",
-        () => movePack(entry, 1));
-      down.classList.add("pack-down");
-      actions.appendChild(down);
-    }
-    const toggle = elem("button", "mod-switch" + (on ? " on" : ""));
-    toggle.type = "button";
-    toggle.setAttribute("role", "switch");
-    toggle.setAttribute("aria-checked", on ? "true" : "false");
-    toggle.title = on ? "Disable this pack" : "Enable this pack";
-    toggle.addEventListener("click", () => togglePack(entry, !on));
-    actions.appendChild(toggle);
+    actions.appendChild(packToggle(kind, entry, on));
     row.appendChild(actions);
     list.appendChild(row);
   });
 }
 
-async function savePackOrder(enabledFiles, disabledFiles) {
-  if (!S.instance || !packView.data) return;
-  const kind = packView.kind;
+/* Repaint a single pack row in place so its switch knob slides, the way the
+   mod list does. Rebuilding the pane (as saving used to do) snapped every
+   switch straight to its end state, with no animation at all. */
+function paintPackRow(kind, filename, on) {
+  const view = packViews[kind];
+  const list = view && view.list;
+  if (!list) return false;
+  const row = [...list.querySelectorAll(".pane-row")]
+    .find((node) => node.dataset.packFile === filename);
+  if (!row) return false;
+  const entry = packEntryFor(view.entries, filename);
+  if (!entry) return false;
+  row.classList.toggle("off", !on);
+  const meta = row.querySelector(".pane-row-meta");
+  if (meta) meta.textContent = packMetaText(kind, entry, on);
+  const actions = row.querySelector(".pane-row-actions");
+  const toggle = actions && actions.querySelector(".mod-switch");
+  if (toggle) {
+    toggle.classList.toggle("on", on);
+    toggle.setAttribute("aria-checked", on ? "true" : "false");
+    toggle.title = on ? "Disable this pack" : "Enable this pack";
+  }
+  const hasArrows = !!(actions && actions.querySelector(".pack-up"));
+  const wantArrows = on && kind !== "shaderpacks";
+  if (actions && hasArrows && !wantArrows) {
+    for (const node of actions.querySelectorAll(".pack-up, .pack-down")) {
+      node.remove();
+    }
+  } else if (actions && toggle && !hasArrows && wantArrows) {
+    actions.insertBefore(packArrow(kind, entry, 1), toggle);
+    actions.insertBefore(packArrow(kind, entry, -1), toggle);
+  }
+  return true;
+}
+
+async function savePackOrder(kind, enabledFiles, disabledFiles) {
+  const view = packViews[kind];
+  if (!S.instance || !view) return;
   const entries = [];
   for (const file of enabledFiles) {
     entries.push({ file, enabled: true });
@@ -554,24 +592,26 @@ async function savePackOrder(enabledFiles, disabledFiles) {
   if (!result || !result.ok) {
     setStatus((result && result.error) || "Could not save the pack list.",
               true);
+    // Drop the optimistic row paint and show what the game really has.
+    renderDetailPanes();
     return;
   }
-  const config = packView.data.packs || {};
+  const config = view.data.packs || {};
   if (kind === "shaderpacks") {
     config.shader = enabledFiles[0] || "";
   } else {
     config.order = enabledFiles.map((file) => ({ file }));
   }
-  packView.data.packs = config;
+  view.data.packs = config;
   setStatus(result.message || "Pack list saved.");
-  renderDetailPanes();
 }
 
-async function togglePack(entry, enabled) {
+async function togglePack(kind, entry, enabled) {
   if (!S.instance) return;
-  const kind = packView.kind;
+  const view = packViews[kind];
+  if (!view) return;
   const { enabled: onList, disabled: offList } = packDisplay(
-    kind, packView.entries, packView.data);
+    kind, view.entries, view.data);
   const enabledFiles = onList.map((item) => item.filename);
   const disabledFiles = offList.map((item) => item.filename);
   if (enabled) {
@@ -592,20 +632,32 @@ async function togglePack(entry, enabled) {
     if (index >= 0) enabledFiles.splice(index, 1);
     disabledFiles.push(entry.filename);
   }
+  /* Paint the change before the round trip: the knob starts sliding right
+     away, then the list settles into its stored order after the save. */
+  if (kind === "shaderpacks" && enabled) {
+    for (const item of onList) {
+      if (item.filename !== entry.filename) {
+        paintPackRow(kind, item.filename, false);
+      }
+    }
+  }
+  paintPackRow(kind, entry.filename, enabled);
   // Stored order is bottom-first; the display list is top-first.
-  await savePackOrder(enabledFiles.slice().reverse(), disabledFiles);
+  await savePackOrder(kind, enabledFiles.slice().reverse(), disabledFiles);
 }
 
-async function movePack(entry, delta) {
+async function movePack(kind, entry, delta) {
+  const view = packViews[kind];
+  if (!view) return;
   const { enabled: onList, disabled: offList } = packDisplay(
-    packView.kind, packView.entries, packView.data);
+    kind, view.entries, view.data);
   const files = onList.map((item) => item.filename);
   const index = files.indexOf(entry.filename);
   const target = index + delta;
   if (index < 0 || target < 0 || target >= files.length) return;
   files.splice(index, 1);
   files.splice(target, 0, entry.filename);
-  await savePackOrder(files.slice().reverse(),
+  await savePackOrder(kind, files.slice().reverse(),
                       offList.map((item) => item.filename));
 }
 

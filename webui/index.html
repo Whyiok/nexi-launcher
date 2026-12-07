@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>Nexi Launcher</title>
+<link rel="preload" href="fonts/clash-display-600.woff2" as="font"
+      type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="side-expanded">
@@ -177,6 +179,10 @@
   </symbol>
 </svg>
 
+<!-- Snowfall covers the whole window: title bar, rail, screens and the
+     status bar. It sits above the interface but below dialogs. -->
+<canvas class="festive-snow" id="festive-snow" aria-hidden="true"></canvas>
+
 <div class="app">
   <header class="titlebar">
     <div class="titlebar-drag pywebview-drag-region"></div>
@@ -201,11 +207,13 @@
   </header>
   <header class="topbar">
     <div class="topbar-left">
-      <img class="brand-icon" src="star_icon.svg" alt=""
-           aria-hidden="true">
-      <div class="brand">
-        <span class="brand-main">NEXI</span>
-        <span class="brand-sub">launcher</span>
+      <div class="brand-lockup">
+        <img class="brand-icon" src="star_icon.svg" alt=""
+             aria-hidden="true">
+        <div class="brand">
+          <span class="brand-main">NEXI</span>
+          <span class="brand-sub">launcher</span>
+        </div>
       </div>
       <canvas class="orb" aria-hidden="true"></canvas>
       <span class="pet-slot" id="pet-slot">
@@ -218,7 +226,7 @@
         </button>
       </span>
     </div>
-    <div class="topbar-right">
+    <div class="topbar-center">
       <div class="topbar-search" id="topbar-search">
         <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
         <input id="search-quick" type="text" placeholder="Search"
@@ -226,6 +234,8 @@
                aria-label="Search (Ctrl+K)">
         <kbd>Enter</kbd>
       </div>
+    </div>
+    <div class="topbar-right">
       <button class="topbar-update hidden" id="btn-topbar-update" type="button"
               title="Update available" aria-label="Update available">
         <svg class="icon"><use href="#i-import"/></svg>
@@ -267,7 +277,8 @@
     <!-- The profile rail is outside the screens: it stays visible on every
          tab, so switching away from Profiles never hides the builds. -->
     <aside class="side">
-      <!-- The main tabs move here when Appearance → Tab position is "Left". -->
+      <!-- The main tabs live here by default; Appearance → Tab position can
+           move them back to the top bar. -->
       <div class="side-nav" id="side-nav"></div>
       <div class="builds-rail" id="builds-rail">
         <div class="side-head">
@@ -323,8 +334,6 @@
           <section class="home-section" id="home-servers-section" hidden>
             <div class="home-section-head">
               <span class="eyebrow">Recent servers</span>
-              <button class="home-link hidden" id="home-servers-toggle"
-                      type="button">All</button>
             </div>
             <div class="home-servers" id="home-servers"></div>
           </section>
@@ -538,17 +547,30 @@
                     <div class="pane-sub" id="pane-mods-sub">—</div>
                   </div>
                   <div class="pane-actions">
-                    <button class="btn ghost" id="btn-pane-update-all" type="button">
-                      <svg class="icon"><use href="#i-refresh"/></svg>Update all
+                    <button class="btn ghost files-tool" id="btn-pane-conflicts"
+                            type="button" title="Check conflicts"
+                            aria-label="Check conflicts">
+                      <svg class="icon"><use href="#i-alert"/></svg>
+                      <span class="files-tool-label">Check conflicts</span>
+                      <span class="conflict-badge hidden" id="btn-pane-conflicts-count">0</span>
                     </button>
-                    <button class="btn ghost" id="btn-pane-conflicts" type="button">
-                      <svg class="icon"><use href="#i-alert"/></svg>Check conflicts
+                    <button class="btn ghost files-tool" id="btn-pane-update-all"
+                            type="button" title="Update all"
+                            aria-label="Update all">
+                      <svg class="icon"><use href="#i-refresh"/></svg>
+                      <span class="files-tool-label">Update all</span>
                     </button>
-                    <button class="btn ghost" id="btn-pane-browse-mods" type="button">
-                      <svg class="icon"><use href="#i-mods"/></svg>Browse mods
+                    <button class="btn ghost files-tool" id="btn-pane-browse-mods"
+                            type="button" title="Browse mods"
+                            aria-label="Browse mods">
+                      <svg class="icon"><use href="#i-mods"/></svg>
+                      <span class="files-tool-label">Browse mods</span>
                     </button>
-                    <button class="btn ghost" id="btn-pane-open-mods" type="button">
-                      <svg class="icon"><use href="#i-folder"/></svg>Open folder
+                    <button class="btn ghost files-tool" id="btn-pane-open-mods"
+                            type="button" title="Open mods folder"
+                            aria-label="Open mods folder">
+                      <svg class="icon"><use href="#i-folder"/></svg>
+                      <span class="files-tool-label">Open mods folder</span>
                     </button>
                   </div>
                 </div>
@@ -878,7 +900,7 @@
                                 rows="2" spellcheck="false" autocomplete="off"
                                 placeholder="-XX:+UseG1GC"
                                 aria-label="Java arguments"></textarea>
-                      <label class="zapret-check">
+                      <label class="setting-check">
                         <input type="checkbox" id="pane-auto-backup">
                         Back up worlds before each launch
                       </label>
@@ -1332,18 +1354,230 @@
       </div>
     </section>
 
-    <!-- Account & skin -------------------------------------------------- -->
-    <section class="screen" id="screen-account">
+    <!-- Settings -------------------------------------------------------- -->
+    <section class="screen" id="screen-settings">
       <div class="screen-head">
         <div>
-          <h1 class="screen-title">Account</h1>
-          <p class="screen-sub">Sign in, pick the account this launcher
-             plays with, and change your skin. Changes are saved
-             automatically.</p>
+          <h1 class="screen-title">Settings</h1>
+          <p class="screen-sub">Accounts, Minecraft launch options, appearance
+             and the launcher itself. Changes are saved automatically.</p>
+        </div>
+        <button class="btn ghost" id="btn-open-shared" type="button">
+          <svg class="icon"><use href="#i-folder"/></svg>Shared folder
+        </button>
+      </div>
+
+      <div class="settings-layout">
+      <div class="seg settings-tabs" id="settings-tabs" role="tablist"
+           aria-label="Settings sections">
+        <button class="on" type="button" role="tab" aria-selected="true"
+                data-settings-tab="account">
+          <svg class="icon"><use href="#i-profile"/></svg><span>Accounts</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" tabindex="-1"
+                data-settings-tab="skin">
+          <svg class="icon"><use href="#i-skin"/></svg><span>Skins</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" tabindex="-1"
+                data-settings-tab="game">
+          <svg class="icon"><use href="#i-play"/></svg><span>Game</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" tabindex="-1"
+                data-settings-tab="appearance">
+          <svg class="icon"><use href="#i-palette"/></svg><span>Appearance</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" tabindex="-1"
+                data-settings-tab="network">
+          <svg class="icon"><use href="#i-network"/></svg><span>Network</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" tabindex="-1"
+                data-settings-tab="logs">
+          <svg class="icon"><use href="#i-logs"/></svg><span>Logs</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" tabindex="-1"
+                data-settings-tab="launcher">
+          <svg class="icon"><use href="#i-gear"/></svg><span>Launcher</span>
+        </button>
+      </div>
+
+      <div class="settings-content">
+      <div class="settings-pane active" data-settings-pane="account"
+           role="tabpanel">
+        <div class="account-layout">
+        <section class="card settings-card account-card">
+          <div class="card-head">
+            <span class="eyebrow">Account</span>
+            <span class="count" id="account-status">signed out</span>
+          </div>
+
+          <div class="account-list" id="account-list"></div>
+          <p class="hint">Drag an account with the mouse to change its order.</p>
+
+          <div class="account-add">
+            <span class="field-label">Add account</span>
+            <div class="account-panel" id="panel-microsoft">
+              <div class="account-row" id="account-signed-out">
+                <span class="account-avatar">
+                  <svg class="icon ms-logo"><use href="#i-microsoft"/></svg>
+                </span>
+                <div class="setting-text">
+                  <span class="account-name">Not signed in</span>
+                  <span class="hint">Sign in with the Microsoft account that
+                     owns Minecraft: Java Edition. You can add more than one
+                     and switch between them at any time.</span>
+                </div>
+                <button class="btn primary" id="btn-ms-login" type="button">
+                  Sign in
+                </button>
+              </div>
+
+              <div class="ms-wait hidden" id="ms-wait">
+                <p class="hint" id="ms-wait-hint">Finish signing in in the
+                   browser window that just opened.</p>
+                <button class="link" id="btn-ms-cancel" type="button">
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card settings-card" id="nexi-card">
+          <div class="card-head">
+            <span class="eyebrow">NEXI SITE</span>
+            <span class="count" id="nexi-status">not signed in</span>
+          </div>
+          <div class="account-panel" id="panel-nexi">
+            <div class="account-row" id="nexi-signed-out">
+              <span class="account-avatar">
+                <svg class="icon"><use href="#i-profile"/></svg>
+              </span>
+              <div class="setting-text">
+                <span class="account-name">Sign in with your Nexi account</span>
+                <span class="hint">Use the Nexi ID, e-mail or @username of your
+                   account on the Nexi site.</span>
+              </div>
+            </div>
+
+            <div class="auth-form" id="nexi-signin">
+              <label class="field">
+                <span class="field-label">NEXI ID, E-MAIL OR @USERNAME</span>
+                <input class="input" id="nexi-login" spellcheck="false"
+                       autocomplete="username">
+              </label>
+              <label class="field">
+                <span class="field-label">PASSWORD</span>
+                <input class="input" id="nexi-password" type="password"
+                       autocomplete="current-password">
+              </label>
+              <div class="input-row">
+                <button class="btn primary" id="btn-nexi-login" type="button">
+                  Sign in
+                </button>
+                <button class="nexi-id-btn" id="btn-nexi-browser"
+                        type="button">
+                  <img class="nexi-id-logo" alt="" src="star_icon.svg">Sign in
+                  through the site
+                </button>
+              </div>
+              <p class="hint">A 6-digit code arrives by e-mail and confirms the
+                 sign-in. The password goes only to the Nexi site and is never
+                 stored.</p>
+              <p class="hint">“Sign in through the site” opens the Nexi site in
+                 your browser — nothing to type in the launcher.</p>
+            </div>
+
+            <div class="auth-form hidden" id="nexi-code-box">
+              <p class="hint" id="nexi-code-hint">We sent a code to your
+                 e-mail.</p>
+              <label class="field">
+                <span class="field-label">CODE FROM THE E-MAIL</span>
+                <input class="input" id="nexi-code" inputmode="numeric"
+                       maxlength="6" autocomplete="one-time-code"
+                       placeholder="000000">
+              </label>
+              <div class="input-row">
+                <button class="btn primary" id="btn-nexi-verify"
+                        type="button">
+                  Confirm
+                </button>
+                <button class="btn ghost" id="btn-nexi-cancel" type="button">
+                  Cancel
+                </button>
+              </div>
+            </div>
+
+            <div class="account-panel hidden" id="nexi-profile">
+              <div class="account-row">
+                <span class="account-avatar" id="nexi-avatar">?</span>
+                <div class="setting-text">
+                  <span class="account-name" id="nexi-name">Nexi account</span>
+                  <span class="hint" id="nexi-handle">—</span>
+                </div>
+              </div>
+
+              <div class="account-row">
+                <span class="account-avatar">
+                  <svg class="icon"><use href="#i-play"/></svg>
+                </span>
+                <div class="setting-text">
+                  <span class="account-name" id="nexi-mc-name">—</span>
+                  <span class="hint" id="nexi-mc-hint">Minecraft account</span>
+                </div>
+              </div>
+
+              <div class="input-row">
+                <button class="btn ghost" id="btn-nexi-link-mc" type="button">
+                  Link account
+                </button>
+                <button class="btn ghost" id="btn-nexi-unlink-mc"
+                        type="button">
+                  Unlink
+                </button>
+              </div>
+              <p class="hint">Links your Minecraft account through the Nexi
+                 site. The site opens the launcher and asks which Microsoft
+                 account you are signed in with.</p>
+
+              <div class="input-row">
+                <button class="btn ghost" id="btn-nexi-refresh" type="button">
+                  Refresh profile
+                </button>
+                <button class="btn ghost" id="btn-nexi-logout" type="button">
+                  Sign out
+                </button>
+              </div>
+
+              <details class="ms-help">
+                <summary>Advanced: Nexi site address</summary>
+                <label class="field">
+                  <span class="field-label">SITE ADDRESS</span>
+                  <div class="input-row">
+                    <input class="input" id="nexi-base-url" spellcheck="false"
+                           autocomplete="off"
+                           placeholder="http://192.168.0.32:5000">
+                    <button class="btn ghost" id="btn-save-nexi-url"
+                            type="button">
+                      Save
+                    </button>
+                  </div>
+                </label>
+                <p class="hint">Used for Nexi sign-in and profile sync. The
+                   default 192.168.0.32:5000 works for every launcher in the
+                   local network; change it if the site runs elsewhere.</p>
+              </details>
+            </div>
+          </div>
+        </section>
         </div>
       </div>
-      <div class="account-layout">
+
+      <div class="settings-pane" data-settings-pane="skin" role="tabpanel">
+        <div class="account-layout">
         <section class="card settings-card" id="skin-card">
+          <div class="card-head">
+            <span class="eyebrow">SKIN</span>
+          </div>
           <div class="skin-screen">
             <div class="skin-preview">
               <canvas id="skin-canvas" width="260" height="340"
@@ -1401,284 +1635,9 @@
           </div>
         </section>
 
-        <section class="card settings-card account-card">
-          <div class="card-head">
-            <span class="eyebrow">Account</span>
-            <span class="count" id="account-status">offline</span>
-          </div>
-
-          <div class="account-list" id="account-list"></div>
-          <p class="hint">Drag an account with the mouse to change its order.</p>
-
-          <div class="account-add">
-            <span class="field-label">Add account</span>
-            <div class="seg account-methods" id="account-methods">
-            <button class="account-method" id="btn-method-microsoft"
-                    data-method="microsoft" type="button">
-              <svg class="icon ms-logo" aria-hidden="true"><use href="#i-microsoft"/></svg>
-              Microsoft
-            </button>
-            <button class="account-method" id="btn-method-offline"
-                    data-method="offline" type="button">Offline</button>
-          </div>
-
-          <p class="hint hidden" id="offline-locked">Offline accounts unlock
-             after you sign in with Microsoft.</p>
-
-          <div class="account-panel hidden" id="panel-microsoft">
-            <div class="account-row" id="account-signed-out">
-              <span class="account-avatar">
-                <svg class="icon ms-logo"><use href="#i-microsoft"/></svg>
-              </span>
-              <div class="setting-text">
-                <span class="account-name">Not signed in</span>
-                <span class="hint">Sign in to add a Microsoft account. You can
-                   add more than one and switch between them at any time.</span>
-              </div>
-              <button class="btn primary" id="btn-ms-login" type="button">
-                Sign in
-              </button>
-            </div>
-
-            <div class="ms-code hidden" id="ms-code">
-              <span class="field-label">SIGN-IN CODE</span>
-              <div class="ms-code-row">
-                <code id="ms-code-value">…</code>
-                <button class="link" id="btn-ms-cancel" type="button">
-                  Cancel
-                </button>
-              </div>
-              <p class="hint" id="ms-code-hint">Enter this code at
-                <strong>microsoft.com/link</strong>. The browser should open
-                by itself; you can also open the page on any device.</p>
-            </div>
-
-            <details class="ms-help" id="ms-advanced">
-              <summary>Advanced: Azure Client ID</summary>
-              <p class="hint">A built-in Client ID is already configured —
-                 leave the field empty to use it. Paste your own Azure
-                 application ID only if you want a different app
-                 registration.</p>
-              <label class="field">
-                <span class="field-label">AZURE CLIENT ID</span>
-                <div class="input-row">
-                  <input class="input" id="ms-client-id" spellcheck="false"
-                         autocomplete="off"
-                         placeholder="Built-in Client ID is used">
-                  <button class="btn ghost" id="btn-save-client-id"
-                          type="button">
-                    Save
-                  </button>
-                </div>
-              </label>
-              <details class="ms-help nested">
-                <summary>How to get your own Client ID (free, ~5 minutes)</summary>
-                <ol>
-                  <li>Open <strong>portal.azure.com</strong> and sign in.</li>
-                  <li>Go to <strong>Microsoft Entra ID → App registrations →
-                     New registration</strong>.</li>
-                  <li>Name it anything, pick <strong>Personal Microsoft accounts
-                     only</strong>, then press <strong>Register</strong>.</li>
-                  <li>Copy the <strong>Application (client) ID</strong> from the
-                     overview page.</li>
-                  <li>Open <strong>Authentication → Add a platform → Mobile
-                     and desktop applications</strong>, tick
-                     <strong>http://localhost</strong>, then press
-                     <strong>Configure</strong> and save.</li>
-                  <li>Paste the ID above, press Save, then Sign in.</li>
-                </ol>
-              </details>
-            </details>
-          </div>
-
-          <div class="account-panel hidden" id="panel-offline">
-            <div class="input-row">
-              <input class="input" id="player-name" maxlength="16"
-                     spellcheck="false" autocomplete="off"
-                     placeholder="Offline player name">
-              <button class="btn primary" id="btn-add-offline" type="button">
-                Add
-              </button>
-            </div>
-            <p class="hint">Offline accounts skip signing in. The game uses
-               the name you type here; skins come from the profile files.</p>
-          </div>
-          </div>
-        </section>
-
-        <section class="card settings-card" id="nexi-card">
-          <div class="card-head">
-            <span class="eyebrow">NEXI SITE</span>
-            <span class="count" id="nexi-status">not signed in</span>
-          </div>
-          <div class="account-panel" id="panel-nexi">
-            <div class="account-row" id="nexi-signed-out">
-              <span class="account-avatar">
-                <svg class="icon"><use href="#i-profile"/></svg>
-              </span>
-              <div class="setting-text">
-                <span class="account-name">Sign in with your Nexi account</span>
-                <span class="hint">Use the Nexi ID, e-mail or @username of your
-                   account on the Nexi site.</span>
-              </div>
-            </div>
-
-            <div class="ely-form" id="nexi-signin">
-              <label class="field">
-                <span class="field-label">NEXI ID, E-MAIL OR @USERNAME</span>
-                <input class="input" id="nexi-login" spellcheck="false"
-                       autocomplete="username">
-              </label>
-              <label class="field">
-                <span class="field-label">PASSWORD</span>
-                <input class="input" id="nexi-password" type="password"
-                       autocomplete="current-password">
-              </label>
-              <div class="input-row">
-                <button class="btn primary" id="btn-nexi-login" type="button">
-                  Sign in
-                </button>
-                <button class="nexi-id-btn" id="btn-nexi-browser"
-                        type="button">
-                  <img class="nexi-id-logo" alt="" src="star_icon.svg">Sign in
-                  through the site
-                </button>
-              </div>
-              <p class="hint">A 6-digit code arrives by e-mail and confirms the
-                 sign-in. The password goes only to the Nexi site and is never
-                 stored.</p>
-              <p class="hint">“Sign in through the site” opens the Nexi site in
-                 your browser — nothing to type in the launcher.</p>
-            </div>
-
-            <div class="ely-form hidden" id="nexi-code-box">
-              <p class="hint" id="nexi-code-hint">We sent a code to your
-                 e-mail.</p>
-              <label class="field">
-                <span class="field-label">CODE FROM THE E-MAIL</span>
-                <input class="input" id="nexi-code" inputmode="numeric"
-                       maxlength="6" autocomplete="one-time-code"
-                       placeholder="000000">
-              </label>
-              <div class="input-row">
-                <button class="btn primary" id="btn-nexi-verify"
-                        type="button">
-                  Confirm
-                </button>
-                <button class="btn ghost" id="btn-nexi-cancel" type="button">
-                  Cancel
-                </button>
-              </div>
-            </div>
-
-            <div class="account-panel hidden" id="nexi-profile">
-              <div class="account-row">
-                <span class="account-avatar" id="nexi-avatar">?</span>
-                <div class="setting-text">
-                  <span class="account-name" id="nexi-name">Nexi account</span>
-                  <span class="hint" id="nexi-handle">—</span>
-                </div>
-              </div>
-
-              <div class="account-row">
-                <span class="account-avatar">
-                  <svg class="icon"><use href="#i-play"/></svg>
-                </span>
-                <div class="setting-text">
-                  <span class="account-name" id="nexi-mc-name">—</span>
-                  <span class="hint" id="nexi-mc-hint">Minecraft account</span>
-                </div>
-              </div>
-
-              <div class="input-row">
-                <button class="btn ghost" id="btn-nexi-link-mc" type="button">
-                  Link account
-                </button>
-                <button class="btn ghost" id="btn-nexi-unlink-mc"
-                        type="button">
-                  Unlink
-                </button>
-              </div>
-              <p class="hint">Links your Minecraft account through the Nexi
-                 site. The site opens the launcher and asks which Microsoft or
-                 Ely.by account you are signed in with.</p>
-
-              <div class="input-row">
-                <button class="btn ghost" id="btn-nexi-refresh" type="button">
-                  Refresh profile
-                </button>
-                <button class="btn ghost" id="btn-nexi-logout" type="button">
-                  Sign out
-                </button>
-              </div>
-
-              <details class="ms-help">
-                <summary>Advanced: Nexi site address</summary>
-                <label class="field">
-                  <span class="field-label">SITE ADDRESS</span>
-                  <div class="input-row">
-                    <input class="input" id="nexi-base-url" spellcheck="false"
-                           autocomplete="off"
-                           placeholder="http://192.168.0.32:5000">
-                    <button class="btn ghost" id="btn-save-nexi-url"
-                            type="button">
-                      Save
-                    </button>
-                  </div>
-                </label>
-                <p class="hint">Used for Nexi sign-in and profile sync. The
-                   default 192.168.0.32:5000 works for every launcher in the
-                   local network; change it if the site runs elsewhere.</p>
-              </details>
-            </div>
-          </div>
-        </section>
-      </div>
-    </section>
-
-    <!-- Settings -------------------------------------------------------- -->
-    <section class="screen" id="screen-settings">
-      <div class="screen-head">
-        <div>
-          <h1 class="screen-title">Settings</h1>
-          <p class="screen-sub">Minecraft launch options, appearance and the
-             launcher itself. Changes are saved automatically.</p>
         </div>
-        <button class="btn ghost" id="btn-open-shared" type="button">
-          <svg class="icon"><use href="#i-folder"/></svg>Shared folder
-        </button>
       </div>
 
-      <div class="settings-layout">
-      <div class="seg settings-tabs" id="settings-tabs" role="tablist"
-           aria-label="Settings sections">
-        <button class="on" type="button" role="tab" aria-selected="true"
-                data-settings-tab="game">
-          <svg class="icon"><use href="#i-play"/></svg><span>Game</span>
-        </button>
-        <button type="button" role="tab" aria-selected="false" tabindex="-1"
-                data-settings-tab="appearance">
-          <svg class="icon"><use href="#i-palette"/></svg><span>Appearance</span>
-        </button>
-        <button type="button" role="tab" aria-selected="false" tabindex="-1"
-                data-settings-tab="network">
-          <svg class="icon"><use href="#i-network"/></svg><span>Network</span>
-        </button>
-        <button type="button" role="tab" aria-selected="false" tabindex="-1"
-                data-settings-tab="bypass">
-          <svg class="icon"><use href="#i-world"/></svg><span>Bypass</span>
-        </button>
-        <button type="button" role="tab" aria-selected="false" tabindex="-1"
-                data-settings-tab="logs">
-          <svg class="icon"><use href="#i-logs"/></svg><span>Logs</span>
-        </button>
-        <button type="button" role="tab" aria-selected="false" tabindex="-1"
-                data-settings-tab="launcher">
-          <svg class="icon"><use href="#i-gear"/></svg><span>Launcher</span>
-        </button>
-      </div>
-
-      <div class="settings-content">
       <div class="settings-pane" data-settings-pane="game" role="tabpanel">
         <section class="card settings-card">
           <div class="card-head">
@@ -1887,10 +1846,23 @@
 
             <div class="setting-row">
               <div class="setting-text">
+                <span class="setting-name">Snowfall</span>
+                <p class="hint">Snow across the whole launcher. Turn it off
+                   for a calmer look.</p>
+              </div>
+              <div class="seg" id="winter-seg" role="radiogroup"
+                   aria-label="Snowfall">
+                <button type="button" data-winter-option="on">On</button>
+                <button type="button" data-winter-option="off">Off</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-text">
                 <span class="setting-name">Tab position</span>
-                <p class="hint">Top keeps the horizontal tab bar. Left moves
-                   the main tabs into the builds rail, with your account at the
-                   bottom.</p>
+                <p class="hint">Left (default) keeps the main tabs in the builds
+                   rail, with your account at the bottom. Top moves them back
+                   into the horizontal tab bar.</p>
               </div>
               <div class="seg" id="nav-seg" role="radiogroup"
                    aria-label="Tab position">
@@ -2042,14 +2014,44 @@
 
         <section class="card settings-card wide">
           <div class="card-head">
+            <span class="eyebrow">ABOUT</span>
+            <span class="count">Unofficial</span>
+          </div>
+          <p class="hint">Nexi Launcher is an independent launcher for
+             Minecraft: Java Edition. It is not affiliated with, endorsed by or
+             sponsored by Mojang Studios or Microsoft. Minecraft is a trademark
+             of Mojang Studios.</p>
+          <p class="hint about-disclaimer">NOT AN OFFICIAL MINECRAFT PRODUCT.
+             NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</p>
+          <p class="hint">Playing requires a Microsoft account that owns the
+             game. Game files are downloaded from Mojang's official servers and
+             are never redistributed with the launcher. The launcher does not
+             include the game, does not modify it, and never bypasses the
+             official sign-in or ownership check.</p>
+          <div class="setting-row">
+            <div class="setting-text">
+              <span class="setting-name">Terms of Use and Privacy Policy</span>
+              <p class="hint">The documents the launcher asks you to accept at
+                 first launch: what it does, which data it stores and which
+                 services it talks to.</p>
+            </div>
+            <div class="pane-actions">
+              <button class="btn ghost" id="btn-open-legal" type="button">
+                Read
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="card settings-card wide">
+          <div class="card-head">
             <span class="eyebrow">FIRST-RUN SETUP</span>
           </div>
           <div class="setting-row">
             <div class="setting-text">
               <span class="setting-name">Run the welcome screen again</span>
-              <p class="hint">Review the language, appearance, network bypass
-                 and Minecraft defaults chosen at first launch. Nothing is
-                 reset.</p>
+              <p class="hint">Review the language, appearance and Minecraft
+                 defaults chosen at first launch. Nothing is reset.</p>
             </div>
             <div class="pane-actions">
               <button class="btn ghost" id="btn-reopen-welcome" type="button">
@@ -2071,16 +2073,6 @@
             <p class="hint net-empty" id="net-empty">Run the check to see which
                game hosts this network can reach.</p>
           </div>
-          <label class="field">
-            <span class="field-label">MIRROR / BYPASS</span>
-            <select class="input" id="mirror-mode">
-              <option value="auto">Automatic — use the mirror only when a host
-                is blocked</option>
-              <option value="always">Always use the BMCLAPI mirror</option>
-              <option value="never">Never use the mirror — rely on the
-                bypass</option>
-            </select>
-          </label>
           <label class="field">
             <span class="field-label">PROXY</span>
             <div class="input-row">
@@ -2140,85 +2132,6 @@
             <div class="pane-actions">
               <button class="btn ghost" id="btn-net-check"
                       type="button"><svg class="icon"><use href="#i-refresh"/></svg>Run check</button>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      <div class="settings-pane" data-settings-pane="bypass" role="tabpanel">
-        <section class="card settings-card wide" id="zapret-card">
-          <div class="card-head">
-            <span class="eyebrow">BYPASS (ZAPRET)</span>
-            <div class="pane-actions">
-              <span class="count" id="zapret-sub">Checking…</span>
-              <button class="btn ghost" id="btn-zapret-refresh" type="button"
-                      title="Check again">
-                <svg class="icon"><use href="#i-refresh"/></svg>Refresh
-              </button>
-            </div>
-          </div>
-          <div class="setting-row">
-            <div class="setting-text">
-              <span class="setting-name">DPI bypass</span>
-              <p class="hint" id="zapret-hint">Checking for an installed copy…</p>
-            </div>
-            <div class="pane-actions">
-              <button class="btn primary" id="btn-zapret-apply" type="button">
-                Enable bypass
-              </button>
-              <button class="btn ghost hidden" id="btn-zapret-stop" type="button">
-                Stop
-              </button>
-              <button class="btn ghost hidden" id="btn-zapret-cancel" type="button">
-                Cancel
-              </button>
-            </div>
-          </div>
-          <div class="path-row">
-            <span class="path-label">Folder</span>
-            <code id="zapret-path">—</code>
-            <button class="link" id="btn-zapret-folder" type="button">Choose…</button>
-            <button class="link" id="btn-zapret-open" type="button">Open</button>
-          </div>
-          <label class="field hidden" id="zapret-preset-row">
-            <span class="field-label">STRATEGY</span>
-            <select class="input" id="zapret-preset"></select>
-          </label>
-          <label class="zapret-check">
-            <input type="checkbox" id="zapret-auto">
-            <span>Turn the bypass on when the launcher starts</span>
-          </label>
-          <div class="setting-row hidden" id="zapret-suggest-row">
-            <div class="setting-text">
-              <span class="setting-name">Something failed to load</span>
-              <p class="hint" id="zapret-suggest-text"></p>
-            </div>
-            <div class="pane-actions">
-              <button class="btn primary" id="btn-zapret-suggest" type="button">
-                Enable bypass and add address
-              </button>
-            </div>
-          </div>
-          <p class="hint zapret-warning" id="zapret-warning">
-            Uses unsigned third-party binaries (WinDivert). Antivirus may flag
-            them, Windows will ask for administrator rights, and the network may
-            briefly drop while the bypass restarts.
-          </p>
-          <div class="progress"><div class="bar" id="zapret-progress"></div></div>
-          <p class="hint" id="zapret-status">Not checked yet.</p>
-          <div class="log console settings-log hidden" id="zapret-console"></div>
-          <div class="row-head tight">
-            <p class="hint">Adds the launcher's hosts to the general list
-               (list-general-user.txt) and turns the bypass on. Existing entries
-               are never duplicated.</p>
-            <div class="pane-actions">
-              <button class="btn ghost" id="btn-zapret-copy" type="button"
-                      data-copy-log="#zapret-console">
-                <svg class="icon"><use href="#i-copy"/></svg>Copy logs
-              </button>
-              <button class="btn ghost" id="btn-zapret-site" type="button">
-                Project page
-              </button>
             </div>
           </div>
         </section>
@@ -2444,45 +2357,6 @@
   </div>
 </div>
 
-<div class="mirror-modal hidden" id="mirror-modal" role="dialog"
-     aria-modal="true" aria-labelledby="mirror-title">
-  <div class="mirror-backdrop" data-mirror-close></div>
-  <div class="mirror-card">
-    <div class="mirror-head">
-      <span class="eyebrow">MIRROR OR BYPASS</span>
-      <button class="btn ghost mirror-close" id="btn-mirror-close" type="button"
-              aria-label="Dismiss notification">
-        <svg class="icon"><use href="#i-x"/></svg>
-      </button>
-    </div>
-    <h2 class="mirror-title" id="mirror-title">Something is blocked on this
-      network</h2>
-    <p class="mirror-text" id="mirror-text"></p>
-    <p class="hint mirror-detail">The server did not answer directly, so the
-      launcher switched to the BMCLAPI mirror. Choose what it should do from
-      now on — the choice is saved, and you can change it later in
-      Settings → Network.</p>
-    <div class="mirror-choices">
-      <button class="btn mirror-option" id="btn-mirror-always" type="button">
-        <span class="mirror-option-name">Always use the mirror</span>
-        <span class="mirror-option-hint">Downloads go straight to the BMCLAPI
-          mirror. No bypass and no administrator prompt.</span>
-      </button>
-      <button class="btn mirror-option" id="btn-mirror-bypass" type="button">
-        <span class="mirror-option-name">Always use the bypass</span>
-        <span class="mirror-option-hint">Keep the official servers and turn on
-          zapret. The mirror is never used again.</span>
-      </button>
-    </div>
-    <p class="hint mirror-action hidden" id="mirror-action-text"></p>
-    <div class="mirror-foot">
-      <button class="link" id="btn-mirror-auto" type="button">Decide
-        automatically every time</button>
-      <button class="link" id="btn-mirror-later" type="button">Not now</button>
-    </div>
-  </div>
-</div>
-
 <!-- Version picker for an installed catalogue mod: the Change button in the
      Mods pane lists every compatible version of that mod here. -->
 <div class="mirror-modal hidden" id="mod-version-modal" role="dialog"
@@ -2682,6 +2556,27 @@
             <span class="welcome-lang-hint">Russian interface</span>
           </button>
         </div>
+      </section>
+
+      <section class="welcome-step hidden" data-wstep="legal">
+        <span class="eyebrow">TERMS &amp; PRIVACY</span>
+        <h1 class="welcome-title">Before you start</h1>
+        <p class="welcome-sub">Nexi Launcher is an unofficial launcher for
+          Minecraft: Java Edition. The documents below explain what it does and
+          which data it stores on your computer.</p>
+        <p class="hint welcome-disclaimer">NOT AN OFFICIAL MINECRAFT PRODUCT.
+          NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</p>
+        <iframe class="welcome-legal" id="welcome-legal-frame"
+                title="Terms of Use and Privacy Policy"
+                src="legal.html?lang=en&amp;mode=dark"></iframe>
+        <label class="welcome-accept">
+          <input type="checkbox" id="welcome-legal-accept">
+          <span>I have read and accept the
+            <a href="legal.html#terms" target="_blank" rel="noopener">Terms of
+              Use</a> and the
+            <a href="legal.html#privacy" target="_blank" rel="noopener">Privacy
+              Policy</a>.</span>
+        </label>
       </section>
 
       <section class="welcome-step hidden" data-wstep="appearance">
@@ -2885,31 +2780,6 @@
            aria-live="polite"></p>
       </section>
 
-      <section class="welcome-step hidden" data-wstep="bypass">
-        <span class="eyebrow">BYPASS</span>
-        <h1 class="welcome-title">Network bypass (zapret)</h1>
-        <p class="welcome-sub">Minecraft servers and mod sites are often
-          blocked by the provider. The bypass brings them back.</p>
-        <p class="hint welcome-status" id="welcome-zapret-status">
-          Checking for zapret…
-        </p>
-        <div class="banner warn welcome-warn" id="welcome-zapret-warn">
-          <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
-          <span>zapret and WinDivert are third-party unsigned binaries.
-            Windows asks for administrator rights and some antivirus tools
-            flag them. You can skip this step and enable the bypass later in
-            the Bypass tab.</span>
-        </div>
-        <div class="welcome-actions-row">
-          <button class="btn primary" id="btn-welcome-zapret" type="button">
-            Turn the bypass on
-          </button>
-          <button class="btn ghost" id="btn-welcome-zapret-download"
-                  type="button">
-            Download and enable
-          </button>
-        </div>
-      </section>
     </div>
 
     <div class="welcome-foot">
@@ -2973,9 +2843,8 @@
 <script src="js/loaders.js"></script>
 <script src="js/logs.js"></script>
 <script src="js/network.js"></script>
-<script src="js/zapret.js"></script>
 <script src="js/pet.js"></script>
-<script src="js/mirror.js"></script>
+<script src="js/festive.js"></script>
 <script src="js/update.js"></script>
 <script src="js/skin.js"></script>
 <script src="js/crash.js"></script>

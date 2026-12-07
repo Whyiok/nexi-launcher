@@ -175,17 +175,8 @@ def main():
     if link_uri:
         open_link(link_uri, False)
 
-    def start_bypass():
-        # Runs in its own thread: the UAC prompt must not block the window.
-        try:
-            api.zapret_autostart()
-        except Exception:
-            log.exception("main: zapret autostart failed")
-
     def on_loaded():
         log.info("main: page loaded, bridge ready")
-        threading.Thread(target=start_bypass, name="zapret-autostart",
-                         daemon=True).start()
 
     window.events.loaded += on_loaded
     log.info("main: starting webview (gui=edgechromium, debug=%s)",

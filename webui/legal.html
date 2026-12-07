@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Terms of Use and Privacy Policy — Nexi Launcher</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --fg: #eceff1;
+    --dim: #98a0a8;
+    --line: #1d2025;
+    --line-soft: #14171a;
+    --accent: #6ee7b7;
+  }
+  :root[data-mode="light"] {
+    color-scheme: light;
+    --fg: #14161a;
+    --dim: #4f545c;
+    --line: #d9d9e1;
+    --line-soft: #e7e7ec;
+    --accent: #0f8a5f;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  html { scrollbar-gutter: stable; }
+  body {
+    padding: 14px 18px 16px 22px;
+    background: transparent;
+    color: var(--dim);
+    font: 13px/1.65 "Segoe UI", system-ui, sans-serif;
+  }
+  h1 {
+    margin: 0 0 4px;
+    color: var(--fg);
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -.01em;
+  }
+  h2 {
+    margin: 20px 0 8px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line-soft);
+    color: var(--fg);
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  h2:first-of-type { border-top: 0; padding-top: 0; }
+  p { margin: 0 0 9px; }
+  ul { margin: 0 0 9px; padding-left: 19px; }
+  li { margin-bottom: 5px; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code {
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--line-soft);
+    font-size: 12px;
+  }
+  .doc-intro { margin-bottom: 2px; }
+  .doc-disclaimer {
+    margin-top: 8px;
+    color: var(--fg);
+    font-weight: 600;
+    letter-spacing: .02em;
+  }
+  html[data-lang="en"] [data-lang-block="ru"],
+  html[data-lang="ru"] [data-lang-block="en"] { display: none; }
+</style>
+</head>
+<body>
+<div data-lang-block="en" lang="en">
+  <h1 id="terms">Terms of Use</h1>
+  <p class="doc-intro">Nexi Launcher is an independent unofficial launcher for
+    Minecraft: Java Edition. It is not affiliated with, endorsed by or sponsored
+    by Mojang Studios, Microsoft or Xbox. Minecraft is a trademark of Mojang
+    Studios.</p>
+  <p class="doc-intro doc-disclaimer">NOT AN OFFICIAL MINECRAFT PRODUCT. NOT
+    APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</p>
+
+  <h2>1. What the launcher does</h2>
+  <p>Nexi Launcher signs in through the official Microsoft service, verifies
+    that the account owns Minecraft: Java Edition through the official
+    entitlement endpoint and downloads game files from Mojang's official
+    servers. The game is never included or redistributed.</p>
+
+  <h2>2. Requirements</h2>
+  <ul>
+    <li>You need your own Microsoft account that owns Minecraft: Java Edition.
+    </li>
+    <li>Do not use other people's accounts or bypass the official sign-in and
+      ownership check.</li>
+    <li>Obey the Minecraft and Microsoft terms and the licences of mods,
+      modpacks and resource packs you install. The relevant documents are the
+      <a href="https://www.minecraft.net/en-us/eula" target="_blank"
+         rel="noopener">Minecraft End User Licence Agreement</a> and the
+      <a href="https://www.minecraft.net/en-us/usage-guidelines"
+         target="_blank" rel="noopener">Minecraft Usage Guidelines</a>.</li>
+  </ul>
+
+  <h2>3. Licence</h2>
+  <p>The launcher's source code is available under the MIT licence in the
+    <a href="https://github.com/Whyiok/nexi-launcher" target="_blank"
+       rel="noopener">project repository</a>. The licence covers the launcher
+    code only, not the game or its assets.</p>
+
+  <h2>4. Third-party components</h2>
+  <p>Mods, modpacks and resource packs come from Modrinth and CurseForge and
+    keep their own licences. The launcher does not bundle the game and only
+    downloads it from Mojang's official servers.</p>
+
+  <h2>5. No warranty</h2>
+  <p>The launcher is provided "as is", without warranties of any kind. The
+    authors are not liable for data loss, account restrictions, hardware damage
+    or other consequences of using the launcher, to the extent permitted by
+    law.</p>
+
+  <h1 id="privacy">Privacy Policy</h1>
+  <p class="doc-intro">Nexi Launcher has no analytics, no ads and never sells
+    data. It contacts external services only to do what you asked for.</p>
+
+  <h2>1. Data stored on your computer</h2>
+  <p>Settings, profiles, skins, backgrounds and logs live in
+    <code>%APPDATA%\NexiLauncher</code>. Microsoft tokens are kept in
+    <code>accounts.json</code> and encrypted with Windows DPAPI. Logs rotate
+    automatically and contain no passwords or account tokens.</p>
+
+  <h2>2. Data sent to external services</h2>
+  <ul>
+    <li><strong>Microsoft / Xbox Live</strong> — sign-in and tokens. Your
+      password is entered on Microsoft's page in your browser and never reaches
+      the launcher.</li>
+    <li><strong>Minecraft Services and Mojang servers</strong> — ownership
+      check, profile, skins and game files.</li>
+    <li><strong>Modrinth / CurseForge</strong> — the mod, modpack and resource
+      pack searches you start.</li>
+    <li><strong>GitHub</strong> — launcher update checks.</li>
+  </ul>
+
+  <h2>3. Retention and deletion</h2>
+  <p>Data stays on your computer until you delete it. Remove an account in
+    Settings to erase its tokens, or delete the whole launcher folder after
+    closing it.</p>
+
+  <h2>4. Contact</h2>
+  <p>Questions about data or these terms:
+    <a href="mailto:nexi-mc@mail.ru">nexi-mc@mail.ru</a>,
+    <a href="https://github.com/Whyiok/nexi-launcher/issues" target="_blank"
+       rel="noopener">GitHub Issues</a> or
+    <a href="https://t.me/nexus_mcgg" target="_blank" rel="noopener">Telegram</a>.</p>
+</div>
+
+<div data-lang-block="ru" lang="ru">
+  <h1 id="terms-ru">Условия использования</h1>
+  <p class="doc-intro">Nexi Launcher — независимый неофициальный лаунчер для
+    Minecraft: Java Edition. Он не связан с Mojang Studios, Microsoft и Xbox,
+    не одобрен и не спонсируется ими. Minecraft является торговой маркой Mojang
+    Studios.</p>
+  <p class="doc-intro doc-disclaimer">NOT AN OFFICIAL MINECRAFT PRODUCT. NOT
+    APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT. / НЕОФИЦИАЛЬНЫЙ
+    ПРОДУКТ MINECRAFT. НЕ ОДОБРЕН MOJANG И MICROSOFT И НЕ СВЯЗАН С НИМИ.</p>
+
+  <h2>1. Что делает лаунчер</h2>
+  <p>Nexi Launcher входит через официальный сервис Microsoft, проверяет
+    владение Minecraft: Java Edition через официальный эндпоинт и скачивает
+    файлы игры с официальных серверов Mojang. Игра не входит в состав лаунчера
+    и не распространяется вместе с ним.</p>
+
+  <h2>2. Требования</h2>
+  <ul>
+    <li>Нужен собственный аккаунт Microsoft, которому принадлежит купленная
+      Minecraft: Java Edition.</li>
+    <li>Нельзя использовать чужие аккаунты и обходить официальный вход и
+      проверку владения игрой.</li>
+    <li>Соблюдайте условия Minecraft и Microsoft, а также лицензии модов, сборок
+      и ресурспаков, которые устанавливаете. Основные документы —
+      <a href="https://www.minecraft.net/ru-ru/eula" target="_blank"
+         rel="noopener">Лицензионное соглашение Minecraft</a> и
+      <a href="https://www.minecraft.net/ru-ru/usage-guidelines"
+         target="_blank" rel="noopener">Правила использования Minecraft</a>.</li>
+  </ul>
+
+  <h2>3. Лицензия</h2>
+  <p>Исходный код лаунчера распространяется по лицензии MIT в
+    <a href="https://github.com/Whyiok/nexi-launcher" target="_blank"
+       rel="noopener">репозитории проекта</a>. Лицензия касается только кода
+    лаунчера, но не игры и её ресурсов.</p>
+
+  <h2>4. Сторонние компоненты</h2>
+  <p>Моды, сборки и ресурспаки берутся из Modrinth и CurseForge и сохраняют
+    собственные лицензии. Лаунчер не включает игру и скачивает её только с
+    официальных серверов Mojang.</p>
+
+  <h2>5. Отказ от гарантий</h2>
+  <p>Лаунчер предоставляется «как есть», без каких-либо гарантий. Авторы не
+    несут ответственности за потерю данных, ограничения аккаунта, ущерб
+    оборудованию или иные последствия использования лаунчера в пределах,
+    допускаемых законом.</p>
+
+  <h1 id="privacy-ru">Политика конфиденциальности</h1>
+  <p class="doc-intro">В Nexi Launcher нет аналитики и рекламы, данные не
+    продаются. Лаунчер обращается к внешним сервисам только для выполнения
+    запрошенных вами действий.</p>
+
+  <h2>1. Данные на вашем компьютере</h2>
+  <p>Настройки, профили, скины, фоны и журналы хранятся в
+    <code>%APPDATA%\NexiLauncher</code>. Токены Microsoft лежат в
+    <code>accounts.json</code> и зашифрованы средствами Windows (DPAPI).
+    Журналы ротируются автоматически и не содержат паролей и токенов
+    аккаунтов.</p>
+
+  <h2>2. Данные, которые передаются внешним сервисам</h2>
+  <ul>
+    <li><strong>Microsoft / Xbox Live</strong> — вход и токены. Пароль
+      вводится на странице Microsoft в браузере и не попадает в лаунчер.</li>
+    <li><strong>Minecraft Services и серверы Mojang</strong> — проверка
+      владения игрой, профиль, скины и файлы игры.</li>
+    <li><strong>Modrinth / CurseForge</strong> — запущенные вами поиски модов,
+      сборок и ресурспаков.</li>
+    <li><strong>GitHub</strong> — проверка обновлений лаунчера.</li>
+  </ul>
+
+  <h2>3. Хранение и удаление</h2>
+  <p>Данные хранятся на вашем компьютере, пока вы их не удалите. Удалите
+    аккаунт в настройках, чтобы стереть его токены, или удалите папку лаунчера
+    после его закрытия.</p>
+
+  <h2>4. Контакты</h2>
+  <p>Вопросы по данным и условиям:
+    <a href="mailto:nexi-mc@mail.ru">nexi-mc@mail.ru</a>,
+    <a href="https://github.com/Whyiok/nexi-launcher/issues" target="_blank"
+       rel="noopener">GitHub Issues</a> или
+    <a href="https://t.me/nexus_mcgg" target="_blank"
+       rel="noopener">Telegram</a>.</p>
+</div>
+
+<script>
+  (function () {
+    var params = new URLSearchParams(location.search);
+    var lang = params.get("lang") === "ru" ? "ru" : "en";
+    var mode = params.get("mode") === "light" ? "light" : "dark";
+    document.documentElement.lang = lang;
+    document.documentElement.dataset.lang = lang;
+    document.documentElement.dataset.mode = mode;
+    var anchor = location.hash ? location.hash.slice(1) : "";
+    if (anchor) {
+      var target = document.getElementById(anchor + (lang === "ru" ? "-ru" : ""));
+      if (target) target.scrollIntoView();
+    }
+  })();
+</script>
+</body>
+</html>
