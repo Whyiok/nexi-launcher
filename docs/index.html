@@ -14,6 +14,9 @@
   <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="icon" href="nexi_logo.png" type="image/png">
   <link rel="canonical" href="https://whyiok.github.io/nexi-launcher/">
+  <link rel="alternate" hreflang="ru" href="https://whyiok.github.io/nexi-launcher/">
+  <link rel="alternate" hreflang="en" href="https://whyiok.github.io/nexi-launcher/en.html">
+  <link rel="alternate" hreflang="x-default" href="https://whyiok.github.io/nexi-launcher/">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;600;700&display=swap" rel="stylesheet">
@@ -2773,10 +2776,47 @@ a { color: inherit; }
   .lp-footer-legal { max-width: 760px; }
   @media (max-width: 640px) {
     .lp-footer { width: calc(100% - 24px); padding-bottom: 28px; }
+  }
+  .lp-lang {
+    position: fixed;
+    top: 14px;
+    right: 14px;
+    z-index: 60;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: rgba(8, 9, 11, .82);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+  }
+  .lp-lang a,
+  .lp-lang span {
+    padding: 5px 10px;
+    border-radius: 999px;
+    color: var(--dim);
+    text-decoration: none;
+    transition: color .2s var(--ease), background .2s var(--ease);
+  }
+  .lp-lang a:hover { color: var(--fg); }
+  .lp-lang .on { background: var(--accent-soft); color: var(--accent); }
+  @media (max-width: 640px) {
+    .lp-lang { top: 10px; right: 10px; }
+    .lp-lang a, .lp-lang span { padding: 4px 8px; }
   }</style>
 </head>
 <body>
 <div class="page launcher-page">
+    <nav class="lp-lang" aria-label="Язык">
+        <span class="on" aria-current="page">RU</span>
+        <a href="en.html" hreflang="en" lang="en">EN</a>
+    </nav>
     <!-- ------------------------------------------------------------ Intro -->
     <section class="lp-intro" aria-labelledby="lp-intro-title">
         <div class="lp-intro-aura" aria-hidden="true">
@@ -2845,7 +2885,7 @@ a { color: inherit; }
             </div>
 
             <div class="lp-meta">
-                <span><b data-lp-size>~31 МБ</b> · Windows 10/11 · 64-bit</span>
+                <span><b data-lp-size>~39 МБ</b> · Windows 10/11 · 64-bit</span>
                 <span class="lp-meta-sep" aria-hidden="true"></span>
                 <span>Бесплатно · без рекламы</span>
                 <span class="lp-meta-sep" aria-hidden="true"></span>
@@ -2941,7 +2981,7 @@ a { color: inherit; }
     </div>
 
     <!-- --------------------------------------------------------- Features -->
-    <section class="lp-section" aria-labelledby="lp-features-title">
+    <section class="lp-section" id="features" aria-labelledby="lp-features-title">
         <header class="lp-head lp-reveal">
             <span class="lp-eyebrow">Возможности</span>
             <h2 class="lp-heading" id="lp-features-title">Всё, что нужно, — уже внутри</h2>
@@ -3154,7 +3194,7 @@ a { color: inherit; }
     </section>
 
     <!-- --------------------------------------------------------------- FAQ -->
-    <section class="lp-section lp-faq-wrap" aria-labelledby="lp-faq-title">
+    <section class="lp-section lp-faq-wrap" id="faq" aria-labelledby="lp-faq-title">
         <header class="lp-head lp-reveal">
             <span class="lp-eyebrow">Вопросы</span>
             <h2 class="lp-heading" id="lp-faq-title">FAQ</h2>
@@ -3163,7 +3203,7 @@ a { color: inherit; }
         <div class="lp-faq lp-reveal">
             <details>
                 <summary>Это безопасно?</summary>
-                <p>Да. Исходный код лаунчера открыт на GitHub, а установщик подписан. Лаунчер не просит
+                <p>Да. Исходный код лаунчера открыт на GitHub, и его можно собрать самостоятельно. Лаунчер не просит
                     пароль от Minecraft и не получает доступ к вашим файлам за пределами своей папки.</p>
             </details>
             <details>
@@ -3213,7 +3253,7 @@ a { color: inherit; }
             </a>
         </div>
         <p class="lp-final-meta">
-            Windows 10/11 · <span data-lp-size>~31 МБ</span> · <span data-lp-version>1.8.2</span>
+            Windows 10/11 · <span data-lp-size>~39 МБ</span> · <span data-lp-version>1.0.0 Beta</span>
         </p>
     </section>
 </div>

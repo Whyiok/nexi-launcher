@@ -4,9 +4,11 @@
 
     var REPO = 'Whyiok/nexi-launcher';
     var API = 'https://api.github.com/repos/' + REPO + '/releases/latest';
-    var CACHE_KEY = 'nexi-release-v1';
+    var CACHE_KEY = 'nexi-release-v2';
     var CACHE_TTL = 6 * 60 * 60 * 1000;
-    var FALLBACK = { version: '1.8.2', size: '~31 МБ' };
+    var FALLBACK = { version: '1.0.0 Beta', size: '~39 МБ' };
+    var ENGLISH = (document.documentElement.lang || '').indexOf('en') === 0;
+    if (ENGLISH) FALLBACK.size = '~39 MB';
 
     var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     var finePointer = !!(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
@@ -422,7 +424,7 @@
     function formatSize(bytes) {
         var mb = bytes / (1024 * 1024);
         if (!isFinite(mb) || mb <= 0) return null;
-        return '~' + Math.max(1, Math.round(mb)) + ' МБ';
+        return '~' + Math.max(1, Math.round(mb)) + (ENGLISH ? ' MB' : ' МБ');
     }
 
     function applyRelease(root, info) {

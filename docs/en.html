@@ -1,0 +1,3284 @@
+<!doctype html>
+<html lang="en" class="lp-motion">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#030405">
+  <meta name="description" content="NEXI Launcher for Minecraft: profiles, mods, shaders and loaders in one place. Free for Windows.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="NEXI Launcher — download">
+  <meta property="og:description" content="NEXI Launcher для Minecraft: отдельные профили, моды, шейдеры и загрузчики в одном месте. Бесплатно для Windows.">
+  <meta property="og:image" content="https://whyiok.github.io/nexi-launcher/nexi_logo.png">
+  <meta property="og:url" content="https://whyiok.github.io/nexi-launcher/en.html">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" href="nexi_logo.png" type="image/png">
+  <link rel="canonical" href="https://whyiok.github.io/nexi-launcher/en.html">
+  <link rel="alternate" hreflang="ru" href="https://whyiok.github.io/nexi-launcher/">
+  <link rel="alternate" hreflang="en" href="https://whyiok.github.io/nexi-launcher/en.html">
+  <link rel="alternate" hreflang="x-default" href="https://whyiok.github.io/nexi-launcher/">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;600;700&display=swap" rel="stylesheet">
+  <title>NEXI Launcher — download</title>
+  <style>
+
+:root {
+  color-scheme: dark;
+  --bg: #030405;
+  --surface: #08090b;
+  --surface-2: #0d0f12;
+  --surface-3: #131619;
+  --line: #1d2025;
+  --line-soft: #14171a;
+  --line-strong: #292d33;
+  --line-focus: #778078;
+  --fg: #eceff1;
+  --dim: #98a0a8;
+  --faint: #6f767e;
+  --placeholder: #565d65;
+  --accent: #5cd6a4;
+  --accent-hover: #78e3b8;
+  --accent-rgb: 92, 214, 164;
+  --accent-soft: rgba(var(--accent-rgb), .12);
+  --accent-fg: #04120c;
+  --radius-card: 16px;
+  --radius-md: 12px;
+  --radius-btn: 10px;
+  --ease: cubic-bezier(.2, .7, .3, 1);
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-display: "Unbounded", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, "SF Mono", monospace;
+  --surface-glass: rgba(7, 8, 10, .88);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { min-width: 320px; background: var(--bg); scroll-behavior: smooth; }
+body {
+  min-width: 320px; margin: 0; background: var(--bg); color: var(--fg);
+  font: 15px/1.55 var(--font); -webkit-font-smoothing: antialiased;
+}
+img, svg { display: block; }
+a { color: inherit; }
+.page { width: min(1240px, calc(100% - 32px)); margin: 0 auto; padding: 28px 0 56px; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 34px; padding: 0 14px; border: 0; border-radius: var(--radius-btn);
+  background: transparent; color: var(--fg); font: 600 13px/1 var(--font);
+  text-align: center; text-decoration: none; white-space: nowrap; cursor: pointer;
+  transition: background .14s var(--ease), color .14s var(--ease), opacity .14s var(--ease), transform .08s var(--ease);
+}
+.btn:active { transform: scale(.985); }
+.btn:focus-visible, a:focus-visible, button:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 3px;
+}
+.btn-primary { background: var(--accent); color: var(--accent-fg); }
+.btn-primary:hover { background: var(--accent-hover); color: var(--accent-fg); }
+.btn-ghost { background: var(--surface-2); color: var(--fg); }
+.btn-ghost:hover { background: var(--surface-3); color: var(--fg); }
+@media (max-width: 640px) { .page { width: min(1240px, calc(100% - 24px)); padding-top: 18px; } }
+
+
+/* Standalone launcher page styles. */
+.launcher-page {
+    position: relative;
+    z-index: 1;
+    padding-bottom: 76px;
+}
+
+/* Фоновое поле кружков: они растут и окрашиваются у курсора */
+.lp-dots {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+.lp-section {
+    position: relative;
+    margin-top: 84px;
+}
+
+.lp-head {
+    max-width: 660px;
+    margin-bottom: 30px;
+}
+
+.lp-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+    color: var(--accent);
+}
+
+.lp-eyebrow::before {
+    content: "";
+    width: 18px;
+    height: 1px;
+    background: currentColor;
+    opacity: .65;
+}
+
+.lp-heading {
+    margin: 12px 0 0;
+    font-family: var(--font-display);
+    font-size: clamp(24px, 2.7vw, 34px);
+    font-weight: 600;
+    letter-spacing: -.025em;
+    line-height: 1.12;
+}
+
+.lp-head-sub {
+    margin: 10px 0 0;
+    max-width: 60ch;
+    color: var(--dim);
+    font-size: 14px;
+}
+
+/* --------------------------------------------------------------- Заголовок */
+@property --lp-border-angle {
+    syntax: '<angle>';
+    initial-value: 0deg;
+    inherits: false;
+}
+
+.lp-hero {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr);
+    align-items: center;
+    column-gap: 40px;
+    row-gap: 36px;
+    padding: 54px 48px 56px;
+    border: 1px solid var(--line-soft);
+    border-radius: 26px;
+    background:
+        radial-gradient(120% 130% at 4% 0%, rgba(var(--accent-rgb), .1), transparent 55%),
+        linear-gradient(180deg, var(--surface-2), var(--surface));
+    overflow: hidden;
+    isolation: isolate;
+}
+
+/* По большой карточке героя периодически проходит световой блик */
+.lp-hero::after {
+    content: "";
+    position: absolute;
+    inset: -20%;
+    z-index: -1;
+    background: linear-gradient(112deg,
+            transparent 36%,
+            rgba(var(--accent-rgb), .22) 47%,
+            rgba(255, 255, 255, .1) 50%,
+            transparent 62%);
+    background-size: 220% 100%;
+    animation: lp-hero-sheen 7s var(--ease) infinite;
+    pointer-events: none;
+}
+
+/* И акцентный сегмент, обегающий рамку карточки */
+.lp-hero::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    padding: 1px;
+    border-radius: inherit;
+    background: conic-gradient(from var(--lp-border-angle),
+            transparent 0 58%,
+            rgba(var(--accent-rgb), .85) 72%,
+            rgba(255, 255, 255, .55) 76%,
+            transparent 87%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    animation: lp-hero-border 7s linear infinite;
+    pointer-events: none;
+}
+
+@keyframes lp-hero-border {
+    to {
+        --lp-border-angle: 360deg;
+    }
+}
+
+@keyframes lp-hero-sheen {
+
+    0% {
+        background-position: 135% 0;
+    }
+
+    55%,
+    100% {
+        background-position: -55% 0;
+    }
+}
+
+.lp-aurora,
+.lp-mesh {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+}
+
+.lp-blob {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(72px);
+    opacity: .5;
+    will-change: transform;
+}
+
+.lp-blob-a {
+    top: -190px;
+    left: -130px;
+    width: 460px;
+    height: 460px;
+    background: radial-gradient(circle, rgba(var(--accent-rgb), .5), transparent 68%);
+    animation: lp-drift-a 12s ease-in-out infinite alternate;
+}
+
+.lp-blob-b {
+    right: -140px;
+    bottom: -210px;
+    width: 480px;
+    height: 480px;
+    background: radial-gradient(circle, rgba(var(--accent-rgb), .34), transparent 70%);
+    animation: lp-drift-b 15s ease-in-out infinite alternate;
+}
+
+.lp-blob-c {
+    top: 26%;
+    left: 46%;
+    width: 320px;
+    height: 320px;
+    background: radial-gradient(circle, rgba(var(--accent-rgb), .16), transparent 72%);
+    animation: lp-drift-c 10s ease-in-out infinite alternate;
+}
+
+@keyframes lp-drift-a {
+    to {
+        transform: translate3d(60px, 46px, 0) scale(1.1);
+    }
+}
+
+@keyframes lp-drift-b {
+    to {
+        transform: translate3d(-54px, -38px, 0) scale(1.06);
+    }
+}
+
+@keyframes lp-drift-c {
+    to {
+        transform: translate3d(-40px, 34px, 0) scale(1.14);
+    }
+}
+
+.lp-mesh {
+    background-image:
+        linear-gradient(rgba(var(--accent-rgb), .052) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(var(--accent-rgb), .052) 1px, transparent 1px);
+    background-size: 56px 56px;
+    -webkit-mask-image: radial-gradient(95% 85% at 62% 28%, #000 18%, transparent 76%);
+    mask-image: radial-gradient(95% 85% at 62% 28%, #000 18%, transparent 76%);
+    opacity: .6;
+}
+
+.lp-hero-copy {
+    position: relative;
+    z-index: 1;
+    min-width: 0;
+}
+
+/* --------------------------------------------------------- Экран-заставка */
+.lp-intro {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: calc(100vh - 108px);
+    min-height: calc(100svh - 108px);
+    padding: 40px 0 66px;
+    overflow: hidden;
+    isolation: isolate;
+}
+
+.lp-intro-aura {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.lp-aura-blob {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(80px);
+    opacity: .5;
+    will-change: transform;
+}
+
+.lp-aura-blob.a {
+    top: -14%;
+    left: 8%;
+    width: 540px;
+    height: 540px;
+    background: radial-gradient(circle, rgba(var(--accent-rgb), .34), transparent 68%);
+    animation: lp-aura-a 11s ease-in-out infinite alternate;
+}
+
+.lp-aura-blob.b {
+    right: 6%;
+    bottom: -20%;
+    width: 500px;
+    height: 500px;
+    background: radial-gradient(circle, rgba(var(--accent-rgb), .24), transparent 70%);
+    animation: lp-aura-b 15s ease-in-out infinite alternate;
+}
+
+@keyframes lp-aura-a {
+    to {
+        transform: translate3d(140px, 70px, 0) scale(1.22);
+    }
+}
+
+@keyframes lp-aura-b {
+    to {
+        transform: translate3d(-120px, -80px, 0) scale(1.16);
+    }
+}
+
+.lp-intro + .lp-hero {
+    margin-top: 12px;
+}
+
+.lp-scroll-hint {
+    position: absolute;
+    left: 50%;
+    bottom: 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 9px;
+    transform: translateX(-50%);
+    color: var(--faint);
+    font-size: 10px;
+    letter-spacing: .18em;
+    text-transform: uppercase;
+    animation: lp-hint-in 1s var(--ease) .5s both;
+}
+
+.lp-scroll-hint span {
+    position: relative;
+    width: 20px;
+    height: 31px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+}
+
+.lp-scroll-hint span::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 6px;
+    width: 3px;
+    height: 6px;
+    margin-left: -1.5px;
+    border-radius: 2px;
+    background: var(--accent);
+    animation: lp-scroll-dot 1.4s ease-in-out infinite;
+}
+
+@keyframes lp-scroll-dot {
+    0% {
+        opacity: 0;
+        transform: translateY(0);
+    }
+
+    30% {
+        opacity: 1;
+    }
+
+    100% {
+        opacity: 0;
+        transform: translateY(11px);
+    }
+}
+
+@keyframes lp-hint-in {
+    from {
+        opacity: 0;
+        transform: translate(-50%, 10px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translate(-50%, 0);
+    }
+}
+
+/* Стартовый логотип: подпрыгивает и переворачивается */
+.lp-splash {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    padding-top: 4px;
+    text-align: center;
+    will-change: transform, opacity;
+}
+
+.lp-splash-plate {
+    position: relative;
+    width: 128px;
+    height: 128px;
+    will-change: transform;
+}
+
+.lp-splash-halo {
+    position: absolute;
+    inset: -50px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(var(--accent-rgb), .34), transparent 66%);
+    filter: blur(20px);
+    animation: lp-halo 3.6s ease-in-out infinite;
+    pointer-events: none;
+}
+
+.lp-splash-logo {
+    position: relative;
+    z-index: 1;
+    display: block;
+    width: 128px;
+    height: 128px;
+    border-radius: 30px;
+    object-fit: contain;
+    transform-style: preserve-3d;
+    backface-visibility: visible;
+    filter: drop-shadow(0 20px 34px rgba(0, 0, 0, .42));
+    animation: lp-logo-jump 6s linear infinite;
+}
+
+.lp-splash-shadow {
+    position: absolute;
+    left: 50%;
+    bottom: -27px;
+    width: 104px;
+    height: 14px;
+    border-radius: 50%;
+    background: radial-gradient(ellipse at center, rgba(0, 0, 0, .5), transparent 72%);
+    filter: blur(4px);
+    transform: translateX(-50%);
+    animation: lp-logo-shadow 6s linear infinite;
+}
+
+/* Искры вокруг логотипа */
+.lp-sparks {
+    position: absolute;
+    inset: 0;
+    animation: lp-spin 11s linear infinite;
+    pointer-events: none;
+}
+
+.lp-sparks i {
+    position: absolute;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 10px rgba(var(--accent-rgb), .9);
+    animation: lp-spark-pulse 2.2s ease-in-out infinite;
+}
+
+.lp-sparks i:nth-child(1) {
+    top: -36px;
+    left: 50%;
+}
+
+.lp-sparks i:nth-child(2) {
+    top: 16%;
+    right: -34px;
+    animation-delay: -.55s;
+}
+
+.lp-sparks i:nth-child(3) {
+    bottom: -30px;
+    left: 64%;
+    animation-delay: -1.1s;
+}
+
+.lp-sparks i:nth-child(4) {
+    top: 58%;
+    left: -36px;
+    animation-delay: -1.65s;
+}
+
+.lp-sparks i:nth-child(5) {
+    top: -8px;
+    left: -20px;
+    animation-delay: -.85s;
+}
+
+.lp-sparks i:nth-child(6) {
+    right: -10px;
+    bottom: 0;
+    animation-delay: -1.4s;
+}
+
+@keyframes lp-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@keyframes lp-spark-pulse {
+
+    0%,
+    100% {
+        opacity: .3;
+        transform: scale(.55);
+    }
+
+    50% {
+        opacity: 1;
+        transform: scale(1.25);
+    }
+}
+
+.lp-splash-word {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    margin: 26px 0 0;
+    animation: lp-word-in .9s var(--ease) .12s both;
+}
+
+.lp-splash-word-main {
+    font-family: var(--font-display);
+    font-size: clamp(32px, 4.8vw, 54px);
+    font-weight: 600;
+    letter-spacing: .015em;
+    line-height: 1;
+    background: linear-gradient(100deg, var(--accent) 0%, var(--accent-hover) 55%, var(--fg) 120%);
+    background-size: 220% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: lp-grad-shift 10s ease-in-out infinite alternate;
+}
+
+.lp-splash-word-sub {
+    font-family: var(--font-display);
+    font-size: clamp(14px, 2vw, 22px);
+    font-weight: 500;
+    letter-spacing: .3em;
+    text-transform: uppercase;
+    color: var(--accent);
+}
+
+@keyframes lp-logo-jump {
+    0% {
+        transform: translateY(0) scale(1);
+        animation-timing-function: cubic-bezier(.3, 0, .2, 1);
+    }
+
+    9% {
+        transform: translateY(-62px) scale(1.08);
+        animation-timing-function: cubic-bezier(.5, 0, .72, .58);
+    }
+
+    18% {
+        transform: translateY(0) scale(.94, 1.05);
+        animation-timing-function: cubic-bezier(.3, .8, .4, 1);
+    }
+
+    23% {
+        transform: translateY(-22px) scale(1.03);
+        animation-timing-function: cubic-bezier(.5, 0, .72, .58);
+    }
+
+    29%,
+    100% {
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes lp-logo-shadow {
+
+    0% {
+        transform: translateX(-50%) scale(1);
+        opacity: .58;
+    }
+
+    9% {
+        transform: translateX(-50%) scale(.55);
+        opacity: .14;
+    }
+
+    18% {
+        transform: translateX(-50%) scale(1.3);
+        opacity: .72;
+    }
+
+    23% {
+        transform: translateX(-50%) scale(.82);
+        opacity: .36;
+    }
+
+    29% {
+        transform: translateX(-50%) scale(1.12);
+        opacity: .62;
+    }
+
+    36%,
+    100% {
+        transform: translateX(-50%) scale(1);
+        opacity: .58;
+    }
+}
+
+@keyframes lp-word-in {
+    from {
+        opacity: 0;
+        transform: translateY(14px);
+    }
+
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@keyframes lp-halo {
+
+    0%,
+    100% {
+        opacity: .6;
+        transform: scale(1);
+    }
+
+    50% {
+        opacity: 1;
+        transform: scale(1.08);
+    }
+}
+
+@keyframes lp-ping {
+    0% {
+        box-shadow: 0 0 0 0 rgba(var(--accent-rgb), .55);
+    }
+
+    70% {
+        box-shadow: 0 0 0 7px rgba(var(--accent-rgb), 0);
+    }
+
+    100% {
+        box-shadow: 0 0 0 0 rgba(var(--accent-rgb), 0);
+    }
+}
+
+.lp-title {
+    margin: 20px 0 0;
+    font-family: var(--font-display);
+    font-size: clamp(36px, 4.3vw, 58px);
+    font-weight: 600;
+    line-height: 1.03;
+    letter-spacing: -.035em;
+}
+
+.lp-title-grad {
+    display: inline-block;
+    padding-right: .04em;
+    background: linear-gradient(100deg, var(--accent) 8%, var(--accent-hover) 46%, var(--fg) 104%);
+    background-size: 220% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: lp-grad-shift 10s ease-in-out infinite alternate;
+}
+
+@keyframes lp-grad-shift {
+    to {
+        background-position: 100% 0;
+    }
+}
+
+.lp-lead {
+    margin: 18px 0 0;
+    max-width: 50ch;
+    color: var(--dim);
+    font-size: 14.5px;
+    line-height: 1.62;
+}
+
+.lp-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-top: 26px;
+}
+
+.lp-download {
+    height: 46px;
+    padding: 0 22px;
+    gap: 9px;
+    font-size: 14px;
+    box-shadow: 0 12px 30px -14px rgba(var(--accent-rgb), .8);
+    animation: lp-cta-glow 4s ease-in-out infinite;
+}
+
+@keyframes lp-cta-glow {
+
+    0%,
+    100% {
+        box-shadow: 0 12px 30px -14px rgba(var(--accent-rgb), .8);
+    }
+
+    50% {
+        box-shadow: 0 18px 42px -12px rgba(var(--accent-rgb), .95);
+    }
+}
+
+.lp-download svg {
+    width: 17px;
+    height: 17px;
+}
+
+.lp-download-ghost {
+    height: 46px;
+    padding: 0 20px;
+    gap: 9px;
+    font-size: 13.5px;
+}
+
+.lp-download-ghost svg {
+    width: 17px;
+    height: 17px;
+    opacity: .75;
+}
+
+.lp-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 9px;
+    margin-top: 18px;
+    color: var(--faint);
+    font-size: 11.5px;
+}
+
+.lp-meta b {
+    color: var(--dim);
+    font-weight: 600;
+}
+
+.lp-meta a {
+    color: var(--dim);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-decoration-color: var(--line-strong);
+}
+
+.lp-meta a:hover {
+    color: var(--accent);
+}
+
+.lp-meta-sep {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: var(--line-strong);
+}
+
+/* ------------------------------------------------- Окно лаунчера в герое */
+.lp-hero-visual {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    min-height: 380px;
+}
+
+.lp-window-tilt {
+    width: 100%;
+    max-width: 520px;
+    transform-style: preserve-3d;
+    transform: perspective(1200px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+    transition: transform .45s var(--ease);
+    will-change: transform;
+}
+
+.lp-window {
+    position: relative;
+    border: 1px solid var(--line-strong);
+    border-radius: 16px;
+    background: linear-gradient(180deg, var(--surface-3), var(--surface));
+    box-shadow:
+        0 46px 90px -34px rgba(0, 0, 0, .78),
+        inset 0 1px 0 rgba(255, 255, 255, .04);
+    overflow: hidden;
+    animation: lp-window-float 7.5s ease-in-out infinite;
+}
+
+@keyframes lp-window-float {
+
+    0%,
+    100% {
+        transform: translateY(0);
+    }
+
+    50% {
+        transform: translateY(-9px);
+    }
+}
+
+.lp-win-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--line-soft);
+    background: var(--surface-2);
+}
+
+.lp-win-logo {
+    display: grid;
+    place-items: center;
+    width: 19px;
+    height: 19px;
+    border-radius: 6px;
+    background: var(--accent);
+    color: var(--accent-fg);
+    font-family: var(--font-display);
+    font-size: 10px;
+    font-weight: 700;
+}
+
+.lp-win-title {
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: .2em;
+    color: var(--faint);
+}
+
+.lp-win-lights {
+    display: flex;
+    gap: 5px;
+    margin-left: auto;
+}
+
+.lp-win-lights i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--line-strong);
+}
+
+.lp-win-body {
+    display: grid;
+    grid-template-columns: 136px minmax(0, 1fr);
+    min-height: 264px;
+}
+
+.lp-win-side {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 12px 9px;
+    border-right: 1px solid var(--line-soft);
+    background: var(--surface-2);
+}
+
+.lp-win-side-label {
+    padding: 0 7px 6px;
+    color: var(--faint);
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+}
+
+.lp-win-avatar {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 7px;
+    border-radius: 7px;
+    color: var(--dim);
+    font-size: 10.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.lp-win-avatar.on {
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), .26);
+    color: var(--fg);
+}
+
+.lp-win-skin {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    border-radius: 4px;
+}
+
+.lp-skin-a {
+    background: linear-gradient(140deg, #5cd6a4, #2c8a63);
+}
+
+.lp-skin-b {
+    background: linear-gradient(140deg, #ffb47c, #c26430);
+}
+
+.lp-skin-c {
+    background: linear-gradient(140deg, #9aa6ff, #4a56c8);
+}
+
+.lp-win-side-add {
+    margin-top: 6px;
+    padding: 7px;
+    border: 1px dashed var(--line-strong);
+    border-radius: 7px;
+    color: var(--faint);
+    font-size: 10px;
+    text-align: center;
+}
+
+.lp-win-main {
+    min-width: 0;
+    padding: 14px 14px 16px;
+}
+
+.lp-win-banner {
+    position: relative;
+    height: 78px;
+    border-radius: 10px;
+    background:
+        radial-gradient(90% 140% at 16% 16%, rgba(255, 255, 255, .2), transparent 58%),
+        linear-gradient(120deg, rgba(var(--accent-rgb), .55), rgba(var(--accent-rgb), .08) 62%),
+        var(--surface-2);
+    overflow: hidden;
+}
+
+.lp-win-banner::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+        linear-gradient(rgba(255, 255, 255, .07) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, .07) 1px, transparent 1px);
+    background-size: 22px 22px;
+    -webkit-mask-image: linear-gradient(120deg, #000, transparent 78%);
+    mask-image: linear-gradient(120deg, #000, transparent 78%);
+}
+
+.lp-win-badge {
+    position: absolute;
+    left: 10px;
+    bottom: 9px;
+    z-index: 1;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, .42);
+    color: #fff;
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: .02em;
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+}
+
+.lp-win-name {
+    margin-top: 12px;
+    font-family: var(--font-display);
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -.01em;
+}
+
+.lp-win-sub {
+    margin-top: 2px;
+    color: var(--faint);
+    font-size: 10.5px;
+}
+
+.lp-win-play {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 38px;
+    margin-top: 12px;
+    padding: 0 26px;
+    border-radius: 9px;
+    background: var(--accent);
+    color: var(--accent-fg);
+    font-size: 12.5px;
+    font-weight: 600;
+    animation: lp-play-pulse 3.4s ease-in-out infinite;
+}
+
+.lp-win-play svg {
+    width: 13px;
+    height: 13px;
+}
+
+@keyframes lp-play-pulse {
+    0%,
+    100% {
+        box-shadow: 0 10px 24px -14px rgba(var(--accent-rgb), .9);
+    }
+
+    50% {
+        box-shadow: 0 14px 34px -12px rgba(var(--accent-rgb), .95);
+    }
+}
+
+.lp-win-progress {
+    height: 6px;
+    margin-top: 14px;
+    border-radius: 999px;
+    background: var(--line);
+    overflow: hidden;
+}
+
+.lp-win-progress span {
+    position: relative;
+    display: block;
+    width: 72%;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--accent), var(--accent-hover));
+    overflow: hidden;
+}
+
+.lp-win-progress span::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .6), transparent);
+    transform: translateX(-100%);
+    animation: lp-shimmer 1.9s linear infinite;
+}
+
+@keyframes lp-shimmer {
+    to {
+        transform: translateX(100%);
+    }
+}
+
+.lp-win-progress-text {
+    margin-top: 7px;
+    color: var(--faint);
+    font-size: 9.5px;
+}
+
+.lp-win-progress-text b {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.lp-win-tiles {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 13px;
+}
+
+.lp-win-tiles div {
+    padding: 7px 8px;
+    border: 1px solid var(--line-soft);
+    border-radius: 8px;
+    background: var(--surface-2);
+}
+
+.lp-win-tiles b {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fg);
+}
+
+.lp-win-tiles span {
+    color: var(--faint);
+    font-size: 9.5px;
+}
+
+/* Плавающие подсказки вокруг окна */
+.lp-float {
+    position: absolute;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 9px 13px 9px 10px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface-glass);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+    box-shadow: 0 18px 42px -20px rgba(0, 0, 0, .8);
+    animation: lp-float 6.5s ease-in-out infinite;
+}
+
+.lp-float-a {
+    top: 3%;
+    left: -2%;
+}
+
+.lp-float-b {
+    top: 32%;
+    right: -3%;
+    animation-delay: -2.2s;
+}
+
+.lp-float-c {
+    left: 4%;
+    bottom: 1%;
+    animation-delay: -4.1s;
+}
+
+.lp-float-icon {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+.lp-float-icon svg {
+    width: 16px;
+    height: 16px;
+}
+
+.lp-float-text {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.25;
+    white-space: nowrap;
+}
+
+.lp-float-text b {
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+.lp-float-text small {
+    color: var(--faint);
+    font-size: 10px;
+}
+
+@keyframes lp-float {
+    0%,
+    100% {
+        transform: translateY(0);
+    }
+
+    50% {
+        transform: translateY(-9px);
+    }
+}
+
+/* -------------------------------------------------------------- Бегущая строка */
+.lp-marquee {
+    margin-top: 26px;
+    padding: 13px 0;
+    border-top: 1px solid var(--line-soft);
+    border-bottom: 1px solid var(--line-soft);
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent);
+}
+
+.lp-track {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    width: max-content;
+    animation: lp-marquee 26s linear infinite;
+}
+
+.lp-marquee:hover .lp-track {
+    animation-play-state: paused;
+}
+
+.lp-track span {
+    font-family: var(--font-display);
+    font-size: 11.5px;
+    font-weight: 500;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: var(--faint);
+    white-space: nowrap;
+}
+
+.lp-track i {
+    width: 5px;
+    height: 5px;
+    flex: none;
+    border-radius: 50%;
+    background: rgba(var(--accent-rgb), .55);
+}
+
+@keyframes lp-marquee {
+    to {
+        transform: translateX(-50%);
+    }
+}
+
+/* ----------------------------------------------------------- Возможности */
+.lp-feature-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+}
+
+.lp-feature {
+    position: relative;
+    padding: 22px 20px 21px;
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+    overflow: hidden;
+    transition: transform .35s var(--ease), border-color .3s var(--ease),
+        background .3s var(--ease);
+}
+
+.lp-feature:hover {
+    transform: translateY(-3px);
+    border-color: rgba(var(--accent-rgb), .3);
+    background: var(--surface-2);
+}
+
+.lp-feature-glow {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    pointer-events: none;
+    background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 50%),
+            rgba(var(--accent-rgb), .13), transparent 70%);
+    transition: opacity .3s var(--ease);
+}
+
+.lp-feature:hover .lp-feature-glow {
+    opacity: 1;
+}
+
+/* Первая карточка живёт постоянно: блик по поверхности и качающаяся иконка */
+.lp-feature:first-child {
+    border-color: rgba(var(--accent-rgb), .3);
+    background:
+        radial-gradient(120% 140% at 0% 0%, rgba(var(--accent-rgb), .11), transparent 58%),
+        var(--surface);
+}
+
+.lp-feature:first-child::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(115deg,
+            transparent 28%,
+            rgba(var(--accent-rgb), .16) 44%,
+            rgba(255, 255, 255, .1) 50%,
+            transparent 66%);
+    background-size: 260% 100%;
+    animation: lp-card-sheen 5s var(--ease) infinite;
+    pointer-events: none;
+}
+
+.lp-feature:first-child .lp-feature-icon {
+    animation: lp-feature-bob 3.4s ease-in-out infinite;
+}
+
+@keyframes lp-card-sheen {
+
+    0% {
+        background-position: 150% 0;
+    }
+
+    60%,
+    100% {
+        background-position: -70% 0;
+    }
+}
+
+@keyframes lp-feature-bob {
+
+    0%,
+    100% {
+        transform: translateY(0) rotate(0deg);
+    }
+
+    50% {
+        transform: translateY(-5px) rotate(-5deg);
+    }
+}
+
+.lp-feature-icon {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border: 1px solid rgba(var(--accent-rgb), .24);
+    border-radius: 11px;
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+.lp-feature-icon svg {
+    width: 20px;
+    height: 20px;
+}
+
+.lp-feature h3 {
+    margin: 15px 0 0;
+    font-size: 15px;
+    letter-spacing: -.012em;
+}
+
+.lp-feature p {
+    margin: 7px 0 0;
+    color: var(--dim);
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+/* --------------------------------------------------------------- Nexi ID */
+.lp-nexid {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr);
+    align-items: center;
+    gap: 40px;
+    padding: 36px 38px;
+    border: 1px solid var(--line-soft);
+    border-radius: 24px;
+    background:
+        radial-gradient(110% 130% at 0% 0%, rgba(var(--accent-rgb), .09), transparent 55%),
+        linear-gradient(180deg, var(--surface-2), var(--surface));
+    overflow: hidden;
+    isolation: isolate;
+}
+
+.lp-nexid-glow {
+    position: absolute;
+    right: -120px;
+    bottom: -160px;
+    z-index: -1;
+    width: 420px;
+    height: 420px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(var(--accent-rgb), .18), transparent 70%);
+    filter: blur(42px);
+    animation: lp-drift-b 21s ease-in-out infinite alternate;
+    pointer-events: none;
+}
+
+.lp-nexid-copy {
+    min-width: 0;
+}
+
+.lp-perks {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin: 22px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.lp-perk {
+    display: flex;
+    align-items: flex-start;
+    gap: 11px;
+    padding: 12px 13px;
+    border: 1px solid var(--line-soft);
+    border-radius: 12px;
+    background: var(--surface);
+    transition: transform .3s var(--ease), border-color .3s var(--ease),
+        background .3s var(--ease);
+}
+
+.lp-perk:hover {
+    transform: translateY(-2px);
+    border-color: rgba(var(--accent-rgb), .3);
+    background: var(--surface-2);
+}
+
+.lp-perk-icon {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    flex: none;
+    border-radius: 8px;
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+.lp-perk-icon svg {
+    width: 16px;
+    height: 16px;
+}
+
+.lp-perk>span:last-child {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.lp-perk b {
+    font-size: 12.5px;
+    font-weight: 600;
+}
+
+.lp-perk small {
+    color: var(--faint);
+    font-size: 11px;
+    line-height: 1.45;
+}
+
+.lp-nexid-note {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 18px 0 0;
+    color: var(--faint);
+    font-size: 11.5px;
+}
+
+.lp-nexid-note svg {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    color: var(--accent);
+    opacity: .85;
+}
+
+/* Карточка аккаунта */
+.lp-id-card {
+    position: relative;
+    justify-self: end;
+    width: 100%;
+    max-width: 360px;
+    padding: 18px;
+    border: 1px solid rgba(var(--accent-rgb), .26);
+    border-radius: 18px;
+    background:
+        radial-gradient(120% 90% at 100% 0%, rgba(var(--accent-rgb), .12), transparent 55%),
+        linear-gradient(180deg, var(--surface-3), var(--surface));
+    box-shadow:
+        0 34px 70px -34px rgba(0, 0, 0, .78),
+        inset 0 1px 0 rgba(255, 255, 255, .04);
+    animation: lp-id-float 8s ease-in-out infinite;
+}
+
+@keyframes lp-id-float {
+
+    0%,
+    100% {
+        transform: translateY(0);
+    }
+
+    50% {
+        transform: translateY(-7px);
+    }
+}
+
+.lp-id-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.lp-id-brand {
+    color: var(--faint);
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: .2em;
+}
+
+.lp-id-live {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-left: auto;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 9.5px;
+    font-weight: 600;
+}
+
+.lp-id-live i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: lp-ping 2.4s ease-out infinite;
+}
+
+.lp-id-user {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    margin-top: 16px;
+    padding: 12px;
+    border: 1px solid var(--line-soft);
+    border-radius: 12px;
+    background: var(--surface-2);
+}
+
+.lp-id-avatar {
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    flex: none;
+    border-radius: 11px;
+    background: linear-gradient(140deg, var(--accent), #2c8a63);
+    color: var(--accent-fg);
+    font-family: var(--font-display);
+    font-size: 16px;
+    font-weight: 600;
+    box-shadow: 0 8px 18px -10px rgba(var(--accent-rgb), .7);
+}
+
+.lp-id-user-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.lp-id-user-text b {
+    font-size: 13.5px;
+    font-weight: 600;
+}
+
+.lp-id-user-text small {
+    color: var(--faint);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+}
+
+.lp-id-label {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 16px 0 8px;
+    padding: 0 2px;
+    color: var(--faint);
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+}
+
+.lp-id-label span {
+    padding: 1px 6px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface-2);
+    font-size: 9px;
+    letter-spacing: 0;
+}
+
+.lp-id-friend {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 10px;
+    border-radius: 9px;
+}
+
+.lp-id-friend+.lp-id-friend {
+    margin-top: 2px;
+}
+
+.lp-id-friend:hover {
+    background: var(--surface-2);
+}
+
+.lp-id-friend-ava {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    flex: none;
+    border-radius: 7px;
+    color: #fff;
+    font-size: 10.5px;
+    font-weight: 600;
+}
+
+.lp-id-friend-ava.a {
+    background: linear-gradient(140deg, #5cd6a4, #2c8a63);
+    color: #04120c;
+}
+
+.lp-id-friend-ava.b {
+    background: linear-gradient(140deg, #8ea2ff, #4a56c4);
+}
+
+.lp-id-friend-ava.c {
+    background: linear-gradient(140deg, #9aa0ab, #5b6068);
+}
+
+.lp-id-friend>span:nth-child(2) {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.lp-id-friend b {
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+.lp-id-friend small {
+    color: var(--faint);
+    font-size: 10px;
+}
+
+.lp-id-dot {
+    width: 6px;
+    height: 6px;
+    margin-left: auto;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .12);
+}
+
+.lp-id-dot.off {
+    background: var(--line-strong);
+    box-shadow: none;
+}
+
+.lp-id-foot {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line-soft);
+    color: var(--faint);
+    font-size: 10px;
+}
+
+.lp-id-foot svg {
+    width: 13px;
+    height: 13px;
+    color: var(--accent);
+}
+
+.lp-motion .lp-nexid.is-in .lp-id-user,
+.lp-motion .lp-nexid.is-in .lp-id-friend,
+.lp-motion .lp-nexid.is-in .lp-id-foot {
+    animation: lp-id-row .55s var(--ease) both;
+}
+
+.lp-motion .lp-nexid.is-in .lp-id-user {
+    animation-delay: .05s;
+}
+
+.lp-motion .lp-nexid.is-in .lp-id-friend:nth-child(4) {
+    animation-delay: .12s;
+}
+
+.lp-motion .lp-nexid.is-in .lp-id-friend:nth-child(5) {
+    animation-delay: .2s;
+}
+
+.lp-motion .lp-nexid.is-in .lp-id-friend:nth-child(6) {
+    animation-delay: .28s;
+}
+
+.lp-motion .lp-nexid.is-in .lp-id-foot {
+    animation-delay: .36s;
+}
+
+@keyframes lp-id-row {
+    from {
+        opacity: 0;
+        transform: translateX(-8px);
+    }
+
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+/* ------------------------------------------------------------ Интерфейс */
+.lp-showcase {
+    display: grid;
+    grid-template-columns: minmax(0, .82fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 34px;
+    padding: 34px;
+    border: 1px solid var(--line-soft);
+    border-radius: 24px;
+    background:
+        radial-gradient(120% 130% at 100% 0%, rgba(var(--accent-rgb), .07), transparent 58%),
+        var(--surface);
+}
+
+.lp-scene-tabs {
+    display: inline-flex;
+    gap: 4px;
+    margin-top: 22px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-btn);
+    background: var(--surface-2);
+}
+
+.lp-scene-tab {
+    height: 32px;
+    padding: 0 15px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--dim);
+    font-family: var(--font);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background .2s var(--ease), color .2s var(--ease);
+}
+
+.lp-scene-tab:hover {
+    color: var(--fg);
+}
+
+.lp-scene-tab.on {
+    background: var(--accent);
+    color: var(--accent-fg);
+}
+
+.lp-scenes {
+    position: relative;
+    min-height: 292px;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--surface-2);
+    overflow: hidden;
+}
+
+.lp-scene {
+    position: absolute;
+    inset: 14px;
+    opacity: 0;
+    transform: translateY(10px) scale(.99);
+    pointer-events: none;
+    transition: opacity .35s var(--ease), transform .45s var(--ease);
+}
+
+.lp-scene.on {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+}
+
+.lp-scene-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+    color: var(--faint);
+    font-size: 11px;
+}
+
+.lp-scene-head b {
+    color: var(--fg);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.lp-profile-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.lp-profile-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 12px 11px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: var(--surface-3);
+}
+
+.lp-profile-card.on {
+    border-color: rgba(var(--accent-rgb), .42);
+    box-shadow:
+        0 0 0 1px rgba(var(--accent-rgb), .16),
+        0 18px 32px -22px rgba(var(--accent-rgb), .55);
+}
+
+.lp-profile-skin {
+    width: 30px;
+    height: 30px;
+    margin-bottom: 7px;
+    border-radius: 8px;
+}
+
+.lp-profile-card b {
+    max-width: 100%;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.lp-profile-card small {
+    margin-top: 1px;
+    color: var(--faint);
+    font-size: 10.5px;
+}
+
+.lp-profile-play {
+    margin-top: 9px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 10.5px;
+    font-weight: 600;
+}
+
+.lp-search {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    height: 34px;
+    margin-bottom: 10px;
+    padding: 0 11px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--placeholder);
+    font-size: 11.5px;
+}
+
+.lp-search span {
+    position: relative;
+    width: 12px;
+    height: 12px;
+    flex: none;
+    border: 1.5px solid var(--faint);
+    border-radius: 50%;
+}
+
+.lp-search span::after {
+    content: "";
+    position: absolute;
+    right: -4px;
+    bottom: -3px;
+    width: 6px;
+    height: 1.5px;
+    border-radius: 2px;
+    background: var(--faint);
+    transform: rotate(45deg);
+}
+
+.lp-mod-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 10px;
+    border-radius: 9px;
+}
+
+.lp-mod-row:hover {
+    background: var(--surface-3);
+}
+
+.lp-mod-icon {
+    width: 28px;
+    height: 28px;
+    flex: none;
+    border-radius: 8px;
+    background: linear-gradient(140deg, #5cd6a4, #2b7a5c);
+}
+
+.lp-mod-icon.alt {
+    background: linear-gradient(140deg, #8ea2ff, #4a56c4);
+}
+
+.lp-mod-icon.warm {
+    background: linear-gradient(140deg, #ffc07a, #c9762f);
+}
+
+.lp-mod-row span {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    line-height: 1.3;
+}
+
+.lp-mod-row b {
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.lp-mod-row small {
+    color: var(--faint);
+    font-size: 10.5px;
+}
+
+.lp-mod-row em {
+    margin-left: auto;
+    color: var(--accent);
+    font-size: 10.5px;
+    font-style: normal;
+    white-space: nowrap;
+}
+
+.lp-mod-row em.add {
+    padding: 3px 8px;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    color: var(--dim);
+}
+
+.lp-setting {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 4px;
+    border-bottom: 1px solid var(--line-soft);
+    color: var(--dim);
+    font-size: 11.5px;
+}
+
+.lp-setting:last-child {
+    border-bottom: 0;
+}
+
+.lp-setting>span:first-child {
+    min-width: 92px;
+    color: var(--faint);
+}
+
+.lp-setting b {
+    color: var(--fg);
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+.lp-setting i {
+    flex: 1;
+    height: 5px;
+    border-radius: 999px;
+    background: var(--line);
+    overflow: hidden;
+}
+
+.lp-setting u {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent);
+    text-decoration: none;
+}
+
+.lp-swatches {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.lp-swatches i {
+    width: 14px;
+    height: 14px;
+    border: 1px solid var(--line-strong);
+    border-radius: 4px;
+}
+
+.lp-swatches i:nth-child(1) {
+    background: #5cd6a4;
+}
+
+.lp-swatches i:nth-child(2) {
+    background: #ff7a59;
+}
+
+.lp-swatches i:nth-child(3) {
+    background: #5b6cff;
+}
+
+.lp-swatches i.on {
+    box-shadow: 0 0 0 2px var(--surface-2), 0 0 0 3px var(--accent);
+}
+
+.lp-setting code {
+    padding: 2px 6px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--dim);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+}
+
+/* --------------------------------------------------------------- Цифры */
+.lp-stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1px;
+    margin-top: 84px;
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius-card);
+    background: var(--line-soft);
+    overflow: hidden;
+}
+
+.lp-stat {
+    padding: 24px 18px;
+    background: var(--surface);
+    text-align: center;
+}
+
+.lp-stat b {
+    display: block;
+    font-family: var(--font-display);
+    font-size: clamp(24px, 3vw, 34px);
+    font-weight: 600;
+    letter-spacing: -.02em;
+    line-height: 1.05;
+    font-variant-numeric: tabular-nums;
+}
+
+.lp-stat span {
+    display: block;
+    margin-top: 5px;
+    color: var(--faint);
+    font-size: 11.5px;
+}
+
+/* --------------------------------------------------------------- Шаги */
+.lp-steps {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+}
+
+.lp-step {
+    position: relative;
+    padding: 24px 21px;
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius-card);
+    background: linear-gradient(180deg, var(--surface-2), var(--surface));
+}
+
+.lp-step::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    right: -15px;
+    width: 14px;
+    height: 1px;
+    background: linear-gradient(90deg, rgba(var(--accent-rgb), .5), transparent);
+}
+
+.lp-step:last-child::after {
+    display: none;
+}
+
+.lp-step-num {
+    font-family: var(--font-display);
+    font-size: 11.5px;
+    font-weight: 500;
+    letter-spacing: .14em;
+    color: var(--accent);
+}
+
+.lp-step h3 {
+    margin: 12px 0 0;
+    font-size: 15px;
+    letter-spacing: -.012em;
+}
+
+.lp-step p {
+    margin: 7px 0 0;
+    color: var(--dim);
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+/* ---------------------------------------------------- Требования */
+.lp-req {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(320px, .85fr);
+    align-items: center;
+    gap: 36px;
+    padding: 34px;
+    border: 1px solid var(--line-soft);
+    border-radius: 22px;
+    background:
+        radial-gradient(100% 140% at 0% 0%, rgba(var(--accent-rgb), .08), transparent 55%),
+        var(--surface);
+}
+
+.lp-req-link {
+    margin-top: 22px;
+    gap: 9px;
+}
+
+.lp-req-link svg {
+    width: 16px;
+    height: 16px;
+}
+
+.lp-req-list {
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface-2);
+    list-style: none;
+    overflow: hidden;
+}
+
+.lp-req-list li {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 16px;
+    font-size: 12.5px;
+}
+
+.lp-req-list li+li {
+    border-top: 1px solid var(--line-soft);
+}
+
+.lp-req-list span {
+    color: var(--faint);
+}
+
+.lp-req-list b {
+    color: var(--fg);
+    font-weight: 600;
+    text-align: right;
+}
+
+/* ----------------------------------------------------------------- FAQ */
+.lp-faq {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: 840px;
+}
+
+.lp-faq details {
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    transition: border-color .25s var(--ease), background .25s var(--ease),
+        transform .3s var(--ease), box-shadow .3s var(--ease);
+}
+
+.lp-faq details:hover {
+    transform: translateY(-2px);
+    border-color: rgba(var(--accent-rgb), .3);
+    box-shadow: 0 12px 26px -16px rgba(0, 0, 0, .55);
+}
+
+.lp-faq details[open] {
+    border-color: rgba(var(--accent-rgb), .26);
+    background: var(--surface-2);
+}
+
+.lp-motion .lp-faq.is-in details {
+    animation: lp-faq-in .5s var(--ease) backwards;
+}
+
+.lp-motion .lp-faq.is-in details:nth-child(2) {
+    animation-delay: .06s;
+}
+
+.lp-motion .lp-faq.is-in details:nth-child(3) {
+    animation-delay: .12s;
+}
+
+.lp-motion .lp-faq.is-in details:nth-child(4) {
+    animation-delay: .18s;
+}
+
+.lp-motion .lp-faq.is-in details:nth-child(5) {
+    animation-delay: .24s;
+}
+
+.lp-motion .lp-faq.is-in details:nth-child(6) {
+    animation-delay: .3s;
+}
+
+@keyframes lp-faq-in {
+    from {
+        opacity: 0;
+        transform: translateY(16px);
+    }
+
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+.lp-faq summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 15px 18px;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+}
+
+.lp-faq summary::-webkit-details-marker {
+    display: none;
+}
+
+.lp-faq summary::after {
+    content: "+";
+    flex: none;
+    color: var(--accent);
+    font-size: 18px;
+    font-weight: 400;
+    line-height: 1;
+    transition: transform .3s var(--ease);
+}
+
+.lp-faq details[open] summary::after {
+    transform: rotate(45deg);
+}
+
+.lp-faq p {
+    max-width: 72ch;
+    margin: 0;
+    padding: 0 18px 16px;
+    color: var(--dim);
+    font-size: 13px;
+    line-height: 1.65;
+}
+
+.lp-motion .lp-faq details[open] p {
+    animation: lp-faq-text .32s var(--ease) both;
+}
+
+@keyframes lp-faq-text {
+    from {
+        opacity: 0;
+        transform: translateY(-5px);
+    }
+
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+/* -------------------------------------------------------- Финальный блок */
+.lp-final {
+    position: relative;
+    margin-top: 84px;
+    padding: 52px 28px 48px;
+    border: 1px solid var(--line-soft);
+    border-radius: 26px;
+    background: linear-gradient(180deg, var(--surface-2), var(--surface));
+    text-align: center;
+    overflow: hidden;
+    isolation: isolate;
+}
+
+.lp-final-glow {
+    position: absolute;
+    top: -42%;
+    left: 50%;
+    z-index: -1;
+    width: 660px;
+    height: 430px;
+    background: radial-gradient(closest-side, rgba(var(--accent-rgb), .3), transparent);
+    filter: blur(24px);
+    transform: translateX(-50%);
+    animation: lp-final-pulse 7.5s ease-in-out infinite;
+    pointer-events: none;
+}
+
+@keyframes lp-final-pulse {
+
+    0%,
+    100% {
+        opacity: .65;
+        transform: translateX(-50%) scale(1);
+    }
+
+    50% {
+        opacity: 1;
+        transform: translateX(-50%) scale(1.12);
+    }
+}
+
+.lp-final-title {
+    margin: 14px 0 0;
+    font-size: clamp(26px, 3.4vw, 42px);
+    letter-spacing: -.03em;
+}
+
+.lp-final-sub {
+    margin: 10px 0 0;
+    color: var(--dim);
+    font-size: 14px;
+}
+
+.lp-actions-center {
+    justify-content: center;
+    margin-top: 26px;
+}
+
+.lp-final-meta {
+    margin: 16px 0 0;
+    color: var(--faint);
+    font-size: 11.5px;
+}
+
+/* -------------------------------------------------------- Появление при скролле */
+.lp-motion .lp-reveal {
+    opacity: 0;
+    transform: translateY(24px);
+    transition:
+        opacity .55s var(--ease) var(--d, 0s),
+        transform .55s var(--ease) var(--d, 0s);
+}
+
+.lp-motion .lp-reveal.is-in {
+    opacity: 1;
+    transform: none;
+}
+
+/* ------------------------------------------------------------- Светлая тема */
+:root[data-mode="light"] .lp-blob {
+    opacity: .34;
+}
+
+:root[data-mode="light"] .lp-mesh {
+    opacity: .45;
+}
+
+:root[data-mode="light"] .lp-window {
+    box-shadow:
+        0 40px 80px -34px rgba(28, 30, 40, .32),
+        inset 0 1px 0 rgba(255, 255, 255, .7);
+}
+
+:root[data-mode="light"] .lp-float {
+    box-shadow: 0 18px 38px -22px rgba(28, 30, 40, .45);
+}
+
+/* ------------------------------------------------------------- Адаптив */
+@media (max-width: 1100px) {
+    .launcher-cta-name {
+        display: none;
+    }
+
+    .launcher-cta {
+        padding: 0 12px 0 10px;
+    }
+
+    .lp-hero {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 30px;
+        padding: 42px 32px 46px;
+    }
+
+    .lp-hero-copy {
+        max-width: 660px;
+    }
+
+    .lp-hero-visual {
+        min-height: 0;
+    }
+
+    .lp-window-tilt {
+        max-width: 560px;
+    }
+
+    .lp-feature-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .lp-nexid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 28px;
+    }
+
+    .lp-id-card {
+        justify-self: start;
+        max-width: 420px;
+    }
+
+    .lp-showcase {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 26px;
+    }
+
+    .lp-req {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 26px;
+    }
+}
+
+@media (max-width: 900px) {
+    .launcher-cta {
+        margin-right: 0;
+        margin-left: 0;
+    }
+
+    .lp-intro {
+        min-height: calc(100vh - 158px);
+        min-height: calc(100svh - 158px);
+    }
+
+    .lp-stats {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .lp-steps {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 10px;
+    }
+
+    .lp-step::after {
+        display: none;
+    }
+
+    .lp-float {
+        display: none;
+    }
+
+    .lp-section,
+    .lp-stats,
+    .lp-final {
+        margin-top: 64px;
+    }
+
+    .lp-showcase {
+        padding: 26px 22px;
+    }
+}
+
+@media (max-width: 640px) {
+    .launcher-cta {
+        width: 42px;
+        height: 42px;
+        padding: 0;
+        justify-content: center;
+    }
+
+    .launcher-page {
+        padding-top: 18px;
+    }
+
+    .lp-hero {
+        padding: 28px 18px 32px;
+        border-radius: 20px;
+    }
+
+    .lp-splash-plate {
+        width: 96px;
+        height: 96px;
+    }
+
+    .lp-splash-logo {
+        width: 96px;
+        height: 96px;
+        border-radius: 23px;
+    }
+
+    .lp-splash-shadow {
+        bottom: -21px;
+        width: 78px;
+    }
+
+    .lp-splash-word {
+        gap: 8px;
+        margin-top: 20px;
+    }
+
+    .lp-splash-word-main {
+        font-size: clamp(28px, 9vw, 36px);
+    }
+
+    .lp-splash-word-sub {
+        font-size: 13px;
+        letter-spacing: .22em;
+    }
+
+    .lp-title {
+        font-size: clamp(30px, 9.2vw, 40px);
+    }
+
+    .lp-lead {
+        font-size: 13.5px;
+    }
+
+    .lp-actions {
+        gap: 8px;
+        margin-top: 22px;
+    }
+
+    .lp-actions .btn {
+        width: 100%;
+        justify-content: center;
+    }
+
+    .lp-meta {
+        gap: 7px;
+        font-size: 11px;
+    }
+
+    .lp-meta-sep {
+        display: none;
+    }
+
+    .lp-feature-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .lp-nexid {
+        padding: 24px 18px;
+        border-radius: 18px;
+    }
+
+    .lp-perks {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .lp-id-card {
+        padding: 14px;
+    }
+
+    .lp-win-body {
+        grid-template-columns: 108px minmax(0, 1fr);
+        min-height: 232px;
+    }
+
+    .lp-win-side {
+        padding: 10px 6px;
+    }
+
+    .lp-win-avatar {
+        padding: 5px;
+        font-size: 9.5px;
+    }
+
+    .lp-win-skin {
+        width: 15px;
+        height: 15px;
+    }
+
+    .lp-win-side-add {
+        font-size: 9px;
+    }
+
+    .lp-win-main {
+        padding: 11px 11px 13px;
+    }
+
+    .lp-win-banner {
+        height: 62px;
+    }
+
+    .lp-scenes {
+        min-height: 330px;
+        padding: 12px;
+    }
+
+    .lp-scene {
+        inset: 12px;
+    }
+
+    .lp-profile-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .lp-profile-card {
+        flex-direction: row;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 11px;
+    }
+
+    .lp-profile-skin {
+        width: 26px;
+        height: 26px;
+        margin: 0;
+        flex: none;
+    }
+
+    .lp-profile-card small {
+        margin-left: auto;
+    }
+
+    .lp-profile-play {
+        margin: 0 0 0 8px;
+    }
+
+    .lp-scene-tab {
+        padding: 0 12px;
+        font-size: 12px;
+    }
+
+    .lp-req {
+        padding: 24px 20px;
+        border-radius: 18px;
+    }
+
+    .lp-req-list li {
+        flex-direction: column;
+        gap: 2px;
+        font-size: 12px;
+    }
+
+    .lp-req-list b {
+        text-align: left;
+    }
+
+    .lp-final {
+        padding: 38px 20px 36px;
+        border-radius: 20px;
+    }
+
+    .lp-faq summary {
+        padding: 13px 15px;
+        font-size: 13px;
+    }
+
+    .lp-faq p {
+        padding: 0 15px 14px;
+    }
+}
+
+/* ------------------------------------------------------ Уменьшенное движение */
+@media (prefers-reduced-motion: reduce) {
+
+    .lp-blob,
+    .lp-aura-blob,
+    .lp-sparks,
+    .lp-sparks i,
+    .lp-download,
+    .lp-track,
+    .lp-float,
+    .lp-final-glow,
+    .lp-splash-logo,
+    .lp-splash-shadow,
+    .lp-splash-halo,
+    .lp-splash-word,
+    .lp-splash-word-main,
+    .lp-scroll-hint,
+    .lp-scroll-hint span::after,
+    .lp-title-grad,
+    .lp-win-play,
+    .lp-win-progress span::after,
+    .lp-id-card,
+    .lp-id-live i,
+    .lp-nexid-glow,
+    .lp-feature:first-child::before,
+    .lp-feature:first-child .lp-feature-icon,
+    .lp-hero::after,
+    .lp-hero::before,
+    .lp-window {
+        animation: none !important;
+    }
+
+    .lp-motion .lp-faq.is-in details,
+    .lp-motion .lp-faq details[open] p {
+        animation: none !important;
+    }
+
+    .lp-faq details:hover {
+        transform: none;
+    }
+
+    .lp-splash-plate {
+        transform: none !important;
+    }
+
+    .lp-motion .lp-nexid.is-in .lp-id-user,
+    .lp-motion .lp-nexid.is-in .lp-id-friend,
+    .lp-motion .lp-nexid.is-in .lp-id-foot {
+        animation: none;
+    }
+
+    .lp-motion .lp-reveal {
+        opacity: 1;
+        transform: none;
+        transition: none;
+    }
+
+    .lp-window-tilt {
+        transform: none !important;
+    }
+}
+    /* --- Footer with legal links and the non-affiliation notice ---------- */
+  .lp-footer {
+    width: min(1240px, calc(100% - 32px));
+    margin: 0 auto;
+    padding: 26px 0 40px;
+    border-top: 1px solid var(--line-soft);
+    color: var(--faint);
+    font-size: 12.5px;
+    line-height: 1.7;
+  }
+  .lp-footer-inner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px 28px;
+  }
+  .lp-footer-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+  }
+  .lp-footer a {
+    color: var(--dim);
+    text-decoration: none;
+  }
+  .lp-footer a:hover { color: var(--fg); }
+  .lp-footer-legal { max-width: 760px; }
+  @media (max-width: 640px) {
+    .lp-footer { width: calc(100% - 24px); padding-bottom: 28px; }
+  }
+  .lp-lang {
+    position: fixed;
+    top: 14px;
+    right: 14px;
+    z-index: 60;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: rgba(8, 9, 11, .82);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+  }
+  .lp-lang a,
+  .lp-lang span {
+    padding: 5px 10px;
+    border-radius: 999px;
+    color: var(--dim);
+    text-decoration: none;
+    transition: color .2s var(--ease), background .2s var(--ease);
+  }
+  .lp-lang a:hover { color: var(--fg); }
+  .lp-lang .on { background: var(--accent-soft); color: var(--accent); }
+  @media (max-width: 640px) {
+    .lp-lang { top: 10px; right: 10px; }
+    .lp-lang a, .lp-lang span { padding: 4px 8px; }
+  }</style>
+</head>
+<body>
+<div class="page launcher-page">
+    <nav class="lp-lang" aria-label="Language">
+        <a href="index.html" hreflang="ru" lang="ru">RU</a>
+        <span class="on" aria-current="page">EN</span>
+    </nav>
+    <!-- ------------------------------------------------------------ Intro -->
+    <section class="lp-intro" aria-labelledby="lp-intro-title">
+        <div class="lp-intro-aura" aria-hidden="true">
+            <span class="lp-aura-blob a"></span>
+            <span class="lp-aura-blob b"></span>
+            <span class="lp-mesh"></span>
+        </div>
+
+        <div class="lp-splash">
+            <div class="lp-splash-plate">
+                <span class="lp-splash-halo" aria-hidden="true"></span>
+                <span class="lp-sparks" aria-hidden="true">
+                    <i></i><i></i><i></i><i></i><i></i><i></i>
+                </span>
+                <img class="lp-splash-logo" src="nexi_logo.png" alt="NEXI Launcher logo" width="128"
+                    height="128">
+                <span class="lp-splash-shadow" aria-hidden="true"></span>
+            </div>
+            <h1 class="lp-splash-word" id="lp-intro-title">
+                <span class="lp-splash-word-main">NEXI</span>
+                <span class="lp-splash-word-sub">Launcher</span>
+            </h1>
+        </div>
+
+        <div class="lp-scroll-hint" aria-hidden="true">
+            <span></span>
+            <small>scroll down</small>
+        </div>
+    </section>
+
+    <!-- ------------------------------------------------------------- Hero -->
+    <section class="lp-hero lp-reveal" aria-labelledby="lp-title">
+        <div class="lp-aurora" aria-hidden="true">
+            <span class="lp-blob lp-blob-a"></span>
+            <span class="lp-blob lp-blob-b"></span>
+            <span class="lp-blob lp-blob-c"></span>
+        </div>
+        <div class="lp-mesh" aria-hidden="true"></div>
+
+        <div class="lp-hero-copy">
+            <h2 class="lp-title" id="lp-title">
+                Your world of Minecraft.<br>
+                <span class="lp-title-grad">Without the busywork.</span>
+            </h2>
+
+            <p class="lp-lead">Profiles, mods, shaders and loaders in one lightweight launcher. One-click install, automatic Java, mods and datapacks.</p>
+
+            <div class="lp-actions">
+                <a class="btn btn-primary lp-download" href="https://github.com/Whyiok/nexi-launcher/releases/latest/download/NexiLauncher-Setup.exe">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 3v12" />
+                        <path d="m7 10 5 5 5-5" />
+                        <path d="M4 20h16" />
+                    </svg>
+                    Download installer
+                </a>
+                <a class="btn btn-ghost lp-download-ghost" href="https://github.com/Whyiok/nexi-launcher/releases/latest/download/Nexi-Portable.exe">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3.5" y="4" width="17" height="12" rx="2" />
+                        <path d="M8 20h8M12 16v4" />
+                    </svg>
+                    Portable version
+                </a>
+            </div>
+
+            <div class="lp-meta">
+                <span><b data-lp-size>~39 MB</b> · Windows 10/11 · 64-bit</span>
+                <span class="lp-meta-sep" aria-hidden="true"></span>
+                <span>Free · no ads</span>
+                <span class="lp-meta-sep" aria-hidden="true"></span>
+                <a href="https://github.com/Whyiok/nexi-launcher/releases" target="_blank" rel="noopener">All versions</a>
+            </div>
+        </div>
+
+        <div class="lp-hero-visual">
+            <div class="lp-window-tilt" data-lp-tilt>
+                <div class="lp-window" aria-hidden="true">
+                    <div class="lp-win-bar">
+                        <span class="lp-win-logo">N</span>
+                        <span class="lp-win-title">NEXI LAUNCHER</span>
+                        <span class="lp-win-lights"><i></i><i></i><i></i></span>
+                    </div>
+                    <div class="lp-win-body">
+                        <aside class="lp-win-side">
+                            <span class="lp-win-side-label">Profiles</span>
+                            <span class="lp-win-avatar on"><i class="lp-win-skin lp-skin-a"></i>Fabric 1.21.4</span>
+                            <span class="lp-win-avatar"><i class="lp-win-skin lp-skin-b"></i>NeoForge 1.21.1</span>
+                            <span class="lp-win-avatar"><i class="lp-win-skin lp-skin-c"></i>Vanilla 1.20.6</span>
+                            <span class="lp-win-side-add">+ New profile</span>
+                        </aside>
+                        <div class="lp-win-main">
+                            <div class="lp-win-banner">
+                                <span class="lp-win-badge">Fabric 1.21.4</span>
+                            </div>
+                            <div class="lp-win-name">Skyfall</div>
+                            <div class="lp-win-sub">12 mods · 4 resource packs · Java 21</div>
+                            <div class="lp-win-play">
+                                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                    <path d="M8 5.5v13l11-6.5z" />
+                                </svg>
+                                Play
+                            </div>
+                            <div class="lp-win-progress"><span></span></div>
+                            <div class="lp-win-progress-text">Checking files… <b>72%</b></div>
+                            <div class="lp-win-tiles">
+                                <div><b>12</b><span>mods</span></div>
+                                <div><b>4</b><span>packs</span></div>
+                                <div><b>21</b><span>Java</span></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="lp-float lp-float-a" aria-hidden="true">
+                <span class="lp-float-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 3 3 8l9 5 9-5-9-5Z" />
+                        <path d="m3 12 9 5 9-5" />
+                        <path d="m3 16 9 5 9-5" />
+                    </svg>
+                </span>
+                <span class="lp-float-text"><b>Fabric 1.21.4</b><small>loader ready</small></span>
+            </div>
+            <div class="lp-float lp-float-b" aria-hidden="true">
+                <span class="lp-float-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="6" y="6" width="12" height="12" rx="2" />
+                        <path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" />
+                    </svg>
+                </span>
+                <span class="lp-float-text"><b>Java 21</b><small>downloaded for you</small></span>
+            </div>
+            <div class="lp-float lp-float-c" aria-hidden="true">
+                <span class="lp-float-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M20 6 9 17l-5-5" />
+                    </svg>
+                </span>
+                <span class="lp-float-text"><b>12 mods</b><small>up to date</small></span>
+            </div>
+        </div>
+    </section>
+
+    <!-- ---------------------------------------------------------- Marquee -->
+    <div class="lp-marquee" aria-hidden="true">
+        <div class="lp-track">
+            <span>Profiles</span><i></i><span>Mods</span><i></i><span>Shaders</span><i></i>
+            <span>Resource packs</span><i></i><span>Fabric</span><i></i><span>Forge</span><i></i>
+            <span>NeoForge</span><i></i><span>Quilt</span><i></i><span>Java</span><i></i>
+            <span>Skins</span><i></i><span>Datapacks</span><i></i><span>Backups</span><i></i>
+            <span>Profiles</span><i></i><span>Mods</span><i></i><span>Shaders</span><i></i>
+            <span>Resource packs</span><i></i><span>Fabric</span><i></i><span>Forge</span><i></i>
+            <span>NeoForge</span><i></i><span>Quilt</span><i></i><span>Java</span><i></i>
+            <span>Skins</span><i></i><span>Datapacks</span><i></i><span>Backups</span><i></i>
+        </div>
+    </div>
+
+    <!-- --------------------------------------------------------- Features -->
+    <section class="lp-section" id="features" aria-labelledby="lp-features-title">
+        <header class="lp-head lp-reveal">
+            <span class="lp-eyebrow">Features</span>
+            <h2 class="lp-heading" id="lp-features-title">Everything you need is already inside</h2>
+            <p class="lp-head-sub">
+                The launcher does not make you assemble mods by hand or hunt for Java on forums.
+                It does that for you — quickly and predictably.
+            </p>
+        </header>
+
+        <div class="lp-feature-grid">
+            <article class="lp-feature lp-reveal" style="--d:.02s">
+                <span class="lp-feature-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z" />
+                        <path d="M4 10h16" />
+                    </svg>
+                </span>
+                <h3>A profile for every modpack</h3>
+                <p>A separate folder, version and loader. Worlds, mods and settings never mix.</p>
+                <span class="lp-feature-glow" aria-hidden="true"></span>
+            </article>
+
+            <article class="lp-feature lp-reveal" style="--d:.08s">
+                <span class="lp-feature-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M10 3h4v4h-4zM3 10h4v4H3zM17 10h4v4h-4zM10 17h4v4h-4z" />
+                        <path d="M7 10V7h3M17 7h-3M7 14v3h3M17 14v3h-3" />
+                    </svg>
+                </span>
+                <h3>Mods and shaders in one click</h3>
+                <p>The Modrinth catalogue is built in: find a mod, press Install, done.</p>
+                <span class="lp-feature-glow" aria-hidden="true"></span>
+            </article>
+
+            <article class="lp-feature lp-reveal" style="--d:.14s">
+                <span class="lp-feature-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 3 3 8l9 5 9-5-9-5Z" />
+                        <path d="m3 12 9 5 9-5" />
+                        <path d="m3 16 9 5 9-5" />
+                    </svg>
+                </span>
+                <h3>All popular loaders</h3>
+                <p>Fabric, Forge, NeoForge and Quilt. The right build for your game version is picked automatically.</p>
+                <span class="lp-feature-glow" aria-hidden="true"></span>
+            </article>
+
+            <article class="lp-feature lp-reveal" style="--d:.02s">
+                <span class="lp-feature-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="6" y="6" width="12" height="12" rx="2" />
+                        <path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" />
+                    </svg>
+                </span>
+                <h3>Java without setup</h3>
+                <p>The launcher downloads the right Java version and plugs it into the profile. No environment variables.</p>
+                <span class="lp-feature-glow" aria-hidden="true"></span>
+            </article>
+
+            <article class="lp-feature lp-reveal" style="--d:.08s">
+                <span class="lp-feature-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="9" cy="8" r="3.2" />
+                        <path d="M3.5 20a5.5 5.5 0 0 1 11 0" />
+                        <path d="M16 5.5a3 3 0 0 1 0 5.8M17.5 20a5.5 5.5 0 0 0-2.2-4.4" />
+                    </svg>
+                </span>
+                <h3>Microsoft account only</h3>
+                <p>Sign in with the Microsoft account that owns Minecraft: Java Edition.</p>
+                <span class="lp-feature-glow" aria-hidden="true"></span>
+            </article>
+
+            <article class="lp-feature lp-reveal" style="--d:.14s">
+                <span class="lp-feature-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M20 11a8 8 0 1 0-2.3 6.3" />
+                        <path d="M20 4v7h-7" />
+                    </svg>
+                </span>
+                <h3>Datapacks and worlds</h3>
+                <p>Manage datapacks and worlds in every profile.</p>
+                <span class="lp-feature-glow" aria-hidden="true"></span>
+            </article>
+        </div>
+    </section>
+
+    <!-- ---------------------------------------------------------- Showcase -->
+    <section class="lp-section lp-showcase" aria-labelledby="lp-showcase-title">
+        <div class="lp-showcase-copy lp-reveal">
+            <span class="lp-eyebrow">Interface</span>
+            <h2 class="lp-heading" id="lp-showcase-title">Clear from the first launch</h2>
+            <p class="lp-head-sub">
+                No tabs for the sake of tabs. Profiles, mods and settings sit exactly
+                where you expect to find them.
+            </p>
+            <div class="lp-scene-tabs" role="tablist" aria-label="Launcher screens">
+                <button class="lp-scene-tab on" type="button" role="tab" aria-selected="true"
+                    data-lp-scene="profiles">Profiles</button>
+                <button class="lp-scene-tab" type="button" role="tab" aria-selected="false"
+                    data-lp-scene="mods">Mods</button>
+                <button class="lp-scene-tab" type="button" role="tab" aria-selected="false"
+                    data-lp-scene="settings">Settings</button>
+            </div>
+        </div>
+
+        <div class="lp-scenes lp-reveal" data-lp-scenes aria-hidden="true">
+            <div class="lp-scene on" data-scene="profiles">
+                <div class="lp-scene-head"><b>My profiles</b><span>3 builds</span></div>
+                <div class="lp-profile-grid">
+                    <div class="lp-profile-card on">
+                        <i class="lp-profile-skin lp-skin-a"></i>
+                        <b>Skyfall</b><small>Fabric 1.21.4</small>
+                        <span class="lp-profile-play">Play</span>
+                    </div>
+                    <div class="lp-profile-card">
+                        <i class="lp-profile-skin lp-skin-b"></i>
+                        <b>Techbase</b><small>NeoForge 1.21.1</small>
+                        <span class="lp-profile-play">Play</span>
+                    </div>
+                    <div class="lp-profile-card">
+                        <i class="lp-profile-skin lp-skin-c"></i>
+                        <b>Vanilla+</b><small>1.20.6</small>
+                        <span class="lp-profile-play">Play</span>
+                    </div>
+                </div>
+            </div>
+            <div class="lp-scene" data-scene="mods">
+                <div class="lp-scene-head"><b>Mod catalogue</b><span>Modrinth</span></div>
+                <div class="lp-search"><span></span>shaders · 1.21.4</div>
+                <div class="lp-mod-row"><i class="lp-mod-icon"></i><span><b>Sodium</b><small>0.6.13 · optimisation</small></span><em>Installed</em></div>
+                <div class="lp-mod-row"><i class="lp-mod-icon alt"></i><span><b>Iris Shaders</b><small>1.8.1 · shaders</small></span><em>Installed</em></div>
+                <div class="lp-mod-row"><i class="lp-mod-icon warm"></i><span><b>Mod Menu</b><small>11.0.3 · utilities</small></span><em class="add">+ Add</em></div>
+            </div>
+            <div class="lp-scene" data-scene="settings">
+                <div class="lp-scene-head"><b>Profile settings</b><span>Skyfall</span></div>
+                <div class="lp-setting"><span>Memory</span><b>8 GB</b><i><u style="width:62%"></u></i></div>
+                <div class="lp-setting"><span>Java</span><b>21.0.4</b><i><u style="width:100%"></u></i></div>
+                <div class="lp-setting"><span>Theme</span><span class="lp-swatches"><i></i><i class="on"></i><i></i></span></div>
+                <div class="lp-setting"><span>JVM arguments</span><code>-XX:+UseG1GC</code></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ------------------------------------------------------------- Stats -->
+    <section class="lp-stats lp-reveal" aria-label="Nexi Launcher in numbers">
+        <div class="lp-stat"><b data-lp-count="4">4</b><span>loaders</span></div>
+        <div class="lp-stat"><b data-lp-count="20000" data-lp-suffix="+">20,000+</b><span>Modrinth mods</span></div>
+        <div class="lp-stat"><b data-lp-count="1">1</b><span>click to play</span></div>
+        <div class="lp-stat"><b data-lp-count="0">0</b><span>ads</span></div>
+    </section>
+
+    <!-- ------------------------------------------------------------- Steps -->
+    <section class="lp-section" aria-labelledby="lp-steps-title">
+        <header class="lp-head lp-reveal">
+            <span class="lp-eyebrow">Getting started</span>
+            <h2 class="lp-heading" id="lp-steps-title">Three steps to your first block</h2>
+        </header>
+
+        <div class="lp-steps">
+            <article class="lp-step lp-reveal" style="--d:.02s">
+                <span class="lp-step-num">01</span>
+                <h3>Download the installer</h3>
+                <p>A single exe, no administrator rights. The portable version is for a USB stick.</p>
+            </article>
+            <article class="lp-step lp-reveal" style="--d:.1s">
+                <span class="lp-step-num">02</span>
+                <h3>Pick an account</h3>
+                <p>Sign in with the Microsoft account that owns the game.</p>
+            </article>
+            <article class="lp-step lp-reveal" style="--d:.18s">
+                <span class="lp-step-num">03</span>
+                <h3>Create a profile</h3>
+                <p>Choose a version and a loader. Java and game files are downloaded for you.</p>
+            </article>
+        </div>
+    </section>
+
+    <!-- ----------------------------------------------------- Requirements -->
+    <section class="lp-section lp-req-wrap" aria-labelledby="lp-req-title">
+        <div class="lp-req lp-reveal">
+            <div class="lp-req-copy">
+                <span class="lp-eyebrow">System requirements</span>
+                <h2 class="lp-heading" id="lp-req-title">Light, but serious</h2>
+                <p class="lp-head-sub">
+                    The launcher does everything the heavy alternatives do, without eating
+                    memory while idle, and starts in a couple of seconds.
+                </p>
+                <a class="btn btn-ghost lp-req-link" href="https://github.com/Whyiok/nexi-launcher" target="_blank" rel="noopener">
+                    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.49 0-.24-.01-1.04-.01-1.89-2.78.62-3.37-1.21-3.37-1.21-.45-1.18-1.11-1.49-1.11-1.49-.91-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.9 1.57 2.35 1.12 2.92.85.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.27 2.75 1.05A9.36 9.36 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.32 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.35 4.8-4.58 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.25C22 6.58 17.52 2 12 2Z" />
+                    </svg>
+                    Open on GitHub
+                </a>
+            </div>
+            <ul class="lp-req-list">
+                <li><span>OS</span><b>Windows 10 / 11, 64-bit</b></li>
+                <li><span>Processor</span><b>Any x64</b></li>
+                <li><span>RAM</span><b>4 GB minimum · 8 GB recommended</b></li>
+                <li><span>Java</span><b>Not required — downloaded automatically</b></li>
+                <li><span>Disk</span><b>~200 MB + game files</b></li>
+                <li><span>Internet</span><b>Required for setup and mods</b></li>
+            </ul>
+        </div>
+    </section>
+
+    <!-- --------------------------------------------------------------- FAQ -->
+    <section class="lp-section lp-faq-wrap" id="faq" aria-labelledby="lp-faq-title">
+        <header class="lp-head lp-reveal">
+            <span class="lp-eyebrow">Questions</span>
+            <h2 class="lp-heading" id="lp-faq-title">FAQ</h2>
+        </header>
+
+        <div class="lp-faq lp-reveal">
+            <details>
+                <summary>Is it safe?</summary>
+                <p>Yes. The launcher's source code is open on GitHub and you can build it yourself. The launcher
+                    never asks for your Minecraft password and never touches files outside its own folder.</p>
+            </details>
+            <details>
+                <summary>Do I need Java?</summary>
+                <p>No. The launcher downloads the right Java version for the selected profile and uses it.
+                    If you already have your own Java, you can point the launcher at it in the settings.</p>
+            </details>
+            <details>
+                <summary>What is the difference between the installer and the portable version?</summary>
+                <p>The installer puts the launcher in your user folder and creates a shortcut. The portable version is a
+                    single exe you can carry on a USB stick and run without installing.</p>
+            </details>
+            <details>
+                <summary>Can I play without an account?</summary>
+                <p>No. The launcher starts the game only with a Microsoft account that owns Minecraft: Java Edition.
+                    There are no offline accounts and no third-party sign-in methods.</p>
+            </details>
+            <details>
+                <summary>Where are profiles and mods stored?</summary>
+                <p>In the launcher folder, separately for each profile. You can change the path in the settings —
+                    for example, to keep your builds on another drive.</p>
+            </details>
+        </div>
+    </section>
+
+    <!-- ----------------------------------------------------------- Final CTA -->
+    <section class="lp-final lp-reveal" aria-labelledby="lp-final-title">
+        <div class="lp-final-glow" aria-hidden="true"></div>
+        <span class="lp-eyebrow">Let's go</span>
+        <h2 class="lp-final-title" id="lp-final-title">One click and you're in the game</h2>
+        <p class="lp-final-sub">Download NEXI Launcher and set up your first profile in a couple of minutes.</p>
+        <div class="lp-actions lp-actions-center">
+            <a class="btn btn-primary lp-download" href="https://github.com/Whyiok/nexi-launcher/releases/latest/download/NexiLauncher-Setup.exe">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 3v12" />
+                    <path d="m7 10 5 5 5-5" />
+                    <path d="M4 20h16" />
+                </svg>
+                Download installer
+            </a>
+            <a class="btn btn-ghost lp-download-ghost" href="https://github.com/Whyiok/nexi-launcher/releases/latest/download/NexiLauncher.zip">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z" />
+                </svg>
+                Download archive
+            </a>
+        </div>
+        <p class="lp-final-meta">
+            Windows 10/11 · <span data-lp-size>~39 MB</span> · <span data-lp-version>1.0.0 Beta</span>
+        </p>
+    </section>
+</div>
+  <!-- Footer: legal links and the non-affiliation notice. -->
+  <footer class="lp-footer">
+    <div class="lp-footer-inner">
+      <div class="lp-footer-links">
+        <a href="legal-en.html#terms">Terms of use</a>
+        <a href="legal-en.html#privacy">Privacy</a>
+        <a href="legal-en.html#about">About</a>
+        <a href="mailto:nexi-mc@mail.ru">nexi-mc@mail.ru</a>
+        <a href="https://github.com/Whyiok/nexi-launcher" target="_blank" rel="noopener">Source code</a>
+        <a href="https://t.me/nexus_mcgg" target="_blank" rel="noopener">Telegram</a>
+        <a href="index.html" hreflang="ru" lang="ru">Русский</a>
+      </div>
+      <span>© 2026 NEXI Launcher</span>
+    </div>
+    <p class="lp-footer-legal">NEXI Launcher is an independent, unofficial launcher.
+      It is not affiliated with Mojang Studios, Microsoft or Xbox, and is not
+      approved or sponsored by them. Minecraft is a trademark of Mojang Studios.</p>
+    <p class="lp-footer-legal">NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY
+      OR ASSOCIATED WITH MOJANG OR MICROSOFT.</p>
+  </footer>
+
+  <script src="launcher.js" defer></script>
+</body>
+</html>
