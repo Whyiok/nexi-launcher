@@ -1,6 +1,6 @@
 """Home screen data: recently played worlds across every profile."""
 
-from .. import media
+from .. import blockassets, media
 from ..instances import instance_game_dir
 from ..logging_setup import log
 
@@ -113,15 +113,65 @@ class HomeApi:
             return {"ok": False,
                     "error": "Could not read this world's region files."}
 
-    def bluemap_open(self, slug, world):
-        """Start the BlueMap renderer for one save and report its state."""
-        path, _instance = self._save_path(slug, world)
+    @staticmethod
+    def _world_version(instance):
+        version = instance.get("base", "") if instance else ""
+        if not version and instance:
+            version = instance.get("version", "") or ""
+        return version
+
+    @staticmethod
+    def _world_assets(instance):
+        """Enabled resource packs and mod jars of the profile's game dir."""
+        if not instance:
+            return []
+        try:
+            packs, _signature = blockassets.profile_assets(
+                instance_game_dir(instance["_root"]))
+            return packs
+        except OSError:
+            log.exception("home: could not collect block assets")
+            return []
+
+    def world_info(self, slug, world):
+        """Centre and settings of the streamed native 3D view of one save."""
+        path, instance = self._save_path(slug, world)
         if not path:
             return {"ok": False, "error": "This world no longer exists."}
-        from .. import bluemap
-        return bluemap.open_map(path, name=world)
+        from .. import worldview
 
-    def bluemap_status(self):
-        """Current BlueMap state, polled by the map panel."""
-        from .. import bluemap
-        return bluemap.status()
+        try:
+            return worldview.public_info(
+                worldview.world_info(path, self._world_version(instance),
+                                     packs=self._world_assets(instance)))
+        except Exception:
+            log.exception("home: could not read world info %s", path)
+            return {"ok": False,
+                    "error": "Could not read this world's region files."}
+
+    def world_tile(self, slug, world, tx, tz):
+        """Build one 32x32 block tile of the native 3D view."""
+        path, instance = self._save_path(slug, world)
+        if not path:
+            return {"ok": False, "error": "This world no longer exists."}
+        from .. import worldview
+
+        try:
+            tx = int(tx)
+            tz = int(tz)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Bad tile coordinates."}
+        version = self._world_version(instance)
+        try:
+            packs = self._world_assets(instance)
+            info = worldview.world_info(path, version, packs=packs)
+            if not info.get("ok"):
+                return worldview.public_info(info)
+            tile = worldview.build_tile(path, info, tx, tz, version,
+                                        packs=packs)
+            return worldview.public_tile(tile, tx, tz)
+        except Exception:
+            log.exception("home: could not build tile %s,%s of %s",
+                          tx, tz, path)
+            return {"ok": False, "tile": [tx, tz],
+                    "error": "Could not read this part of the world."}

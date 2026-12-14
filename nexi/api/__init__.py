@@ -8,6 +8,7 @@ from .nexi import NexiApi
 from .shared import SharedApi
 from .create import CreateApi
 from .mods import ModsApi
+from .optimize import OptimizeApi
 from .content import ContentApi
 from .loaders import LoadersApi
 from .skins import SkinsApi
@@ -15,6 +16,7 @@ from .diagnostics import DiagnosticsApi
 from .files import FilesApi
 from .home import HomeApi
 from .manage import ManageApi
+from .plugins import PluginsApi
 from .background import BackgroundApi
 from .launch import LaunchApi
 from .window import WindowApi
@@ -31,6 +33,7 @@ class LauncherApi(
     SharedApi,
     CreateApi,
     ModsApi,
+    OptimizeApi,
     ContentApi,
     LoadersApi,
     SkinsApi,
@@ -38,6 +41,7 @@ class LauncherApi(
     FilesApi,
     HomeApi,
     ManageApi,
+    PluginsApi,
     BackgroundApi,
     LaunchApi,
     WindowApi,

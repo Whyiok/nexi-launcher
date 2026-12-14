@@ -35,6 +35,24 @@
     "Crash": "Сбой",
     "Error": "Ошибка",
     "Game crash": "Игра вылетела",
+    "GAME CRASHED": "ИГРА ВЫЛЕТЕЛА",
+    "WHY IT HAPPENED": "ПОЧЕМУ ЭТО СЛУЧИЛОСЬ",
+    "WHAT TO DO": "ЧТО ДЕЛАТЬ",
+    "REVIEW THE FIX": "ПРОВЕРКА ИСПРАВЛЕНИЙ",
+    "Technical details": "Технические детали",
+    "Open logs": "Открыть логи",
+    "Apply selected": "Применить выбранное",
+    "Applying the selected fixes…": "Применяем выбранные исправления…",
+    "Applying fixes…": "Применяем исправления…",
+    "Fixes applied": "Исправления применены",
+    "Fix failed": "Не удалось исправить",
+    "Move the mods folder aside": "Убрать папку модов в сторону",
+    "Switch shaders off": "Отключить шейдеры",
+    "Restore the newest world backup": "Восстановить последнюю копию мира",
+    "Check and repair game files": "Проверить и починить файлы игры",
+    "Reset graphics settings": "Сбросить настройки графики",
+    "Stop forcing a custom Java": "Перестать использовать выбранную Java",
+    "Check the Java runtime and game files": "Проверить Java и файлы игры",
     "Launcher error": "Ошибка лаунчера",
     "Dismiss": "Закрыть",
     "Dismiss notification": "Закрыть уведомление",
@@ -53,6 +71,8 @@
     "Modpack removed": "Модпак удалён",
     "Loader installed": "Загрузчик установлен",
     "Mod updated": "Мод обновлён",
+    "Downloading mod…": "Скачиваем мод…",
+    "Downloading mods…": "Скачиваем моды…",
     "Mods updated": "Моды обновлены",
     "Dependencies installed": "Зависимости установлены",
     "Resize sidebar": "Изменить ширину панели",
@@ -62,10 +82,24 @@
     "Installed mods": "Установленные моды",
     "Update all": "Обновить все",
     "Check conflicts": "Проверить конфликты",
+    "Fix": "Исправить",
     "Install dependencies": "Установить зависимости",
     "Change version": "Сменить версию",
     "Disable copies": "Отключить лишние",
     "Fix duplicates & loaders": "Исправить дубликаты и загрузчики",
+    "Review auto-fix": "Проверить автопочинку",
+    "Review the changes before applying them": "Сначала просмотрите изменения, потом применяйте",
+    "Review changes": "Проверка изменений",
+    "The launcher will not change anything until you press Apply changes.":
+      "Лаунчер ничего не изменит, пока вы не нажмёте «Применить изменения».",
+    "Building a fix plan…": "Составляем план исправлений…",
+    "Applying changes…": "Применяем изменения…",
+    "Changes applied": "Изменения применены",
+    "Nothing to change automatically.": "Нечего менять автоматически.",
+    "Could not build a fix plan.": "Не удалось составить план исправлений.",
+    "Some changes failed.": "Часть изменений не удалась.",
+    "Nothing to fix automatically.": "Нечего исправлять автоматически.",
+    "No automatic changes.": "Автоматических изменений нет.",
     "Disable": "Отключить",
     "Disable mod": "Отключить мод",
     "Hide": "Скрыть",
@@ -75,6 +109,8 @@
     "Hide this conflict until you restore it": "Скрыть конфликт, пока вы его не вернёте",
     "Enable this mod": "Включить мод",
     "Disable this mod": "Отключить мод",
+    "Update available": "Есть обновление",
+    "Switch on dependency": "Включить зависимость",
     "switched off": "выключен",
     "Any version": "Любая версия",
     "Browse mods": "Обзор модов",
@@ -182,6 +218,25 @@
     "New build": "Новая сборка",
     "No recent worlds yet.": "Пока нет недавних миров.",
     "Create a profile to get started.": "Создайте сборку, чтобы начать.",
+    "3D map": "3D-карта",
+    "Zoom in": "Приблизить",
+    "Zoom out": "Отдалить",
+    "Fit the map": "По размеру",
+    "Close the map": "Закрыть карту",
+    "Beta · the 3D view may show visual glitches and unfinished details.":
+      "Бета · в 3D-виде возможны визуальные баги и недоработки.",
+    "Nexi is in beta. Screens, the 3D world map and some features are still being finished, so visual bugs, missing details and rough edges are expected. The map only reads your world — it never changes it.":
+      "Nexi в бете. Экраны, 3D-карта мира и часть функций ещё дорабатываются, поэтому возможны визуальные баги, недостающие детали и шероховатости. Карта только читает мир и ничего в нём не меняет.",
+    "ABOUT NEXI": "О NEXI",
+    "Beta": "Бета",
+    "Building the 3D view…": "Строим 3D-вид…",
+    "Reading the world…": "Читаем мир…",
+    "Rendering a fallback view…": "Готовим запасной вид…",
+    "This world has no generated terrain yet.":
+      "В этом мире ещё нет сгенерированного ландшафта.",
+    "Could not read this world's region files.":
+      "Не удалось прочитать файлы регионов этого мира.",
+    "Could not read this world.": "Не удалось прочитать этот мир.",
     "Play this build": "Играть в эту сборку",
     "Stop the game": "Остановить игру",
     "This profile is already running.": "Эта сборка уже запущена.",
@@ -221,8 +276,7 @@
     "No mods yet. Use Browse mods to install one.": "Модов пока нет. Нажмите «Обзор модов», чтобы установить.",
     "No resource packs installed.": "Ресурспаки не установлены.",
     "No shader packs installed.": "Шейдеры не установлены.",
-    "No worlds yet. Start the game to create one.": "Миров пока нет. Запустите игру, чтобы создать мир.",
-    "No screenshots yet. Press F2 in game to take one.": "Скриншотов пока нет. Нажмите F2 в игре.",
+    "No worlds yet. Drop a world above or start the game to create one.": "Миров пока нет. Перетащите мир выше или запустите игру, чтобы создать его.",    "No screenshots yet. Press F2 in game to take one.": "Скриншотов пока нет. Нажмите F2 в игре.",
     "Open the world folder": "Открыть папку мира",
     "Copy": "Копировать",
     "Open file": "Открыть файл",
@@ -231,6 +285,10 @@
     "Maximize": "Развернуть",
     "Restore": "Восстановить",
     "Copy screenshot": "Копировать скриншот",
+    "Previous screenshot": "Предыдущий скриншот",
+    "Next screenshot": "Следующий скриншот",
+    "Reset zoom": "Сбросить масштаб",
+    "Screenshot preview": "Просмотр скриншота",
     "Screenshot copied to the clipboard.": "Скриншот скопирован в буфер обмена.",
     "Could not copy the screenshot.": "Не удалось скопировать скриншот.",
     "That screenshot is not valid.": "Некорректный скриншот.",
@@ -259,16 +317,71 @@
     /* Accounts */
     "Account and Minecraft launch options. Changes are saved automatically.": "Аккаунт и параметры запуска Minecraft. Изменения сохраняются автоматически.",
     "Sign in, pick the account this launcher plays with, and change your skin. Changes are saved automatically.": "Войдите, выберите аккаунт, с которым играет лаунчер, и смените скин. Изменения сохраняются автоматически.",
-    "Accounts, Minecraft launch options, appearance and the launcher itself. Changes are saved automatically.": "Аккаунты, параметры запуска Minecraft, оформление и сам лаунчер. Изменения сохраняются автоматически.",
+    "Accounts, Minecraft launch options, appearance, plugins and the launcher itself. Changes are saved automatically.": "Аккаунты, параметры запуска Minecraft, оформление, плагины и сам лаунчер. Изменения сохраняются автоматически.",
     "Account and skin": "Аккаунт и скин",
     "Shared folder": "Общая папка",
     "ACCOUNT": "АККАУНТ",
+    "ACCOUNTS": "АККАУНТЫ",
     "Drag an account with the mouse to change its order.": "Перетаскивайте аккаунт мышью, чтобы изменить порядок.",
+    "Drag an account to change its order.": "Перетаскивайте аккаунт, чтобы изменить порядок.",
+    "Add Microsoft account": "Добавить аккаунт Microsoft",
+    "Sign in to play with another account": "Войдите, чтобы играть с другим аккаунтом",
+    "Current look": "Текущий вид",
+    "No accounts yet": "Аккаунтов пока нет",
+    "Add a Microsoft account below to start playing.": "Добавьте аккаунт Microsoft ниже, чтобы начать играть.",
     "ADD ACCOUNT": "ДОБАВИТЬ АККАУНТ",
     "Microsoft": "Microsoft",
     "Not signed in": "Вход не выполнен",
     "Sign in to add a Microsoft account. You can add more than one and switch between them at any time.": "Войдите, чтобы добавить аккаунт Microsoft. Аккаунтов может быть несколько — переключайтесь между ними в любое время.",
     "Sign in": "Войти",
+    "Sign in with Microsoft": "Войти через Microsoft",
+    "Accounts": "Аккаунты",
+    "Add account": "Добавить аккаунт",
+    "Manage accounts": "Управление аккаунтами",
+    "Active account": "Активный аккаунт",
+    "Sign in to play with a Microsoft account.": "Войдите, чтобы играть с аккаунтом Microsoft.",
+    "No accounts yet.": "Аккаунтов пока нет.",
+    "Skin library": "Библиотека скинов",
+    "Change skin": "Изменить скин",
+    "Pick a skin and cape for the account, then apply them.": "Выберите скин и плащ для аккаунта, затем примените их.",
+    "CAPES": "ПЛАЩИ",
+    "Choose a skin": "Выбор скина",
+    "Saved skins": "Сохранённые скины",
+    "Standard skins": "Стандартные скины",
+    "Preview your skin, drag the model to rotate it, and pick another one from the library.": "Посмотрите свой скин, покрутите модель мышью или выберите другой из библиотеки.",
+    "Add skin": "Добавить скин",
+    "Choose a PNG": "Выберите PNG",
+    "Drop it here": "Перетащите сюда",
+    "Skin saved.": "Скин сохранён.",
+    "Could not save that skin.": "Не удалось сохранить этот скин.",
+    "Could not read that image.": "Не удалось прочитать изображение.",
+    "Edit": "Изменить",
+    "Skin settings": "Настройка скина",
+    "Texture": "Текстура",
+    "Replace texture": "Заменить текстуру",
+    "Arms": "Руки",
+    "Wide": "Широкие",
+    "Slim": "Тонкие",
+    "Cape": "Плащ",
+    "Capes": "Плащи",
+    "None": "Нет",
+    "Model": "Модель",
+    "Only the capes owned by the account can be enabled.": "Можно включить только плащи, которыми владеет аккаунт.",
+    "Choose a cape to enable it, or None to hide it.": "Выберите плащ, чтобы включить его, или «Нет», чтобы скрыть.",
+    "This account does not own any capes.": "У этого аккаунта нет плащей.",
+    "Sign in with a Microsoft account to change the cape.": "Войдите в аккаунт Microsoft, чтобы менять плащ.",
+    "Enabling the cape…": "Включаем плащ…",
+    "Hiding the cape…": "Скрываем плащ…",
+    "Cape updated.": "Плащ изменён.",
+    "Cape hidden.": "Плащ скрыт.",
+    "Could not change the cape.": "Не удалось изменить плащ.",
+    "Could not load the capes.": "Не удалось загрузить плащи.",
+    "Loading the capes…": "Загружаем плащи…",
+    "This account does not own that cape.": "У этого аккаунта нет такого плаща.",
+    "Pick a saved or standard skin, then apply it to the account.": "Выберите сохранённый или стандартный скин и примените его к аккаунту.",
+    "Save skin": "Сохранить скин",
+    "Minecraft: Java Edition needs the Microsoft account that owns the game.": "Для Minecraft: Java Edition нужен аккаунт Microsoft, на котором куплена игра.",
+    "A browser window will open. Finish signing in there and come back.": "Откроется окно браузера. Завершите вход там и вернитесь сюда.",
     "Finish signing in in the browser window that just opened. If it did not open, visit": "Завершите вход в только что открывшемся окне браузера. Если оно не открылось, перейдите на",
     "Save": "Сохранить",
     "Copy the": "Скопируйте",
@@ -398,6 +511,7 @@
     "Appearance": "Оформление",
     "Network": "Сеть",
     "Launcher": "Лаунчер",
+    "Plugins": "Плагины",
     "SKIN": "СКИН",
     "GAME DEFAULTS": "НАСТРОЙКИ ИГРЫ",
     "Saved for the selected build. Choose whether to apply these values automatically when it launches.": "Сохраняются для выбранной сборки. Выберите, применять ли эти значения автоматически при запуске.",
@@ -801,6 +915,76 @@
     "Save this profile as a .mrpack archive": "Сохранить сборку в архив .mrpack",
     "Choose memory and Aikar's flags automatically": "Подобрать память и флаги Aikar автоматически",
 
+    /* Optimize this build */
+    "Optimize this build": "Оптимизировать сборку",
+    "Review memory, Java flags, game settings and the performance mods that fit this Minecraft version and loader before anything is changed.": "Проверьте память, аргументы Java, настройки игры и моды для производительности, подходящие этой версии Minecraft и загрузчику, прежде чем что-либо изменится.",
+    "Review the optimization before anything is changed": "Проверить оптимизацию до внесения изменений",
+    "Review performance mods, game settings and Java flags": "Проверить моды, настройки игры и аргументы Java для производительности",
+    "Stop the game before optimizing.": "Остановите игру перед оптимизацией.",
+    "Review performance mods, settings and flags": "Проверить моды, настройки и флаги производительности",
+    "The launcher checks the Minecraft version and loader, picks the performance mods that fit, tunes the game options and sets Java flags. You review every step before anything changes.": "Лаунчер проверит версию Minecraft и загрузчик, подберёт подходящие моды для производительности, настроит параметры игры и аргументы Java. Вы проверите каждый шаг до внесения изменений.",
+    "Installs performance mods that have a file for this exact version and loader.": "Устанавливает моды для производительности, у которых есть файл для этой версии и загрузчика.",
+    "Tunes particles, render distance and the frame limit.": "Настраивает частицы, дальность прорисовки и ограничение FPS.",
+    "Applies Aikar's flags and a heap size based on the mod count and your RAM.": "Применяет флаги Aikar и размер памяти исходя из числа модов и объёма ОЗУ.",
+    "Turn off optimization": "Отключить оптимизацию",
+    "Remove the mods and restore the settings the launcher changed": "Удалить моды и вернуть настройки, изменённые лаунчером",
+    "Optimization is off.": "Оптимизация выключена.",
+    "Optimization is on.": "Оптимизация включена.",
+    "Reading what the launcher changed…": "Читаем, что изменил лаунчер…",
+    "Could not build a restore plan.": "Не удалось составить план возврата.",
+    "These changes will be undone. Worlds, screenshots and everything you tuned yourself stay as they are.": "Эти изменения будут отменены. Миры, скриншоты и всё, что вы настроили сами, останутся как есть.",
+    "Performance mods to remove": "Моды для производительности к удалению",
+    "Game settings to restore": "Настройки игры к возврату",
+    "Java & memory to restore": "Java и память к возврату",
+    "There is nothing to restore.": "Нечего возвращать.",
+    "Wait for the current task to finish.": "Дождитесь завершения текущей задачи.",
+    "The launcher has not optimized this build.": "Лаунчер не оптимизировал эту сборку.",
+    "Turn off": "Отключить",
+    "Turning off optimization…": "Отключаем оптимизацию…",
+    "Optimization turned off": "Оптимизация отключена",
+    "Optimization turned off.": "Оптимизация отключена.",
+    "The launcher will make the changes below. Untick anything you do not want; Cancel changes nothing.": "Лаунчер внесёт изменения ниже. Снимите галочки с ненужного — «Отмена» ничего не меняет.",
+    "Checking what fits this Minecraft version and loader…": "Проверяем, что подходит этой версии Minecraft и загрузчику…",
+    "Performance mods": "Моды для производительности",
+    "Java & memory": "Java и память",
+    "Already installed": "Уже установлено",
+    "Skipped": "Пропущено",
+    "This build is already optimized.": "Эта сборка уже оптимизирована.",
+    "Nothing can be added right now — see what was skipped above.": "Сейчас ничего нельзя добавить — причины пропусков указаны выше.",
+    "Particles": "Частицы",
+    "Frame rate limit": "Ограничение FPS",
+    "All → Minimal": "Все → Минимум",
+    "Decreased → Minimal": "Уменьшены → Минимум",
+    "Unlimited": "Без ограничения",
+    "Could not build a plan.": "Не удалось составить план.",
+    "Optimizing the build…": "Оптимизируем сборку…",
+    "Build optimized": "Сборка оптимизирована",
+    "Build optimized.": "Сборка оптимизирована.",
+    "Select at least one change.": "Выберите хотя бы одно изменение.",
+    "This build has no mod loader — install Fabric, Forge or NeoForge first.": "В этой сборке нет загрузчика модов — сначала установите Fabric, Forge или NeoForge.",
+    "OptiFine is installed and conflicts with this renderer.": "Установлен OptiFine, он конфликтует с этим рендерером.",
+    "OptiFine is installed: remove it for the full effect of the performance mods.": "Установлен OptiFine: удалите его, чтобы моды для производительности работали в полную силу.",
+    "Java flags and memory are already optimal.": "Аргументы Java и память уже оптимальны.",
+    "This mod is no longer on Modrinth.": "Этот мод больше не доступен на Modrinth.",
+    "Modrinth returned no project id.": "Modrinth не вернул идентификатор проекта.",
+    "Another renderer is already installed.": "Другой рендерер уже установлен.",
+    "Another renderer from this list fits the build better.": "Другой рендерер из списка подходит этой сборке лучше.",
+    "Installed but switched off — the launcher will enable it.": "Установлен, но отключён — лаунчер включит его.",
+    "Modern renderer with far higher FPS and fewer stutters.": "Современный рендерер: заметно выше FPS и меньше рывков.",
+    "Optimizes the game and server tick loop.": "Оптимизирует игровой цикл и тики.",
+    "Cuts the memory used by block and item models.": "Снижает память, занятую моделями блоков и предметов.",
+    "Improves the network stack for smoother multiplayer.": "Улучшает сетевой стек для более плавной игры по сети.",
+    "Speeds up chunk loading and generation on multiple threads.": "Ускоряет загрузку и генерацию чанков в несколько потоков.",
+    "Lowers FPS while the window is in the background.": "Снижает FPS, когда окно свёрнуто или не в фокусе.",
+    "Skips rendering entities hidden behind blocks.": "Не рисует сущности, скрытые за блоками.",
+    "Batches HUD and text rendering.": "Объединяет отрисовку HUD и текста в пакеты.",
+    "Small fixes across rendering and game logic.": "Небольшие исправления в отрисовке и игровой логике.",
+    "Faster startup and lower memory use, especially on Forge.": "Быстрый запуск и меньше памяти, особенно на Forge.",
+    "Patches known memory leaks in the game.": "Исправляет известные утечки памяти в игре.",
+    "Reduces memory use and tick overhead.": "Снижает расход памяти и накладные расходы тиков.",
+    "Performance patches for Forge and NeoForge.": "Патчи производительности для Forge и NeoForge.",
+    "Sodium-style renderer for Forge and NeoForge.": "Рендерер в стиле Sodium для Forge и NeoForge.",
+
     /* Quick search */
     "Search builds, mods, versions and settings…": "Поиск по сборкам, модам, версиям и настройкам…",
     "Search the launcher": "Поиск по лаунчеру",
@@ -860,6 +1044,8 @@
     "Colour mode": "Режим оформления",
     "Dark is the default; light switches to white surfaces.": "Тёмный — по умолчанию; светлый переключает на белые поверхности.",
     "Back": "Назад",
+    "Forward": "Вперёд",
+    "Navigation": "Навигация",
     "Get started": "Начать",
     "Continue": "Продолжить",
     "Finish": "Готово",
@@ -922,6 +1108,19 @@
     "Open externally": "Открыть извне",
     "Drop a modpack to install": "Перетащите модпак для установки",
     ".mrpack or .zip — it becomes a new profile": ".mrpack или .zip — он станет новой сборкой",
+    "Drop a world to import": "Перетащите мир для импорта",
+    ".zip, .rar or .7z — it unpacks into this profile": ".zip, .rar или .7z — распакуется в эту сборку",
+    "Drop a world here or click to choose": "Перетащите мир сюда или нажмите, чтобы выбрать",
+    ".zip · .rar · .7z — unpacks itself": ".zip · .rar · .7z — распакуется сам",
+    "Drop a .zip, .rar or .7z world archive — it unpacks automatically.": "Перетащите архив мира .zip, .rar или .7z — он распакуется автоматически.",
+    "Drop a .zip, .rar or .7z world archive.": "Перетащите архив мира .zip, .rar или .7z.",
+    "No unpacker is available for this archive — install 7-Zip or unpack it yourself and drop the folder instead.": "Нечем распаковать этот архив — установите 7-Zip или распакуйте его вручную и перетащите папку.",
+    "Import a world archive": "Импортировать архив мира",
+    "Drop a .zip world archive — it unpacks automatically.": "Перетащите архив мира .zip — он распакуется автоматически.",
+    "That world is larger than 128 MB — use Import and pick the file instead.": "Мир больше 128 МБ — используйте «Импорт» и выберите файл вручную.",
+    "This archive does not contain a world.": "В этом архиве нет мира.",
+    "Could not import the world.": "Не удалось импортировать мир.",
+    "World imported.": "Мир импортирован.",
 
 
     /* Build versions (snapshots) */
@@ -982,6 +1181,44 @@
     "added": "добавлено",
     "changed": "изменено",
     "removed": "удалено",
+    /* Row tool labels */
+    "Backup": "Резервная копия",
+    "Export": "Экспорт",
+    "Rename": "Переименовать",
+    "Move up": "Вверх",
+    "Move down": "Вниз",
+    /* Plugins */
+    "PLUGINS": "ПЛАГИНЫ",
+    "PLUGIN": "ПЛАГИН",
+    "ABOUT": "О ПРОГРАММЕ",
+    "Reload": "Обновить",
+    "Reload plugin": "Перезагрузить плагин",
+    "Plugin actions": "Действия с плагином",
+    "Ships with Nexi Launcher": "Поставляется с Nexi Launcher",
+    "Built into Nexi Launcher": "Встроен в Nexi Launcher",
+    "Built in": "Встроенный",
+    "Built in · always on": "Встроенный · всегда включён",
+    "Built-in plugins cannot be switched off.": "Встроенные плагины нельзя выключить.",
+    "Built-in plugins": "Встроенные плагины",
+    "Plugins that ship with Nexi Launcher. They are always on and cannot be switched off.": "Плагины, которые поставляются вместе с Nexi Launcher. Они всегда включены, и их нельзя выключить.",
+    "No built-in plugins in this build.": "В этой сборке нет встроенных плагинов.",
+    "Set plugin avatar": "Задать аватар плагина",
+    "Set avatar": "Задать аватар",
+    "Change avatar": "Сменить аватар",
+    "Remove avatar": "Удалить аватар",
+    "Delete plugin?": "Удалить плагин?",
+    "Plugin deleted.": "Плагин удалён.",
+    "Turn off a Nexi plugin?": "Отключить плагин Nexi?",
+    "No plugins installed yet.": "Плагины пока не установлены.",
+    "Disable this plugin": "Отключить этот плагин",
+    "Enable this plugin": "Включить этот плагин",
+    "Invalid": "Ошибка",
+    "Disabled": "Выключен",
+    "This plugin has not drawn its panel yet.": "Плагин ещё не отрисовал свою панель.",
+    "action(s)": "действий",
+    "A plugin is a folder with a": "Плагин — это папка с",
+    "manifest. Enabled plugins load when the launcher starts and can add a panel and their own backend actions. Plugins marked Nexi ship with the launcher and are always on. Use Reload to pick up edited files.": "манифестом. Включённые плагины загружаются при запуске лаунчера, могут добавить свою панель и собственные действия в бэкенде. Плагины с меткой Nexi поставляются вместе с лаунчером и всегда включены. «Обновить» перечитывает файлы плагина.",
+
   };
 
   const ATTRS = ["placeholder", "title", "aria-label"];
@@ -1025,6 +1262,8 @@
 
   const RULES = [
     [/^Install selected \((\d+)\)$/, (m) => `Установить выбранные (${m[1]})`],
+    [/^(.+) will be removed from the plugins folder\. This cannot be undone\.$/, (m) =>
+      `Плагин «${m[1]}» будет удалён из папки плагинов. Это нельзя отменить.`],
     /* Build versions */
     [/^Everything matches “(.+)”\.$/, (m) => `Всё совпадает с «${m[1]}».`],
     [/^(\d+) changes? since “(.+)”$/, (m) =>
@@ -1066,6 +1305,12 @@
     [/^Imported (\d+) builds?\.$/, (m) => `Импортировано сборок: ${m[1]}.`],
     [/^Imported (\d+) of (\d+)\. (.+)$/, (m) => `Импортировано ${m[1]} из ${m[2]}. ${m[3]}`],
     [/^Importing (.+) \((\d+)\/(\d+)\)… This can take a few minutes\.$/, (m) => `Импортируем ${m[1]} (${m[2]}/${m[3]})… Это может занять несколько минут.`],
+    [/^Imported: (.+)$/, (m) => `Импортировано: ${m[1]}`],
+    [/^Reading (.+)…$/, (m) => `Читаем ${m[1]}…`],
+    [/^Importing (.+)…$/, (m) => `Импортируем ${m[1]}…`],
+    [/^Could not unpack this archive \((.+)\)\. A RAR file may need a newer Windows build or 7-Zip installed\.$/, (m) =>
+      `Не удалось распаковать архив (${m[1]}). Для RAR может понадобиться свежая Windows или установленный 7-Zip.`],
+    [/^Could not unpack the \.7z archive: (.+)$/, (m) => `Не удалось распаковать .7z: ${m[1]}`],
     [/^Minecraft version unknown · (.+)$/, (m) => `Версия Minecraft неизвестна · ${m[1]}`],
     [/^Minecraft (\S+) · Vanilla$/, (m) => `Minecraft ${m[1]} · Ванильная`],
     [/^([\d,]+) modpacks? found\.$/, (m) => `${m[1]} модпаков найдено.`],
@@ -1131,10 +1376,60 @@
     [/^Checking (.+) \((\d+)\/(\d+)\)…$/, (m) =>
       `Проверяем ${m[1]} (${m[2]}/${m[3]})…`],
     [/^Updating (.+)…$/, (m) => `Обновляем ${m[1]}…`],
+    [/^Downloading (.+)…$/, (m) => `Скачиваем ${m[1]}…`],
     [/^Switched to (.+)\.$/, (m) => `Версия изменена на ${m[1]}.`],
     [/^Already on (.+)\.$/, (m) => `Уже установлена версия ${m[1]}.`],
     [/^Update failed: (.*)$/, (m) => `Не удалось обновить: ${m[1]}`],
     [/^Switching to (.+)…$/, (m) => `Переключаем на ${m[1]}…`],
+    [/^(.*) · update available \((.+)\)$/, (m) =>
+      `${m[1]} · доступно обновление (${m[2]})`],
+    [/^(.*) · update available$/, (m) => `${m[1]} · доступно обновление`],
+    [/^Update available: (.+)$/, (m) => `Доступно обновление: ${m[1]}`],
+    /* Auto-fix plan */
+    [/^Switch (.+) to (.+)$/, (m) => `Переключить ${m[1]} на ${m[2]}`],
+    [/^Switch off (.+)$/, (m) => `Отключить ${m[1]}`],
+    [/^Switch on (.+)$/, (m) => `Включить ${m[1]}`],
+    [/^Install (.+) by hand — it could not be found in the catalogue\.$/, (m) =>
+      `Установите ${m[1]} вручную — в каталоге он не найден.`],
+    [/^Install (.+)$/, (m) => `Установить ${m[1]}`],
+    [/^Another copy is kept \((.+)\)$/, (m) =>
+      `Оставлена другая копия (${m[1]})`],
+    [/^Another mod requires it$/, () => "Требуется другому моду"],
+    [/^Supports Minecraft (.+)$/, (m) => `Поддерживает Minecraft ${m[1]}`],
+    [/^Required by (.+)$/, (m) => `Требуется для ${m[1]}`],
+    [/^No compatible version was found$/, () => "Совместимая версия не найдена"],
+    [/^A (.+) build was found for Minecraft (.+)$/, (m) =>
+      `Найдена сборка ${m[1]} для Minecraft ${m[2]}`],
+    [/^No (.+) build was found in the catalogue$/, (m) =>
+      `В каталоге нет сборки ${m[1]}`],
+    [/^(\d+) changes? will be applied to “(.+)”\. You can cancel and nothing changes\.$/, (m) =>
+      `К сборке «${m[2]}» будет применено изменений: ${m[1]}. Можно отменить — ничего не изменится.`],
+    [/^(\d+) issues? need manual attention: (.+)$/, (m) =>
+      `${m[1]} ${plural(+m[1], "проблема требует", "проблемы требуют", "проблем требуют")} ручного вмешательства: ${m[2]}`],
+    /* Crash fix review */
+    [/^(\d+) of (\d+) selected$/, (m) => `выбрано ${m[1]} из ${m[2]}`],
+    [/^Raise memory to (\d+) GB$/, (m) =>
+      `Увеличить память до ${m[1]} ГБ`],
+    [/^This profile uses (\d+) GB; the game needed more\.$/, (m) =>
+      `Эта сборка использует ${m[1]} ГБ, а игре нужно больше.`],
+    [/^Moves options\.txt aside so Minecraft starts with defaults\.$/, () =>
+      "Убирает options.txt в сторону, чтобы Minecraft запустился с настройками по умолчанию."],
+    [/^Moves the shaderpacks folder aside; rename it back to restore the packs\.$/, () =>
+      "Убирает папку shaderpacks в сторону; переименуйте её обратно, чтобы вернуть шейдеры."],
+    [/^Starts the game without mods; rename the folder back to restore them\.$/, () =>
+      "Запускает игру без модов; переименуйте папку обратно, чтобы вернуть их."],
+    [/^Also clears the saved shader selection\.$/, () =>
+      "Также сбрасывает выбранные шейдеры."],
+    [/^Re-downloads missing or damaged libraries and assets\.$/, () =>
+      "Заново скачивает отсутствующие или повреждённые библиотеки и ресурсы."],
+    [/^Safe to run when the cause is unknown\.$/, () =>
+      "Безопасно запускать, если причина неизвестна."],
+    [/^Re-downloads a damaged runtime and missing libraries\.$/, () =>
+      "Заново скачивает повреждённую Java и недостающие библиотеки."],
+    [/^The launcher will pick the runtime this version expects\.$/, () =>
+      "Лаунчер выберет Java, подходящую для этой версии."],
+    [/^Applied (\d+) of (\d+) change\(s\)\.$/, (m) =>
+      `Применено изменений: ${m[1]} из ${m[2]}.`],
     [/^Pick another version\. Only versions compatible with (.+) and the profile's mod loader are listed\.$/, (m) =>
       `Выберите другую версию. Показаны только версии, совместимые с ${m[1]} и загрузчиком модов сборки.`],
     /* Launcher update */
@@ -1286,6 +1581,31 @@
       `${m[1]} ${m[2] === "on" ? "уже включён" : "уже выключен"}.`],
     [/^Switched off: (.*)$/, (m) => `Отключено: ${m[1]}`],
     [/^Nothing to fix automatically\.$/, "Нечего исправлять автоматически."],
+    [/^(\d+) changes? will be applied to “(.+)”\. You can cancel and nothing changes\.$/,
+      (m) => `${m[1]} ${plural(+m[1], "изменение", "изменения", "изменений")} `
+        + `будет применено к «${m[2]}». Можно отменить — ничего не изменится.`],
+    [/^(\d+) issues? need manual attention: (.+)$/, (m) =>
+      `${m[1]} ${plural(+m[1], "проблема требует", "проблемы требуют", "проблем требуют")} `
+      + `ручного вмешательства: ${m[2]}`],
+    [/^Applied (\d+) of (\d+) change\(s\)\.$/, (m) =>
+      `Применено ${m[1]} из ${m[2]} изменений.`],
+    [/^Switched on (.+)\.$/, (m) => `${m[1]} включён.`],
+    [/^Switched off (.+)\.$/, (m) => `${m[1]} отключён.`],
+    [/^Switch off (.+)$/, (m) => `Отключить ${m[1]}`],
+    [/^Switch on (.+)$/, (m) => `Включить ${m[1]}`],
+    [/^Install (.+)$/, (m) => `Установить ${m[1]}`],
+    [/^Switch (.+) to (.+)$/, (m) => `Сменить ${m[1]} на ${m[2]}`],
+    [/^No compatible versions of (.+) for (Minecraft .+) were found\.$/,
+      (m) => `Для ${m[1]} не найдено совместимых версий для ${m[2]}.`],
+    [/^No compatible versions of (.+) for (Minecraft .+) for the (.+) loader were found\.$/,
+      (m) => `Для ${m[1]} не найдено совместимых версий для ${m[2]} `
+        + `с загрузчиком ${m[3]}.`],
+    [/^(.+) is not linked to Modrinth, so no update can be found for it\.$/,
+      (m) => `${m[1]} не связан с Modrinth, поэтому обновление не найти.`],
+    [/^This mod is not linked to a catalogue, so updates cannot be checked\.$/,
+      "Этот мод не связан с каталогом, поэтому обновления не проверить."],
+    [/^This mod is not linked to a catalogue, so its versions cannot be listed\.$/,
+      "Этот мод не связан с каталогом, поэтому его версии не показать."],
     [/^Nothing left to switch off\.$/, "Нечего отключать."],
     [/^Could not rename (.*): (.*)$/, (m) =>
       `Не удалось переименовать ${m[1]}: ${m[2]}`],
@@ -1403,14 +1723,75 @@
     [/^This computer has (.+) GB of RAM\. Leave room for Windows: (.+) GB is a good choice\.$/, (m) =>
       `На этом компьютере ${m[1]} ГБ ОЗУ. Оставьте память для Windows: ${m[2]} ГБ — хороший выбор.`],
     [/^Downloading (.+)…$/, (m) => `Скачиваем ${m[1]}…`],
+    [/^Aikar's flags · heap (\d+) GB → (\d+) GB$/,
+      (m) => `Флаги Aikar · память ${m[1]} ГБ → ${m[2]} ГБ`],
+    [/^(\d+) chunks → 8 chunks$/, (m) => `${m[1]} чанков → 8 чанков`],
+    [/^(\d+) → Unlimited$/, (m) => `${m[1]} → Без ограничения`],
+    [/^Minecraft (.+) · (.+) · (\d+) mods$/,
+      (m) => `Minecraft ${m[1]} · ${m[2]} · ${m[3]} модов`],
+    [/^No file for Minecraft (.+) \((.+)\) on Modrinth\.$/,
+      (m) => `Нет файла для Minecraft ${m[1]} (${m[2]}) на Modrinth.`],
+    [/^Could not reach Modrinth \((.+)\)\.$/,
+      (m) => `Не удалось связаться с Modrinth (${m[1]}).`],
+    [/^Could not load versions \((.+)\)\.$/,
+      (m) => `Не удалось загрузить версии (${m[1]}).`],
+    [/^Restore: (All|Decreased|Minimal)$/, (m) =>
+      `Вернуть: ${m[1] === "All" ? "все" : m[1] === "Decreased" ? "уменьшенные" : "минимум"}`],
+    [/^Restore: Unlimited$/, () => "Вернуть: без ограничения"],
+    [/^Restore: (\d+) chunks$/, (m) => `Вернуть: ${m[1]} чанков`],
+    [/^Restore: (\d+)$/, (m) => `Вернуть: ${m[1]}`],
+    [/^Restore: (.+?) · (\d+) GB$/, (m) => `Вернуть: ${m[1]} · ${m[2]} ГБ`],
+    [/^Optimization is on · (\d+) mods\.$/, (m) =>
+      `Оптимизация включена · ${m[1]} модов.`],
+    [/^Optimization turned off for "(.+)": (.+)\.$/, (m) =>
+      `Оптимизация для «${m[1]}» отключена: ${m[2]}.`],
+    /* Nexi plugins ask before they are switched off. */
+    [/^(.+) ships with Nexi Launcher\. You can turn it back on from this list whenever you need it\.$/,
+      (m) => `${m[1]} поставляется вместе с Nexi Launcher. `
+        + "Включить его снова можно в любой момент в этом списке."],
   ];
 
   const normalize = (value) => String(value).replace(/\s+/g, " ").trim();
+
+  /* Plugin dictionaries: ``{pluginId: {ru: {"English": "Русский"}}}``.
+     They live here, not in RU, so the launcher never contains text that
+     belongs to a plugin. */
+  const pluginTables = new Map();
+
+  function pluginTranslate(text) {
+    for (const table of pluginTables.values()) {
+      const values = table[lang];
+      if (values && Object.prototype.hasOwnProperty.call(values, text)) {
+        return values[text];
+      }
+    }
+    return null;
+  }
+
+  function sanitizeTables(raw) {
+    const out = {};
+    if (!raw || typeof raw !== "object") return out;
+    for (const [code, table] of Object.entries(raw)) {
+      if (typeof code !== "string" || !/^[a-z]{2,8}$/i.test(code)) continue;
+      if (!table || typeof table !== "object") continue;
+      const clean = Object.create(null);
+      for (const [key, value] of Object.entries(table)) {
+        if (typeof key !== "string" || typeof value !== "string") continue;
+        const normKey = normalize(key);
+        if (!normKey || normKey.length > 300) continue;
+        clean[normKey] = value.slice(0, 800);
+      }
+      out[code.toLowerCase()] = clean;
+    }
+    return out;
+  }
 
   function translate(raw) {
     const text = normalize(raw);
     if (!text) return null;
     if (Object.prototype.hasOwnProperty.call(RU, text)) return RU[text];
+    const fromPlugin = pluginTranslate(text);
+    if (fromPlugin !== null) return fromPlugin;
     for (const [pattern, replacement] of RULES) {
       if (pattern.test(text)) {
         const match = text.match(pattern);
@@ -1539,6 +1920,66 @@
     }
   }
 
+  /* Re-apply every translation we already own: used when a plugin adds or
+     removes its dictionary, so its text updates without a reload. */
+  function refreshTranslations() {
+    if (lang !== "ru" || !document.body) return;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node) {
+      const stored = englishText.get(node);
+      if (stored !== undefined) {
+        const translated = translate(stored);
+        if (translated === null) {
+          node.nodeValue = stored;
+          englishText.delete(node);
+        } else if (normalize(node.nodeValue) !== normalize(translated)) {
+          node.nodeValue = withEdges(stored, translated);
+        }
+      }
+      node = walker.nextNode();
+    }
+    for (const element of document.body.querySelectorAll("*")) {
+      const stored = englishAttrs.get(element);
+      if (!stored) continue;
+      for (const name of ATTRS) {
+        const english = stored[name];
+        if (english === undefined) continue;
+        const translated = translate(english);
+        if (translated === null) {
+          element.setAttribute(name, english);
+          delete stored[name];
+        } else if (normalize(element.getAttribute(name) || "")
+                   !== normalize(translated)) {
+          element.setAttribute(name, translated);
+        }
+      }
+    }
+  }
+
+  function registerPlugin(id, raw) {
+    const key = String(id || "").trim();
+    if (!key) return () => {};
+    let table = pluginTables.get(key);
+    if (!table) table = {};
+    const clean = sanitizeTables(raw);
+    for (const [code, values] of Object.entries(clean)) {
+      table[code] = Object.assign(table[code] || Object.create(null), values);
+    }
+    pluginTables.set(key, table);
+    if (lang === "ru" && document.body) {
+      translateNode(document.body);
+      refreshTranslations();
+    }
+    return () => unregisterPlugin(key);
+  }
+
+  function unregisterPlugin(id) {
+    const key = String(id || "").trim();
+    if (!key || !pluginTables.delete(key)) return;
+    refreshTranslations();
+  }
+
   const observer = new MutationObserver((records) => {
     if (lang !== "ru") return;
     for (const record of records) {
@@ -1585,6 +2026,10 @@
   window.I18n = {
     setLanguage,
     translate,
+    /* Plugins register their own dictionary; the launcher keeps none of
+       their text. Returns a function that removes it again. */
+    register: registerPlugin,
+    unregister: unregisterPlugin,
     get language() { return lang; },
   };
 })();

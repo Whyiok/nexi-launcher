@@ -23,7 +23,7 @@ const THEME_BRAND_ICONS = {
 };
 const MODES = ["dark", "light"];
 const NAV_POSITIONS = ["top", "left"];
-const NAV_TAB_SCREENS = ["home", "profiles", "modpacks", "settings"];
+const NAV_TAB_SCREENS = ["home", "profiles", "skins", "axi", "settings"];
 const BUILDS_POSITIONS = ["side", "profiles"];
 const DESIGNS = ["classic", "material"];
 const DESIGN_NAMES = { classic: "Classic look", material: "M3 Expressive" };
@@ -48,6 +48,51 @@ const PANEL_RESIZE = {
   mods: { layout: ".mods-layout", min: 240, max: 460, fallback: 300 },
   loaders: { layout: ".loaders-layout", min: 260, max: 480, fallback: 340 },
 };
+
+/* Screen history drives the back/forward arrows beside the wordmark.
+   Programmatic jumps (an installed build, an update prompt) are recorded too,
+   so "Back" always returns to the screen the user saw before. */
+const screenHistory = { entries: [], index: -1, replay: false };
+const SCREEN_HISTORY_LIMIT = 80;
+
+function syncScreenHistoryButtons() {
+  const back = $("#btn-nav-back");
+  const forward = $("#btn-nav-forward");
+  if (back) back.disabled = screenHistory.index <= 0;
+  if (forward) forward.disabled = screenHistory.index < 0
+    || screenHistory.index >= screenHistory.entries.length - 1;
+}
+
+function recordScreen(name) {
+  if (screenHistory.replay) return;
+  const entries = screenHistory.entries;
+  if (entries[screenHistory.index] === name) return;
+  // A new jump drops the forward branch, like a browser history.
+  entries.splice(screenHistory.index + 1);
+  entries.push(name);
+  if (entries.length > SCREEN_HISTORY_LIMIT) entries.shift();
+  screenHistory.index = entries.length - 1;
+  syncScreenHistoryButtons();
+}
+
+function goScreenHistory(step) {
+  const next = screenHistory.index + step;
+  if (next < 0 || next >= screenHistory.entries.length) return;
+  screenHistory.index = next;
+  screenHistory.replay = true;
+  try {
+    setScreen(screenHistory.entries[next]);
+  } finally {
+    screenHistory.replay = false;
+  }
+  // A screen can normalise itself (Mods without a selected profile falls back
+  // to Profiles), so keep the stored entry in step with what is on screen.
+  screenHistory.entries[screenHistory.index] = screen;
+  syncScreenHistoryButtons();
+}
+
+function goBack() { goScreenHistory(-1); }
+function goForward() { goScreenHistory(1); }
 
 function applyTheme(theme) {
   const next = THEMES.includes(theme) ? theme : "mint";
@@ -80,7 +125,6 @@ function applyTheme(theme) {
   for (const logo of document.querySelectorAll(".nexi-id-logo")) {
     logo.src = THEME_BRAND_ICONS[next] || THEME_BRAND_ICONS.mint;
   }
-  startOrb();
   if (typeof refreshMaterialTokens === "function") refreshMaterialTokens();
   if (typeof refreshHomePanorama === "function") refreshHomePanorama();
 }
@@ -130,7 +174,6 @@ function applyMode(mode) {
   if (next === activeMode) return;
   activeMode = next;
   document.documentElement.dataset.mode = next;
-  startOrb();
   // M3 Expressive keeps the same seed but builds a light or dark scheme.
   if (typeof refreshMaterialTokens === "function") refreshMaterialTokens();
   if (typeof refreshHomePanorama === "function") refreshHomePanorama();
@@ -401,6 +444,37 @@ function applyBuildsPosition(position) {
   });
 }
 
+/* Rail tooltips stay on screen while the pointer travels between two icons:
+   the hide is deferred just long enough for the next icon to take over, so
+   the tip slides to the new row instead of blinking out and back in. */
+let railTipHideTimer = 0;
+
+function hideRailTipSoon() {
+  clearTimeout(railTipHideTimer);
+  railTipHideTimer = setTimeout(hideProfileTip, 90);
+}
+
+function railTipHidden(el) {
+  return !!el.closest(".side")
+    && !document.body.classList.contains("side-expanded")
+    && !el.closest(".rail-wide");
+}
+
+function bindRailTip(el, textFn) {
+  if (!el || el.dataset.railTipBound) return;
+  el.dataset.railTipBound = "1";
+  const show = () => {
+    clearTimeout(railTipHideTimer);
+    if (!railTipHidden(el)) return;
+    const text = (textFn() || "").trim();
+    if (text) showProfileTip(el, text);
+  };
+  el.addEventListener("mouseenter", show);
+  el.addEventListener("mouseleave", hideRailTipSoon);
+  el.addEventListener("focus", show);
+  el.addEventListener("blur", hideRailTipSoon);
+}
+
 /* Main tabs sit in the builds rail on the left by default. "top" moves them
    back into the top bar; "left" also pins the account/profile buttons to the
    bottom of the rail. */
@@ -411,6 +485,7 @@ function applyNavPosition(position) {
   const tabs = $("#tabs");
   const sideNav = $("#side-nav");
   const sideFoot = $("#side-foot");
+  const settingsTab = $('.tab[data-screen="settings"]');
   if (!tabs || !sideNav || !sideFoot) return;
   const mainTabs = NAV_TAB_SCREENS.map(
     (name) => document.querySelector(`.tab[data-screen="${name}"]`))
@@ -420,15 +495,17 @@ function applyNavPosition(position) {
   document.body.classList.toggle("nav-left", next === "left");
   if (next === "left") {
     for (const tab of mainTabs) {
-      // Settings stays in the top bar, right next to the search field, even
-      // when the other sections move into the side rail.
+      // Settings always lives in the rail footer, under the account icon.
       if (tab.dataset.screen === "settings") continue;
       const label = tab.querySelector(":scope > span:not([class])");
       const text = (label ? label.textContent : "").trim();
-      if (text) {
-        tab.title = text;
-        tab.setAttribute("aria-label", text);
-      }
+      if (text) tab.setAttribute("aria-label", text);
+      // In the collapsed rail the name is hidden, so it appears on hover in
+      // the same floating tip the build cards use.
+      bindRailTip(tab, () => {
+        const span = tab.querySelector(":scope > span:not([class])");
+        return span ? span.textContent : "";
+      });
       sideNav.appendChild(tab);
     }
     // Account avatar is the very last item in the rail.
@@ -436,6 +513,7 @@ function applyNavPosition(position) {
     if (skinTab) sideFoot.appendChild(skinTab);
   } else {
     for (const tab of mainTabs) {
+      if (tab.dataset.screen === "settings") continue;
       tab.removeAttribute("title");
       tab.removeAttribute("aria-label");
       tabs.appendChild(tab);
@@ -443,6 +521,33 @@ function applyNavPosition(position) {
     if (skinTab) tabs.appendChild(skinTab);
     if (siteTab) tabs.appendChild(siteTab);
   }
+  // The Settings shortcut is never a top-bar tab: it sits in the rail footer,
+  // directly under the account avatar, in either tab position.
+  if (settingsTab) {
+    const settingsLabel = settingsTab.querySelector(
+      ":scope > span:not([class])");
+    const settingsText = (settingsLabel
+      ? settingsLabel.textContent : "Settings").trim() || "Settings";
+    settingsTab.setAttribute("aria-label", settingsText);
+    bindRailTip(settingsTab, () => settingsText);
+    sideFoot.appendChild(settingsTab);
+  }
+  // The segmented pill leaves a stray fill inside an otherwise empty group, so
+  // hide the top-bar tabs container when it holds no buttons.
+  tabs.classList.toggle("is-empty", !tabs.querySelector(".tab"));
+  // The bottom-of-rail buttons and New build are icon-only when collapsed,
+  // so they get the same hover tip.
+  bindRailTip(skinTab, () => {
+    const name = $("#side-account-name");
+    return name ? name.textContent : "";
+  });
+  bindRailTip(siteTab,
+    () => siteTab.getAttribute("title") || siteTab.getAttribute("aria-label"));
+  const newBuild = $("#btn-new-profile");
+  bindRailTip(newBuild, () => {
+    const label = newBuild.querySelector(".side-label");
+    return label ? label.textContent : "";
+  });
   // The active pill jumps with its tab; measure both bars right away so the
   // old bar does not keep a stray fill for a frame.
   if (typeof updateAllSegFills === "function") updateAllSegFills(true);
@@ -501,8 +606,8 @@ function applyState(next) {
   // Only rebuild Settings DOM when the Settings screen is active, otherwise
   // the signature-caching inside fillSettings will skip redundant work later.
   if (screen === "settings") fillSettings();
-  if (screen === "settings" && settingsTab === "skin"
-      && typeof loadSkin === "function") loadSkin();
+  // Switching accounts while the Skins page is open must reload its preview.
+  if (screen === "skins" && typeof loadSkin === "function") loadSkin();
   if (typeof syncSharedAccount === "function") syncSharedAccount();
   if (screen === "home") {
     renderHome();
@@ -546,6 +651,7 @@ function setScreen(name) {
     return;
   }
   if (typeof closeCreateModal === "function") closeCreateModal(false);
+  if (typeof closeSkinEditModal === "function") closeSkinEditModal();
 
   /* Accounts now live in Settings → Accounts; old callers still ask for the
      "account" screen (for example a skin handed over by the Nexi site). */
@@ -584,6 +690,9 @@ function setScreen(name) {
     mods.searchSeq += 1;
   }
   screen = name;
+  // Remember the visited order only once the name has been normalised
+  // (Mods → Profiles, Account → Settings and so on).
+  recordScreen(name);
   const sectionName = name === "modpacks" ? "mods" : name;
   $$(".screen").forEach((section) => {
     section.classList.toggle("active", section.id === `screen-${sectionName}`);
@@ -592,7 +701,7 @@ function setScreen(name) {
   if (name !== "settings") stopLogsTimer();
   if (name !== "profiles") stopGameLogsTimer();
   if (name !== "profiles") stopShotsTimer();
-  if (name !== "settings") stopSkinView();
+  if (name !== "skins") stopSkinView();
   if (name !== "home") stopHomePanorama();
 
   if (name === "home") {
@@ -617,18 +726,20 @@ function setScreen(name) {
     if (lb.key !== instanceKey()) {
       setTimeout(() => loadLoaderBuilds(), 200);
     }
+  } else if (name === "skins") {
+    // The preview needs a measured canvas, so let the screen transition
+    // finish before the model is redrawn and spun up.
+    if (typeof loadSkin === "function") loadSkin();
+    setTimeout(() => {
+      if (typeof kickSkinView === "function") kickSkinView();
+    }, 200);
   } else if (name === "settings") {
     fillSettings();
-    // Logs, network and account data load after the transition.
+    // Logs and network data load after the transition.
     setTimeout(() => {
       openLogs();
       openNetwork();
-      if (openAccount) {
-        setSettingsTab("account", true);
-      } else if (settingsTab === "skin"
-                 && typeof loadSkin === "function") {
-        loadSkin();
-      }
+      if (openAccount) setSettingsTab("account", true);
     }, 200);
   }
   requestAnimationFrame(() => {
@@ -640,11 +751,10 @@ function setScreen(name) {
 function renderTabs() {
   $$(".tab[data-screen]").forEach((tab) => {
     const name = tab.dataset.screen;
-    // The account button in the rail doubles as a shortcut to
-    // Settings → Accounts/Skins, so it stays lit while either pane is open.
+    // The account head doubles as the shortcut to Settings → Accounts, so it
+    // stays lit while that pane is open.
     const accountShortcut = name === "account" && screen === "settings"
-      && typeof settingsTab !== "undefined"
-      && (settingsTab === "account" || settingsTab === "skin");
+      && typeof settingsTab !== "undefined" && settingsTab === "account";
     tab.classList.toggle("active", name === screen || accountShortcut);
     // Every tab stays reachable; screens explain what is missing themselves.
     tab.disabled = false;

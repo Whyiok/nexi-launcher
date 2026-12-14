@@ -12,7 +12,9 @@ from pathlib import Path
 
 from ..config import SKINS_DIR
 from ..logging_setup import log
-from ..ms_auth import MC_SKIN_URL
+from ..ms_auth import (
+    MC_SKIN_URL, minecraft_capes, minecraft_set_cape,
+)
 from ..net import http_get, _host_is_private
 from ..skin_images import (
     _default_skin_png, _skin_dimensions, _upload_skin,
@@ -26,6 +28,13 @@ _HISTORY_HASH = re.compile(r"^[0-9a-f]{16}$")
 
 # Lock for skin history operations to prevent race conditions
 _history_lock = threading.Lock()
+
+# Cape textures are a few small PNGs served by Mojang; keep them in memory so
+# opening the cape row repeatedly does not download the same file again.
+_CAPE_TEXTURE_CACHE = {}
+_CAPE_TEXTURE_LOCK = threading.Lock()
+CAPE_TEXTURE_MAX_BYTES = 512 * 1024
+CAPE_TEXTURE_HOST = "textures.minecraft.net"
 
 
 class SkinsApi:
@@ -293,6 +302,45 @@ class SkinsApi:
         log.info("Skin selected for account %s", account["name"])
         return self._skin_payload(account["id"])
 
+    def skin_set_image(self, data_url="", account_id="", variant=""):
+        """Save a skin supplied by the UI (the built-in standard skins).
+
+        Unlike ``skin_pick`` this does not open a file dialog: the page sends
+        a data: URL for an image it generated locally.
+        """
+        account = self._skin_account(account_id)
+        if account is None:
+            return {"ok": False,
+                    "error": "Add an account in Settings first."}
+        if account["type"] != "microsoft":
+            return {"ok": False,
+                    "error": "Sign in with a Microsoft account to change "
+                             "the skin."}
+        match = re.match(r"^data:image/png;base64,(.+)$",
+                         str(data_url or ""), re.DOTALL)
+        if not match:
+            return {"ok": False, "error": "That skin is not a PNG image."}
+        try:
+            data = base64.b64decode(match.group(1), validate=True)
+        except (ValueError, TypeError):
+            return {"ok": False, "error": "That skin is not a PNG image."}
+        if _skin_dimensions(data) not in ((64, 64), (64, 32)):
+            return {"ok": False,
+                    "error": "A Minecraft skin must be a 64×64 or 64×32 PNG."}
+        try:
+            SKINS_DIR.mkdir(parents=True, exist_ok=True)
+            self._skin_path(account).write_bytes(data)
+        except OSError as exc:
+            return {"ok": False, "error": f"Could not save the skin: {exc}"}
+        model = "slim" if str(variant).lower() == "slim" else (
+            account.get("skin_variant", "classic"))
+        with self._lock:
+            account["skin_variant"] = model
+            self._save()
+        self._history_add(data, model, "Standard")
+        log.info("Standard skin chosen for account %s", account["name"])
+        return self._skin_payload(account["id"])
+
     def skin_variant(self, variant="classic", account_id=""):
         variant = "slim" if str(variant).lower() == "slim" else "classic"
         with self._lock:
@@ -335,6 +383,140 @@ class SkinsApi:
         log.info("Skin applied for account %s", account["name"])
         return {"ok": True,
                 "message": f"Skin applied to {account['name']}."}
+
+    # ------------------------------------------------------------- capes
+    #
+    # Minecraft does not accept cape uploads from players: an account can only
+    # enable one of the capes it already owns (or hide the active one). The
+    # launcher therefore reads the profile's ``capes`` list and switches the
+    # active cape through the same Minecraft services API the game uses.
+
+    def _cached_cape_texture(self, url):
+        """The cached data URL for a cape, or "" without touching the network."""
+        url = str(url or "").strip()
+        if url.startswith("http://"):
+            url = "https://" + url[len("http://"):]
+        with _CAPE_TEXTURE_LOCK:
+            return _CAPE_TEXTURE_CACHE.get(url, "")
+
+    def _cape_texture(self, url):
+        """A cape texture as a data URL, cached by its Mojang URL."""
+        url = str(url or "").strip()
+        # Old profiles can still hand out http:// texture URLs.
+        if url.startswith("http://"):
+            url = "https://" + url[len("http://"):]
+        with _CAPE_TEXTURE_LOCK:
+            cached = _CAPE_TEXTURE_CACHE.get(url)
+        if cached is not None:
+            return cached
+        parsed = urllib.parse.urlparse(url)
+        host = (parsed.hostname or "").strip(".").lower()
+        if (parsed.scheme != "https" or host != CAPE_TEXTURE_HOST
+                or parsed.username or parsed.password):
+            return ""
+        try:
+            data = http_get(url, timeout=20)
+        except Exception as exc:
+            log.warning("Could not download a cape texture: %s", exc)
+            return ""
+        if (len(data) > CAPE_TEXTURE_MAX_BYTES
+                or _skin_dimensions(data) is None):
+            return ""
+        encoded = "data:image/png;base64," + base64.b64encode(data).decode(
+            "ascii")
+        with _CAPE_TEXTURE_LOCK:
+            _CAPE_TEXTURE_CACHE[url] = encoded
+        return encoded
+
+    def skin_capes(self, account_id=""):
+        """The capes the account owns, with the active one marked."""
+        account = self._skin_account(account_id)
+        if account is None:
+            return {"ok": True, "items": [], "online": False, "active": ""}
+        if (account["type"] != "microsoft"
+                or not account.get("uuid", "")):
+            return {"ok": True, "items": [], "online": False, "active": ""}
+        try:
+            token = self._ms_refresh(account)
+        except Exception as exc:
+            log.warning("Cape list refresh failed: %s", exc)
+            return {"ok": False, "items": [], "online": True,
+                    "error": f"Could not refresh the Microsoft sign-in: {exc}"}
+        if not token:
+            return {"ok": False, "items": [], "online": True,
+                    "error": self._refresh_failed_message(account,
+                                                          "Microsoft")}
+        try:
+            capes = minecraft_capes(token)
+        except Exception as exc:
+            log.warning("Could not read the cape list: %s", exc)
+            return {"ok": False, "items": [], "online": True,
+                    "error": f"Could not load the capes: {exc}"}
+        items = []
+        active = ""
+        for cape in capes:
+            is_active = cape.get("state", "").upper() == "ACTIVE"
+            if is_active:
+                active = cape["id"]
+            url = cape.get("url", "")
+            items.append({
+                "id": cape["id"],
+                "alias": cape.get("alias", ""),
+                "active": is_active,
+                "url": url,
+                # Only hand out already-downloaded swatches here: fetching
+                # every texture inside this call could take 20 s on a slow
+                # connection. The page asks for them one by one instead.
+                "texture": self._cached_cape_texture(url),
+            })
+        return {"ok": True, "items": items, "online": True, "active": active}
+
+    def skin_cape_texture(self, url="", account_id=""):
+        """Download one cape texture on demand for the editor swatch."""
+        account = self._skin_account(account_id)
+        if account is None or account["type"] != "microsoft":
+            return {"ok": False,
+                    "error": "Sign in with a Microsoft account to see the "
+                             "capes."}
+        texture = self._cape_texture(url)
+        if not texture:
+            return {"ok": False, "error": "Could not load that cape texture."}
+        return {"ok": True, "texture": texture}
+
+    def skin_cape_set(self, cape_id="", account_id=""):
+        """Enable one of the account's capes, or hide it with an empty id."""
+        account = self._skin_account(account_id)
+        if account is None:
+            return {"ok": False,
+                    "error": "Add an account in Settings first."}
+        if account["type"] != "microsoft":
+            return {"ok": False,
+                    "error": "Sign in with a Microsoft account to change "
+                             "the cape."}
+        cape_id = str(cape_id or "").strip()
+        try:
+            token = self._ms_refresh(account)
+        except Exception as exc:
+            log.warning("Cape change refresh failed: %s", exc)
+            return {"ok": False,
+                    "error": f"Could not refresh the Microsoft sign-in: {exc}"}
+        if not token:
+            return {"ok": False,
+                    "error": self._refresh_failed_message(account,
+                                                          "Microsoft")}
+        try:
+            owned = minecraft_capes(token)
+            if cape_id and not any(item["id"] == cape_id for item in owned):
+                return {"ok": False,
+                        "error": "This account does not own that cape."}
+            minecraft_set_cape(token, cape_id)
+        except Exception as exc:
+            log.warning("Cape change failed: %s", exc)
+            return {"ok": False, "error": f"Could not change the cape: {exc}"}
+        log.info("Cape %s for account %s",
+                 cape_id or "hidden", account["name"])
+        return {"ok": True,
+                "message": "Cape hidden." if not cape_id else "Cape updated."}
 
     # ------------------------------------------------- skins handed by the site
     #

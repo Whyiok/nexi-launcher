@@ -810,6 +810,229 @@ class LaunchApi:
                     "state": self.state()}
         return {"ok": False, "error": "Unknown crash repair."}
 
+    def crash_plan(self, slug=""):
+        """Reviewable list of repairs for the last crash of a profile.
+
+        This is the crash counterpart of :meth:`mods_fix_plan`: it never
+        changes anything. The crash card renders every proposed change with a
+        checkbox, so a repair that disables mods or moves a world can be
+        accepted or rejected before it happens.
+        """
+        instance = self._instance_for(str(slug or ""))
+        if instance is None:
+            return {"ok": False, "error": "That profile no longer exists.",
+                    "actions": [], "manual": []}
+        slug = str(instance.get("_slug", ""))
+        game_dir = instance_game_dir(instance["_root"])
+        last = getattr(self, "_last_crash", None) or {}
+        crash = last.get("crash") if last.get("slug") == slug else None
+        crash = crash if isinstance(crash, dict) else {}
+        kind = str(crash.get("kind") or "unknown")
+        actions, manual, seen = [], [], set()
+
+        def add(kind_name, label, detail, severity="warning", enabled=True,
+                **extra):
+            key = str(extra.get("key") or f"{kind_name}:{label}")
+            if key in seen:
+                return
+            seen.add(key)
+            action = {"kind": kind_name, "key": key, "label": label,
+                      "detail": detail, "severity": severity,
+                      "enabled": bool(enabled)}
+            action.update(extra)
+            actions.append(action)
+
+        # Memory: offer a bigger heap, exactly like the one-click repair.
+        if kind == "memory":
+            try:
+                current = int(instance.get("ram") or self.ram)
+            except (TypeError, ValueError):
+                current = int(self.ram)
+            target = min(self.RAM_MAX, max(4, current + 2))
+            if target > current:
+                add("raise_ram", f"Raise memory to {target} GB",
+                    f"This profile uses {current} GB; the game needed more.",
+                    severity="error")
+            else:
+                manual.append("Memory is already at the launcher maximum — "
+                              "close other programs or remove heavy mods.")
+
+        elif kind == "java":
+            if self.java_path:
+                add("reset_java", "Stop forcing a custom Java",
+                    "The launcher will pick the runtime this version expects.",
+                    severity="error")
+            else:
+                add("verify_files", "Check the Java runtime and game files",
+                    "Re-downloads a damaged runtime and missing libraries.",
+                    severity="error")
+
+        elif kind in ("mods", "mixin"):
+            plan = self.mods_fix_plan(None, slug, None)
+            mod_actions = (plan.get("actions") or []) if plan.get("ok") else []
+            for change in mod_actions:
+                add("mod", str(change.get("label") or "Change a mod"),
+                    str(change.get("detail") or ""),
+                    severity=str(change.get("severity") or "warning"),
+                    key="mod:" + str(change.get("key") or change.get("label")),
+                    change=change)
+            manual.extend(str(item) for item in (plan.get("manual") or []))
+            # The loader rejected the set as a whole: starting without mods is
+            # the reliable fallback when no targeted change was found.
+            try:
+                has_mods = any((game_dir / "mods").glob("*.jar"))
+            except OSError:
+                has_mods = False
+            if has_mods:
+                add("disable_mods", "Move the mods folder aside",
+                    "Starts the game without mods; rename the folder back to "
+                    "restore them.",
+                    severity="warning", enabled=not mod_actions,
+                    key="disable_mods")
+
+        elif kind == "files":
+            add("verify_files", "Check and repair game files",
+                "Re-downloads missing or damaged libraries and assets.",
+                severity="error")
+
+        elif kind == "graphics":
+            if (game_dir / "options.txt").is_file():
+                add("reset_graphics", "Reset graphics settings",
+                    "Moves options.txt aside so Minecraft starts with "
+                    "defaults.", severity="warning")
+            else:
+                manual.append("Update the graphics driver from the GPU "
+                              "manufacturer's site.")
+
+        elif kind == "shaders":
+            shaderpacks = game_dir / "shaderpacks"
+            if shaderpacks.is_dir():
+                add("disable_shaderpacks", "Switch shaders off",
+                    "Moves the shaderpacks folder aside; rename it back to "
+                    "restore the packs.", severity="warning")
+            if (game_dir / "options.txt").is_file():
+                add("reset_graphics", "Reset graphics settings",
+                    "Also clears the saved shader selection.",
+                    severity="warning", enabled=False)
+
+        elif kind == "world":
+            world = str(crash.get("world") or "")
+            backups = []
+            try:
+                result = self.world_backups(slug)
+                backups = result.get("backups") or [] if result.get("ok") \
+                    else []
+            except Exception:
+                backups = []
+            chosen = None
+            for entry in backups:
+                if world and world not in (entry.get("worlds") or []):
+                    continue
+                chosen = entry
+                break
+            if chosen is None and backups:
+                chosen = backups[0]
+            if chosen is not None:
+                names = ", ".join(chosen.get("worlds") or []) or "the saved " \
+                    "world"
+                add("restore_world", "Restore the newest world backup",
+                    f"{names} from {chosen.get('modified') or 'backup'}; the "
+                    "damaged save stays on disk.",
+                    severity="warning", archive=str(chosen.get("archive") or ""),
+                    world=world)
+            else:
+                manual.append("No world backup was found — restore the save "
+                              "from your own copy.")
+
+        elif kind == "auth":
+            manual.append("Sign in again from Settings → Accounts.")
+
+        else:
+            add("verify_files", "Check and repair game files",
+                "Safe to run when the cause is unknown.", severity="warning")
+
+        if not actions:
+            message = "No automatic changes."
+        else:
+            message = ""
+        return {"ok": True, "kind": kind, "actions": actions,
+                "manual": manual, "message": message,
+                "profile": str(instance.get("name") or slug), "error": ""}
+
+    def crash_apply(self, actions, slug=""):
+        """Apply the repairs the user ticked in the crash card."""
+        instance = self._instance_for(str(slug or ""))
+        if instance is None:
+            return {"ok": False, "error": "That profile no longer exists."}
+        slug = str(instance.get("_slug", ""))
+        game_dir = instance_game_dir(instance["_root"])
+        mods_changes, results = [], []
+        for action in actions or []:
+            if not isinstance(action, dict):
+                continue
+            kind = str(action.get("kind") or "")
+            label = str(action.get("label") or kind)
+            ok, message = False, "Unsupported change."
+            try:
+                if kind == "mod":
+                    change = action.get("change")
+                    if isinstance(change, dict) and change:
+                        mods_changes.append(change)
+                        continue
+                    message = "That mod change is no longer valid."
+                elif kind == "restore_world":
+                    result = self.world_restore(
+                        slug, str(action.get("archive") or ""),
+                        str(action.get("world") or ""))
+                    ok = bool(result.get("ok"))
+                    message = str(result.get("message")
+                                  or result.get("error") or "")
+                elif kind == "disable_shaderpacks":
+                    folder = game_dir / "shaderpacks"
+                    if not folder.is_dir():
+                        message = "This profile has no shaderpacks folder."
+                    else:
+                        target = folder.with_name(
+                            folder.name + ".disabled-"
+                            + time.strftime("%Y%m%d-%H%M%S"))
+                        folder.rename(target)
+                        ok = True
+                        message = (f"Shader packs moved to {target.name}. "
+                                   "Rename the folder back to restore them.")
+                else:
+                    result = self.crash_fix(kind, slug)
+                    ok = bool(result.get("ok"))
+                    message = str(result.get("message")
+                                  or result.get("error") or "")
+            except Exception as exc:
+                message = str(exc)
+            results.append({"kind": kind, "label": label, "ok": ok,
+                            "message": message})
+        if mods_changes:
+            try:
+                result = self.mods_fix_apply(mods_changes, slug)
+                for item in result.get("results") or []:
+                    results.append({"kind": "mod",
+                                    "label": str(item.get("key") or "Mod"),
+                                    "ok": bool(item.get("ok")),
+                                    "message": str(item.get("message") or "")})
+                if not result.get("results"):
+                    results.append({
+                        "kind": "mod", "label": "Mod changes",
+                        "ok": bool(result.get("ok")),
+                        "message": str(result.get("message")
+                                       or result.get("error") or "")})
+            except Exception as exc:
+                results.append({"kind": "mod", "label": "Mod changes",
+                                "ok": False, "message": str(exc)})
+        done = sum(1 for item in results if item["ok"])
+        failed = [item for item in results if not item["ok"]]
+        message = f"Applied {done} of {len(results)} change(s)."
+        if failed:
+            message += " " + "; ".join(
+                f"{item['label']}: {item['message']}" for item in failed[:3])
+        return {"ok": not failed, "message": message, "results": results}
+
     def _watch_game(self, process, slug):
         """Announce the game's exit so the Play button comes back."""
         try:
@@ -834,6 +1057,7 @@ class LaunchApi:
             # The game can still be flushing latest.log right after exit.
             time.sleep(0.3)
             crash = self._explain_crash(slug, code, self._take_stderr(process))
+            self._last_crash = {"slug": slug, "crash": crash}
             self._event("gameproc", running=False, slug=slug, crashed=True,
                         exit_code=code, crash=crash,
                         message=f"Minecraft closed unexpectedly "
@@ -896,30 +1120,64 @@ class LaunchApi:
         account = (self._account_by_id(instance.get("account", ""))
                    or self._active_account())
         # A Nexi site account carries the Minecraft identity linked to it, so
-        # play with the matching local Microsoft account.
+        # play with the matching local account. When the linked account is not
+        # signed in here, the site's nickname is used offline, as before.
+        offline_name = ""
         if account is not None and account["type"] == "nexi":
             mc = account.get("mc")
             mc = mc if isinstance(mc, dict) else {}
-            if str(mc.get("type") or "").lower() == "microsoft" \
-                    and mc.get("uuid"):
-                linked = self._account_for_profile(
-                    "microsoft", str(mc.get("uuid")))
-                if linked is not None:
-                    account = linked
-        if account is None or account.get("type") != "microsoft":
+            mc_type = str(mc.get("type") or "offline").strip().lower()
+            mc_name = (str(mc.get("name") or account.get("name") or "")
+                       .strip()[:16] or "Player")
+            linked = None
+            if mc_type in ("microsoft", "ely") and mc.get("uuid"):
+                linked = self._account_for_profile(mc_type,
+                                                   str(mc.get("uuid")))
+            if linked is not None:
+                account = linked
+            else:
+                offline_name = mc_name
+                if mc_type in ("microsoft", "ely"):
+                    label = "Microsoft" if mc_type == "microsoft" else "Ely.by"
+                    self._game_line(
+                        f"Nexi account is linked to a {label} account that is "
+                        f"not signed in to this launcher — starting offline "
+                        f"as {mc_name}.")
+        if offline_name:
+            # A synthetic offline identity: it is not added to the store, and
+            # the account plugin signs it in by nickname.
+            account = {"type": "offline", "name": offline_name, "uuid": ""}
+        if account is None or not account.get("type"):
             message = ("Sign in with a Microsoft account that owns "
                        "Minecraft: Java Edition to play.")
             self._event("play", ok=False, slug=slug, message=message)
             return {"ok": False, "error": message}
-        token = self._ms_refresh(account)
-        if not token:
-            message = self._refresh_failed_message(account, "Microsoft")
-            self._event("play", ok=False, slug=slug, message=message)
-            return {"ok": False, "error": message}
-        auth = {"name": account["name"],
-                "uuid": account["uuid"],
-                "token": token, "xuid": account.get("xuid", ""),
-                "kind": "microsoft"}
+        if account["type"] == "microsoft":
+            token = self._ms_refresh(account)
+            if not token:
+                message = self._refresh_failed_message(account, "Microsoft")
+                self._event("play", ok=False, slug=slug, message=message)
+                return {"ok": False, "error": message}
+            auth = {"name": account["name"],
+                    "uuid": account["uuid"],
+                    "token": token, "xuid": account.get("xuid", ""),
+                    "kind": "microsoft"}
+        else:
+            # Offline and third-party sign-in are owned by plugins: each one
+            # may supply the launch credentials for the account types it
+            # handles. A disabled plugin means the account cannot launch.
+            auth = self._plugins.auth_for(account, instance)
+            if isinstance(auth, dict) and auth.get("error"):
+                message = str(auth["error"])
+                self._event("play", ok=False, slug=slug, message=message)
+                return {"ok": False, "error": message}
+            if not auth:
+                message = (
+                    "This account needs a plugin that provides sign-in. "
+                    "Enable it in Settings → Plugins, or use an account "
+                    "that is signed in here.")
+                self._event("play", ok=False, slug=slug, message=message)
+                return {"ok": False, "error": message}
         player = auth["name"]
         self._launching.add(slug)
         self._event("play", ok=True, starting=True, slug=slug,
@@ -1046,7 +1304,9 @@ class LaunchApi:
                     "ERROR: could not download the missing files. Use "
                     "Profile → Verify files, then Play again.")
                 raise RuntimeError(f"Missing files: {shown}{extra}")
-            mode = "Microsoft account"
+            mode = {"ely": "Ely.by account",
+                    "offline": "offline mode"}.get(
+                        str(auth.get("kind") or ""), "Microsoft account")
             self._game_line(
                 f"--- launching {instance_label(instance)} as {player} "
                 f"({int(self.ram)} GB, {mode}) ---")

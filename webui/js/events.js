@@ -2,6 +2,26 @@
 
 /* --------------------------------------------------------------- events */
 
+/* The backend watches the mods folder. Coalesce its events so a burst of
+   file writes causes one reload, and wait for the launcher's own download to
+   finish before reading the folder back. */
+let modsReloadTimer = 0;
+function queueModsReload(slug) {
+  window.clearTimeout(modsReloadTimer);
+  modsReloadTimer = window.setTimeout(() => {
+    if (!S.instance || String(slug || "") !== String(S.instance.slug || "")) {
+      return;
+    }
+    if (S.busy === "mods") {
+      queueModsReload(slug);
+      return;
+    }
+    if (typeof loadProfileContents === "function") {
+      loadProfileContents(true, true);
+    }
+  }, 280);
+}
+
 function handleEvent(ev) {
   switch (ev.t) {
     case "status":
@@ -10,6 +30,9 @@ function handleEvent(ev) {
       else if (ev.screen === "mods") screenStatus("mods", ev.text, ev.error);
       else if (ev.screen === "update") setUpdateStatus(ev.text, ev.error);
       else setStatus(ev.text, ev.error);
+      break;
+    case "mods_changed":
+      queueModsReload(ev.slug);
       break;
     case "log":
       if (ev.channel === "create") appendCreateLog(ev.line);
@@ -41,23 +64,29 @@ function handleEvent(ev) {
       if (typeof maybeReloadHome === "function") maybeReloadHome();
       break;
     case "msauth":
-      if (ev.status === "browser") {
-        if (typeof showMsBrowser === "function") {
-          showMsBrowser(ev.verification_uri);
+      if (ev.status === "device") {
+        if (typeof showMsDevice === "function") {
+          showMsDevice(ev.user_code, ev.verification_uri);
         }
-        setStatus("Waiting for Microsoft sign-in in the browser…");
+        setStatus("Waiting for Microsoft sign-in…");
       } else if (ev.status === "ok") {
         msFlow.active = false;
+        msFlow.pending = false;
         setStatus(`Signed in as ${ev.name}.`);
         fillAccount();
+        if (typeof closeMsLoginModal === "function") closeMsLoginModal();
         refreshState();
       } else if (ev.status === "error") {
         msFlow.active = false;
+        msFlow.pending = false;
         setStatus(ev.message || "Microsoft sign-in failed.", true);
         fillAccount();
+        if (typeof closeMsLoginModal === "function") closeMsLoginModal();
       } else if (ev.status === "cancelled" || ev.status === "signed_out") {
         msFlow.active = false;
+        msFlow.pending = false;
         fillAccount();
+        if (typeof closeMsLoginModal === "function") closeMsLoginModal();
         setStatus(ev.status === "signed_out"
           ? "Microsoft account removed."
           : "Microsoft sign-in cancelled.");
@@ -150,6 +179,7 @@ function handleEvent(ev) {
     default:
       break;
   }
+  if (typeof dispatchPluginEvent === "function") dispatchPluginEvent(ev);
 }
 
 function setProgress(done, total) {

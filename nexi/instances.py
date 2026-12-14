@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .config import DATA_DIR, INSTANCES_DIR, USER_AGENT
+from .media import url_for
 from .net import open_url
 from .util import atomic_write_text, safe_filename
 from .versions import game_version_of, version_meta
@@ -84,6 +85,32 @@ def instance_game_dir(root: Path) -> Path:
 
 def instance_mods_dir(root: Path) -> Path:
     return instance_game_dir(root) / "mods"
+
+
+def mods_folder_signature(root: Path):
+    """A cheap snapshot of the mods folder, for spotting external changes.
+
+    Only jar files (including disabled ``.jar.disabled`` ones) are tracked:
+    their name, size and modification time change when a file is copied in,
+    renamed or removed, which is exactly what the Mods pane has to notice.
+    """
+    folder = instance_mods_dir(Path(root))
+    try:
+        entries = list(folder.iterdir())
+    except OSError:
+        return ()
+    items = []
+    for path in entries:
+        name = path.name
+        lowered = name.lower()
+        if not (lowered.endswith(".jar") or lowered.endswith(".jar.disabled")):
+            continue
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        items.append((name, stat.st_size, stat.st_mtime_ns))
+    return tuple(sorted(items))
 
 
 def resolve_mod_file(mods_dir: Path, filename: str):
@@ -231,7 +258,9 @@ def jar_mod_meta(path: Path) -> dict:
     offline.
     """
     info = {"id": "", "name": "", "version": "", "icon": "",
-            "loader": "", "minecraft": [], "depends": [], "provides": []}
+            "loader": "", "minecraft": [], "depends": [], "provides": [],
+            "depends_versions": {}, "loader_range": [], "library": False,
+            "broken": False}
     try:
         with zipfile.ZipFile(path) as archive:
             names = set(archive.namelist())
@@ -241,6 +270,16 @@ def jar_mod_meta(path: Path) -> dict:
                     return archive.read(member)
                 except (KeyError, OSError, zipfile.BadZipFile):
                     return b""
+
+            manifest = read_bytes("META-INF/MANIFEST.MF").decode(
+                "utf-8", "replace")
+            # Forge/NeoForge library jars (Kotlin for Forge and friends) ship
+            # no mods.toml at all; FMLModType in the manifest marks them, so
+            # they must not be reported as unreadable.
+            for line in manifest.splitlines():
+                if line.lower().startswith("fmlmodtype:"):
+                    info["library"] = True
+                    break
 
             if "fabric.mod.json" in names:
                 try:
@@ -264,6 +303,18 @@ def jar_mod_meta(path: Path) -> dict:
                         info["depends"] = [
                             str(key).lower() for key in depends
                             if str(key).lower() not in JAR_IMPLICIT_DEPENDS]
+                        for key, value in depends.items():
+                            dep_id = str(key).strip().lower()
+                            wanted = value if isinstance(value, list) else [value]
+                            ranges = [str(item).strip() for item in wanted
+                                      if str(item).strip()]
+                            if dep_id in ("fabricloader", "fabric-loader",
+                                          "fabric") and ranges:
+                                info["loader_range"] = ranges
+                            if not dep_id or dep_id in JAR_IMPLICIT_DEPENDS:
+                                continue
+                            if ranges:
+                                info["depends_versions"][dep_id] = ranges
                         provided = data.get("provides")
                         if isinstance(provided, str):
                             provided = [provided]
@@ -355,23 +406,31 @@ def jar_mod_meta(path: Path) -> dict:
                             read_bytes(logo), logo)
                 ranges = list(info["minecraft"])
                 required = list(info["depends"])
+                loader_range = str(data.get("loaderVersion") or "").strip()
+                if loader_range:
+                    info["loader_range"].append(loader_range)
                 deps = data.get("dependencies") if isinstance(data, dict) else None
                 for group in (deps.values() if isinstance(deps, dict) else []):
                     for dep in (group if isinstance(group, list) else []):
                         if not isinstance(dep, dict):
                             continue
                         mod_id = str(dep.get("modId") or "").strip().lower()
+                        value = str(dep.get("versionRange") or "").strip()
                         if mod_id == "minecraft":
-                            value = str(dep.get("versionRange") or "").strip()
                             if value:
                                 ranges.append(value)
                             continue
+                        if mod_id in ("forge", "neoforge") and value:
+                            info["loader_range"].append(value)
                         mandatory = dep.get("mandatory")
                         if isinstance(mandatory, str):
                             mandatory = mandatory.strip().lower() == "true"
                         if (mandatory and mod_id
                                 and mod_id not in JAR_IMPLICIT_DEPENDS):
                             required.append(mod_id)
+                            if value:
+                                info["depends_versions"].setdefault(
+                                    mod_id, []).append(value)
                 info["minecraft"] = list(dict.fromkeys(ranges))
                 info["depends"] = sorted(set(required))
 
@@ -384,6 +443,8 @@ def jar_mod_meta(path: Path) -> dict:
                         break
     except (OSError, zipfile.BadZipFile):
         pass
+    info["broken"] = (not info["id"] and not info["provides"]
+                      and not info["loader"] and not info["library"])
     return info
 
 
@@ -393,7 +454,7 @@ def _jar_meta_cached(path: Path, jars: dict) -> dict:
         stat = path.stat()
     except OSError:
         return {}
-    signature = f"meta6:{stat.st_size}:{stat.st_mtime_ns}"
+    signature = f"meta9:{stat.st_size}:{stat.st_mtime_ns}"
     entry = jars.get(path.name)
     if isinstance(entry, dict) and entry.get("signature") == signature:
         return entry
@@ -626,7 +687,7 @@ def screenshot_entries(game: Path) -> list:
             return 0.0
 
     files.sort(key=_mtime, reverse=True)
-    for path in files[:240]:
+    for path in files:
         entries.append({"name": path.name, "path": str(path),
                         "size": _file_size(path),
                         "modified": _mtime_label(path)})
@@ -681,6 +742,10 @@ def instance_contents(root: Path) -> dict:
                 "slug": str(entry.get("slug") or project.get("slug") or ""),
                 "title": title,
                 "version": str(entry.get("version_number", "")),
+                # Version declared by the jar itself. The catalogue number is
+                # often written differently (mc26.3-0.9.4-fabric vs
+                # 0.9.4+mc26.3), so dependency ranges are checked against this.
+                "jar_version": str(meta.get("version") or ""),
                 "version_id": str(entry.get("version_id", "")),
                 "source": str(entry.get("source") or "modrinth"),
                 "tracked": bool(entry),
@@ -689,7 +754,11 @@ def instance_contents(root: Path) -> dict:
                 "loader": str(meta.get("loader") or ""),
                 "minecraft": list(meta.get("minecraft") or []),
                 "depends": list(meta.get("depends") or []),
+                "depends_versions": dict(meta.get("depends_versions") or {}),
+                "loader_range": list(meta.get("loader_range") or []),
                 "provides": list(meta.get("provides") or []),
+                "library": bool(meta.get("library")),
+                "broken": bool(meta.get("broken")),
                 "size": _file_size(path),
                 "mtime": _mtime_value(path),
                 "modified": _mtime_label(path),
@@ -716,13 +785,24 @@ def instance_contents(root: Path) -> dict:
             if not path.is_dir():
                 continue
             level = path / "level.dat"
+            icon = path / "icon.png"
             worlds.append({
                 "name": path.name,
                 "size": _dir_size(path),
                 "modified": _mtime_label(level if level.is_file() else path),
+                # Minecraft writes a 64x64 preview into every played world.
+                "icon": url_for(icon) if icon.is_file() else "",
             })
 
     screenshots = screenshot_entries(game)
+
+    datapacks = _pack_entries(
+        game / "datapacks", pack_state.get("datapack", {}))
+    disabled_datapacks = set(pack_state.get(DISABLED_DATAPACKS_KEY) or [])
+    for entry in datapacks:
+        # A switched-off datapack stays in the folder but is not synced into
+        # worlds, so the profile pane can still list and re-enable it.
+        entry["enabled"] = entry.get("filename") not in disabled_datapacks
 
     data = {
         "mods": mods,
@@ -731,8 +811,7 @@ def instance_contents(root: Path) -> dict:
             pack_state.get("resourcepack", {})),
         "shaderpacks": _pack_entries(
             game / "shaderpacks", pack_state.get("shader", {})),
-        "datapacks": _pack_entries(
-            game / "datapacks", pack_state.get("datapack", {})),
+        "datapacks": datapacks,
         "worlds": worlds,
         "screenshots": screenshots,
     }
@@ -806,6 +885,27 @@ def write_packs_state(root: Path, data: dict):
         pass
 
 
+DISABLED_DATAPACKS_KEY = "disabled_datapacks"
+
+
+def read_disabled_datapacks(root: Path) -> set:
+    """Profile datapacks that the launcher must not push into worlds."""
+    state = read_packs_state(root)
+    names = state.get(DISABLED_DATAPACKS_KEY)
+    if not isinstance(names, list):
+        return set()
+    return {safe_filename(str(name)) for name in names
+            if safe_filename(str(name))}
+
+
+def write_disabled_datapacks(root: Path, names):
+    state = read_packs_state(root)
+    state[DISABLED_DATAPACKS_KEY] = sorted(
+        {safe_filename(str(name)) for name in names
+         if safe_filename(str(name))})
+    write_packs_state(root, state)
+
+
 def sync_datapacks_to_worlds(root: Path):
     """Sync profile datapacks to every world without deleting user files.
 
@@ -820,6 +920,7 @@ def sync_datapacks_to_worlds(root: Path):
     if not saves.is_dir():
         return
     source_packs = {}
+    disabled = read_disabled_datapacks(root)
     if source.is_dir():
         try:
             source_packs = {
@@ -827,6 +928,7 @@ def sync_datapacks_to_worlds(root: Path):
                 if path.is_file() and not path.is_symlink()
                 and path.suffix.lower() in (".zip", ".jar")
                 and safe_filename(path.name) == path.name
+                and path.name not in disabled
             }
         except OSError:
             return

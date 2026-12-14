@@ -51,13 +51,14 @@ def search_modrinth(query: str, game_version: str, loader: str,
 
 
 def mod_versions(project_id: str, game_version: str, loader: str,
-                 project_type: str = "mod"):
+                 project_type: str = "mod", timeout: float = 45):
     params = {}
     if game_version and project_type != "modpack":
         params["game_versions"] = json.dumps([game_version])
     if project_type == "mod" and loader and loader != "any":
         params["loaders"] = json.dumps([loader])
-    versions = modrinth_get(f"/project/{project_id}/version", params)
+    versions = modrinth_get(f"/project/{project_id}/version", params,
+                            timeout=timeout)
     versions.sort(
         key=lambda v: (v.get("version_type") == "release", v.get("date_published", "")),
         reverse=True,

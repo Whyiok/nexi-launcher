@@ -1,490 +1,278 @@
 "use strict";
 
-/* ------------------------------------------------------------- 3D world map */
+/* --------------------------------------------------------- native 3D world */
 
-/* A real-time 3D terrain viewer.
+/* A streaming WebGL2 viewer for the tiles built by nexi/worldview.py.
 
-   The server renders two small PNGs of the world surface: a height map (two
-   channels per column) and a block map (the atlas tile of the top and of the
-   sides of that column). This file reads both, builds a triangle mesh with top
-   faces and cliff walls, and draws it through WebGL with the Minecraft texture
-   atlas. Left-drag orbits, right-drag (or shift-drag) pans, the wheel zooms. */
+   The backend cuts the world into 32x32 block tiles and meshes them on demand.
+   The viewer keeps a ring of tiles around the camera, asks the launcher for the
+   missing ones while flying and drops the ones left behind, so a big world can
+   be explored without loading it whole.
+
+   Per tile the backend sends five binary files: the opaque/cutout vertex
+   buffer, the translucent one (water, ice, glass), a raw RGBA texture array
+   with one layer per block texture, and a "skirt" for every compass side.
+   A skirt is the wall of a tile edge that neighbours already hide; it is drawn
+   only while that neighbour is not loaded, which is what keeps a half-streamed
+   map from showing holes into the void.
+
+   Vertices are eleven floats: position, uv, layer, baked colour (face shade *
+   ambient occlusion * biome tint), an emissive flag and the number of
+   animation frames the layer holds. A directional shadow map adds the sun;
+   the sky is a gradient quad.
+
+   Camera: click to capture the mouse, WASD to fly, Space/Shift for height,
+   the wheel changes speed. */
+
+const MAP3D_STRIDE = 11;            // floats per vertex
+const MAP3D_BYTES = MAP3D_STRIDE * 4;
+const MAP3D_FOV = Math.PI / 3.0;
+const MAP3D_SHADOW_SIZE = 2048;
+const MAP3D_LOAD_RADIUS = 3;        // tiles kept around the camera
+const MAP3D_KEEP_RADIUS = 4;        // a tile is dropped past this ring
+const MAP3D_MAX_INFLIGHT = 2;       // tile requests running at once
+const MAP3D_WARM_TILES = 5;         // loaded before the first frame is shown
+const MAP3D_SIDES = {
+  north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0],
+};
 
 const map3d = {
   ready: false,
+  disposed: true,
+  session: 0,
   canvas: null,
   gl: null,
   program: null,
+  shadowProgram: null,
+  skyProgram: null,
   location: {},
-  buffers: null,
-  vertexCount: 0,
-  gl2: false,
-  hasUint: false,
-  model: null,
-  yaw: Math.PI * 0.25,
-  pitch: 0.95,
-  dist: 700,
-  target: [0, 0, 0],
+  shadow: null,
+  shadowFramebuffer: null,
+  slider: null,
+  tiles: new Map(),
+  pending: new Set(),
+  failed: new Set(),
+  queue: [],
+  inflight: 0,
+  tileCenter: null,
+  tileSize: 32,
+  slug: "",
+  world: "",
+  tileSource: null,
+  onStats: null,
+  stats: { tiles: 0, faces: 0, blocks: 0 },
+  statsAt: 0,
+  center: [0, 64, 0],
+  surface: 63,
+  seaLevel: 63,
+  yRange: [0, 128],
+  camera: [0, 0, 0],
+  yaw: Math.PI,
+  pitch: -0.3,
+  speed: 36,
+  keys: new Set(),
   pointer: null,
+  locked: false,
+  dragging: false,
   needsDraw: true,
+  lastFrame: 0,
+  animStep: -1,          // last 100 ms slice drawn for fluid animation
   frame: 0,
-  disposed: true,
+  resizeBound: false,
+  sun: [-0.45, 1.0, 0.35],
 };
+
+/* --------------------------------------------------------------- lifecycle */
 
 function map3dDispose() {
   map3d.disposed = true;
   map3d.ready = false;
+  map3d.session += 1;
   if (map3d.frame) {
     cancelAnimationFrame(map3d.frame);
     map3d.frame = 0;
   }
+  map3dClearTiles();
   if (map3d.canvas && map3d.canvas.parentNode) {
     map3d.canvas.parentNode.removeChild(map3d.canvas);
   }
   const gl = map3d.gl;
   if (gl) {
+    if (map3d.shadow) gl.deleteTexture(map3d.shadow);
+    if (map3d.shadowFramebuffer) gl.deleteFramebuffer(map3d.shadowFramebuffer);
     const lose = gl.getExtension("WEBGL_lose_context");
     if (lose) lose.loseContext();
   }
   map3d.canvas = null;
   map3d.gl = null;
   map3d.program = null;
-  map3d.buffers = null;
-  map3d.vertexCount = 0;
-  map3d.model = null;
-  map3d.blockSource = null;
-  map3d.blockMeta = null;
-  map3d.blockKeys = null;
-  map3d.localCenter = null;
+  map3d.shadowProgram = null;
+  map3d.skyProgram = null;
+  map3d.shadow = null;
+  map3d.shadowFramebuffer = null;
+  map3d.slider = null;
+  map3d.pointer = null;
+  map3d.locked = false;
+  map3d.tileCenter = null;
+  map3d.queue = [];
+  map3d.pending.clear();
+  map3d.failed.clear();
+  map3d.inflight = 0;
+  map3d.stats = { tiles: 0, faces: 0, blocks: 0 };
+  map3d.keys.clear();
 }
 
-/* --------------------------------------------------------------- decoding */
-
-function map3dImageData(blob) {
-  return createImageBitmap(blob).then((bitmap) => {
-    const canvas = document.createElement("canvas");
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    ctx.drawImage(bitmap, 0, 0);
-    bitmap.close();
-    return ctx.getImageData(0, 0, canvas.width, canvas.height);
-  });
+function map3dClearTiles() {
+  for (const tile of map3d.tiles.values()) map3dDisposeTile(tile);
+  map3d.tiles.clear();
 }
 
-function map3dFetchImage(url) {
-  return fetch(url, { cache: "force-cache" }).then((res) => {
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.blob();
-  }).then(map3dImageData);
+function map3dDisposeTile(tile) {
+  const gl = map3d.gl;
+  if (!gl) return;
+  if (!tile.empty) {
+    // The HUD counts what is currently on screen, so dropped tiles have to
+    // leave the totals again.
+    map3d.stats.tiles = Math.max(0, map3d.stats.tiles - 1);
+    map3d.stats.faces = Math.max(0, map3d.stats.faces - (tile.faces || 0));
+    map3d.stats.blocks = Math.max(
+      0, map3d.stats.blocks - (tile.size[0] || 0) * (tile.size[2] || 0));
+  }
+  if (tile.atlas) gl.deleteTexture(tile.atlas);
+  for (const name of ["opaque", "trans", "skirt", "skirtTrans"]) {
+    const part = tile[name];
+    if (!part) continue;
+    if (part.vao) gl.deleteVertexArray(part.vao);
+    if (part.id) gl.deleteBuffer(part.id);
+  }
 }
 
-/* ------------------------------------------------------------- geometry */
+/* ---------------------------------------------------------------- shaders */
 
-const MAP3D_CELL_BUDGET = 2048;
-
-/* Vertical exaggeration: a 900-block-wide world with 60 blocks of relief would
-   look like a flat plate, so heights are stretched around sea level. */
-const MAP3D_RELIEF = 1.3;
-
-function map3dBuildGeometry(heights, blocks, meta) {
-  const cols = heights.width;
-  const rows = heights.height;
-  const hData = heights.data;
-  const bData = blocks.data;
-  const offset = meta.heightOffset || 0;
-
-  // As fine as the map data allows: one mesh cell per map pixel, throttled only
-  // when the grid would get too large.
-  let gs = 1;
-  while (Math.ceil(Math.max(cols, rows) / gs) > MAP3D_CELL_BUDGET) gs += 1;
-  const gridCols = Math.ceil(cols / gs);
-  const gridRows = Math.ceil(rows / gs);
-  const cell = meta.step * gs;
-
-  const count = gridCols * gridRows;
-  const height = new Float32Array(count).fill(-99999);
-  const topTile = new Uint8Array(count);
-  const sideTile = new Uint8Array(count);
-
-  for (let gz = 0; gz < gridRows; gz += 1) {
-    const sz = Math.min(rows - 1, gz * gs + (gs >> 1));
-    for (let gx = 0; gx < gridCols; gx += 1) {
-      const sx = Math.min(cols - 1, gx * gs + (gs >> 1));
-      const p = (sz * cols + sx) * 4;
-      const index = gz * gridCols + gx;
-      if (hData[p + 3] < 128) continue;
-      height[index] = (hData[p] | (hData[p + 1] << 8)) - offset;
-      topTile[index] = bData[p];
-      sideTile[index] = bData[p + 1] || bData[p];
-    }
-  }
-
-  const lowest = meta.minHeight || -64;
-  const sea = meta.seaLevel || 63;
-
-  // Smooth the sampled heights a little: the heightmap includes tree tops, so
-  // neighbouring columns can differ by a dozen blocks and every cell becomes a
-  // spike. One averaging pass keeps the shape while calming those spikes.
-  const smoothed = new Float32Array(count);
-  for (let gz = 0; gz < gridRows; gz += 1) {
-    for (let gx = 0; gx < gridCols; gx += 1) {
-      const index = gz * gridCols + gx;
-      if (height[index] < -9999) {
-        smoothed[index] = -99999;
-        continue;
-      }
-      let sum = height[index] * 2;
-      let weight = 2;
-      for (let dz = -1; dz <= 1; dz += 1) {
-        for (let dx = -1; dx <= 1; dx += 1) {
-          if (!dx && !dz) continue;
-          const nx = gx + dx;
-          const nz = gz + dz;
-          if (nx < 0 || nz < 0 || nx >= gridCols || nz >= gridRows) continue;
-          const value = height[nz * gridCols + nx];
-          if (value < -9999) continue;
-          sum += value;
-          weight += 1;
-        }
-      }
-      smoothed[index] = sum / weight;
-    }
-  }
-
-  // Close single-cell gaps: chunks that were never generated leave one-column
-  // pits that read as holes in the terrain once it is drawn in 3D.
-  for (let gz = 0; gz < gridRows; gz += 1) {
-    for (let gx = 0; gx < gridCols; gx += 1) {
-      const index = gz * gridCols + gx;
-      if (smoothed[index] > -9999) continue;
-      let sum = 0;
-      let weight = 0;
-      let tileSource = -1;
-      for (let dz = -1; dz <= 1; dz += 1) {
-        for (let dx = -1; dx <= 1; dx += 1) {
-          if (!dx && !dz) continue;
-          const nx = gx + dx;
-          const nz = gz + dz;
-          if (nx < 0 || nz < 0 || nx >= gridCols || nz >= gridRows) continue;
-          const neighbour = height[nz * gridCols + nx];
-          if (neighbour < -9999) continue;
-          sum += neighbour;
-          weight += 1;
-          if (tileSource < 0 && topTile[nz * gridCols + nx]) {
-            tileSource = nz * gridCols + nx;
-          }
-        }
-      }
-      if (weight >= 5) {
-        smoothed[index] = sum / weight;
-        if (tileSource >= 0) {
-          topTile[index] = topTile[tileSource];
-          sideTile[index] = sideTile[tileSource];
-        }
-      }
-    }
-  }
-  // Holes in the terrain read as emptiness between floating blocks. Everything
-  // enclosed by real land is filled in, so the surface stays continuous.
-  const outside = new Uint8Array(count);
-  const queue = new Int32Array(count);
-  let head = 0;
-  let tail = 0;
-  const enqueue = (index) => {
-    if (index < 0 || index >= count || outside[index] || smoothed[index] > -9999) {
-      return;
-    }
-    outside[index] = 1;
-    queue[tail] = index;
-    tail += 1;
-  };
-  for (let gx = 0; gx < gridCols; gx += 1) {
-    enqueue(gx);
-    enqueue((gridRows - 1) * gridCols + gx);
-  }
-  for (let gz = 0; gz < gridRows; gz += 1) {
-    enqueue(gz * gridCols);
-    enqueue(gz * gridCols + gridCols - 1);
-  }
-  while (head < tail) {
-    const index = queue[head];
-    head += 1;
-    const gx = index % gridCols;
-    const gz = (index - gx) / gridCols;
-    enqueue(index - 1);
-    enqueue(index + 1);
-    enqueue(index - gridCols);
-    enqueue(index + gridCols);
-  }
-
-  for (let pass = 0; pass < 16; pass += 1) {
-    let changed = 0;
-    for (let gz = 0; gz < gridRows; gz += 1) {
-      for (let gx = 0; gx < gridCols; gx += 1) {
-        const index = gz * gridCols + gx;
-        if (outside[index] || smoothed[index] > -9999) continue;
-        let sum = 0;
-        let weight = 0;
-        let tileSource = -1;
-        for (let dz = -1; dz <= 1; dz += 1) {
-          for (let dx = -1; dx <= 1; dx += 1) {
-            if (!dx && !dz) continue;
-            const nx = gx + dx;
-            const nz = gz + dz;
-            if (nx < 0 || nz < 0 || nx >= gridCols || nz >= gridRows) continue;
-            const neighbour = nz * gridCols + nx;
-            if (smoothed[neighbour] < -9999) continue;
-            sum += smoothed[neighbour];
-            weight += 1;
-            if (tileSource < 0 && topTile[neighbour]) tileSource = neighbour;
-          }
-        }
-        if (!weight) continue;
-        smoothed[index] = sum / weight;
-        if (tileSource >= 0) {
-          topTile[index] = topTile[tileSource];
-          sideTile[index] = sideTile[tileSource];
-        }
-        changed += 1;
-      }
-    }
-    if (!changed) break;
-  }
-
-  for (let i = 0; i < count; i += 1) {
-    if (smoothed[i] > -9999) {
-      smoothed[i] = sea + (smoothed[i] - sea) * MAP3D_RELIEF;
-    }
-  }
-  height.set(smoothed);
-
-  // Crop to the columns that actually have terrain: a save can claim chunks in
-  // far-away regions, and framing those would shrink the real world to a dot.
-  let minGx = gridCols;
-  let minGz = gridRows;
-  let maxGx = -1;
-  let maxGz = -1;
-  for (let gz = 0; gz < gridRows; gz += 1) {
-    for (let gx = 0; gx < gridCols; gx += 1) {
-      if (height[gz * gridCols + gx] < -9999) continue;
-      if (gx < minGx) minGx = gx;
-      if (gx > maxGx) maxGx = gx;
-      if (gz < minGz) minGz = gz;
-      if (gz > maxGz) maxGz = gz;
-    }
-  }
-  if (maxGx < 0) {
-    return { data: new Float32Array(0), vertexCount: 0, width: 0, depth: 0 };
-  }
-  const spanCols = maxGx - minGx + 1;
-  const spanRows = maxGz - minGz + 1;
-
-  const heightAt = (gx, gz) => {
-    if (gx < 0 || gz < 0 || gx >= gridCols || gz >= gridRows) return null;
-    const value = height[gz * gridCols + gx];
-    return value < -9999 ? null : value;
-  };
-
-  // Count the quads first so the buffers can be allocated exactly once.
-  let quads = 0;
-  for (let gz = minGz; gz <= maxGz; gz += 1) {
-    for (let gx = minGx; gx <= maxGx; gx += 1) {
-      const h = heightAt(gx, gz);
-      if (h === null) continue;
-      quads += 1;
-      const around = [heightAt(gx + 1, gz), heightAt(gx - 1, gz),
-        heightAt(gx, gz + 1), heightAt(gx, gz - 1)];
-      for (const other of around) {
-        const wall = other === null
-          ? Math.max(lowest, h - MAP3D_EDGE_DROP) : other;
-        if (wall < h - 0.01) quads += 1;
-      }
-    }
-  }
-
-  const stride = 7;
-  const data = new Float32Array(quads * 6 * stride);
-  let at = 0;
-  const push = (x, y, z, u, v, tile, shade) => {
-    data[at] = x; data[at + 1] = y; data[at + 2] = z;
-    data[at + 3] = u; data[at + 4] = v;
-    data[at + 5] = tile; data[at + 6] = shade;
-    at += stride;
-  };
-  const triangle = (a, b, c) => {
-    push(a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
-    push(b[0], b[1], b[2], b[3], b[4], b[5], b[6]);
-    push(c[0], c[1], c[2], c[3], c[4], c[5], c[6]);
-  };
-
-  for (let gz = minGz; gz <= maxGz; gz += 1) {
-    for (let gx = minGx; gx <= maxGx; gx += 1) {
-      const h = heightAt(gx, gz);
-      if (h === null) continue;
-      const x0 = (gx - minGx) * cell;
-      const x1 = x0 + cell;
-      const z0 = (gz - minGz) * cell;
-      const z1 = z0 + cell;
-      const tile = topTile[gz * gridCols + gx];
-
-      // Relief light: columns that sit above their surroundings catch more sun.
-      const east = heightAt(gx + 1, gz);
-      const west = heightAt(gx - 1, gz);
-      const south = heightAt(gx, gz + 1);
-      const north = heightAt(gx, gz - 1);
-      const slope = ((east === null ? h : east) - (west === null ? h : west))
-        + ((south === null ? h : south) - (north === null ? h : north));
-      const shade = Math.min(1.1, Math.max(0.86, 1 - slope * 0.006));
-
-      const a = [x0, h, z0, x0, z0, tile, shade];
-      const b = [x0, h, z1, x0, z1, tile, shade];
-      const c = [x1, h, z1, x1, z1, tile, shade];
-      const d = [x1, h, z0, x1, z0, tile, shade];
-      triangle(a, b, c);
-      triangle(a, c, d);
-
-      const walls = [
-        [gx + 1, gz, 0.88], [gx - 1, gz, 0.84],
-        [gx, gz + 1, 0.74], [gx, gz - 1, 0.7],
-      ];
-      for (let k = 0; k < walls.length; k += 1) {
-        const [nx, nz, light] = walls[k];
-        const other = heightAt(nx, nz);
-        const bottom = other === null
-          ? Math.max(lowest, h - MAP3D_EDGE_DROP) : other;
-        if (bottom >= h - 0.01) continue;
-        const side = sideTile[gz * gridCols + gx] || tile;
-        const wallHeight = h - bottom;
-        const width = cell;
-        let p1; let p2; let p3; let p4;
-        if (nx > gx) {
-          p1 = [x1, bottom, z0, 0, wallHeight];
-          p2 = [x1, bottom, z1, width, wallHeight];
-          p3 = [x1, h, z1, width, 0];
-          p4 = [x1, h, z0, 0, 0];
-        } else if (nx < gx) {
-          p1 = [x0, bottom, z1, 0, wallHeight];
-          p2 = [x0, bottom, z0, width, wallHeight];
-          p3 = [x0, h, z0, width, 0];
-          p4 = [x0, h, z1, 0, 0];
-        } else if (nz > gz) {
-          p1 = [x0, bottom, z1, 0, wallHeight];
-          p2 = [x1, bottom, z1, width, wallHeight];
-          p3 = [x1, h, z1, width, 0];
-          p4 = [x0, h, z1, 0, 0];
-        } else {
-          p1 = [x1, bottom, z0, 0, wallHeight];
-          p2 = [x0, bottom, z0, width, wallHeight];
-          p3 = [x0, h, z0, width, 0];
-          p4 = [x1, h, z0, 0, 0];
-        }
-        triangle(
-          [p1[0], p1[1], p1[2], p1[3], p1[4], side, light],
-          [p2[0], p2[1], p2[2], p2[3], p2[4], side, light],
-          [p3[0], p3[1], p3[2], p3[3], p3[4], side, light],
-        );
-        triangle(
-          [p1[0], p1[1], p1[2], p1[3], p1[4], side, light],
-          [p3[0], p3[1], p3[2], p3[3], p3[4], side, light],
-          [p4[0], p4[1], p4[2], p4[3], p4[4], side, light],
-        );
-      }
-    }
-  }
-
-  const baseOrigin = meta.origin || [0, 0];
-  return {
-    data: data.subarray(0, at),
-    vertexCount: at / stride,
-    // World size in blocks, used for the camera framing.
-    width: spanCols * cell,
-    depth: spanRows * cell,
-    cell,
-    gridCols,
-    gridRows,
-    minHeight: lowest,
-    maxHeight: sea + ((meta.maxHeight || 320) - sea) * MAP3D_RELIEF,
-    seaLevel: sea,
-    origin: [
-      baseOrigin[0] + minGx * gs * meta.step,
-      baseOrigin[1] + minGz * gs * meta.step,
-    ],
-    step: meta.step || 1,
-  };
-}
-
-/* -------------------------------------------------------------- rendering */
-
-const MAP3D_VERTEX_SHADER = `
-  attribute vec3 aPos;
-  attribute vec2 aUV;
-  attribute float aTile;
-  attribute float aShade;
-  uniform mat4 uViewProj;
-  varying vec2 vUV;
-  varying float vTile;
-  varying float vShade;
-
-  void main() {
-    vUV = aUV;
-    vTile = aTile;
-    vShade = aShade;
-    gl_Position = uViewProj * vec4(aPos, 1.0);
-  }
-`;
-
-const MAP3D_FRAGMENT_SHADER = `
-  precision highp float;
-  uniform sampler2D uAtlas;
-  uniform float uTiles;
-  varying vec2 vUV;
-  varying float vTile;
-  varying float vShade;
-
-  void main() {
-    if (vTile < 0.5) discard;
-    vec2 tile = vec2(mod(vTile, uTiles), floor(vTile / uTiles));
-    vec2 local = clamp(fract(vUV), 0.02, 0.98);
-    vec4 texel = texture2D(uAtlas, (tile + local) / uTiles);
-    if (texel.a < 0.15) discard;
-    gl_FragColor = vec4(texel.rgb * vShade, 1.0);
-  }
-`;
-
-// WebGL2 draws the textures as an array: every block texture is its own layer,
-// so it repeats seamlessly per block without atlas seams or bleeding.
-const MAP3D_VERTEX_SHADER_GL2 = `#version 300 es
+const MAP3D_VERTEX = `#version 300 es
 in vec3 aPos;
 in vec2 aUV;
-in float aTile;
-in float aShade;
+in float aLayer;
+in vec3 aColor;
+in float aEmissive;
+in float aAnim;
 uniform mat4 uViewProj;
-out vec2 vUV;
-out float vTile;
-out float vShade;
+out vec3 vUVL;
+out vec3 vColor;
+out float vEmissive;
+out float vAnim;
+out vec3 vWorld;
 
 void main() {
-  vUV = aUV;
-  vTile = aTile;
-  vShade = aShade;
+  vUVL = vec3(aUV, aLayer);
+  vColor = aColor;
+  vEmissive = aEmissive;
+  vAnim = aAnim;
+  vWorld = aPos;
   gl_Position = uViewProj * vec4(aPos, 1.0);
 }
 `;
 
-const MAP3D_FRAGMENT_SHADER_GL2 = `#version 300 es
+const MAP3D_FRAGMENT = `#version 300 es
 precision highp float;
-uniform highp sampler2DArray uAtlas;
-in vec2 vUV;
-in float vTile;
-in float vShade;
+precision highp sampler2DArray;
+precision highp sampler2DShadow;
+
+uniform sampler2DArray uAtlas;
+uniform sampler2DShadow uShadow;
+uniform mat4 uLightMatrix;
+uniform vec3 uFogColor;
+uniform float uFogStart;
+uniform float uFogEnd;
+uniform vec3 uCamera;
+uniform float uTime;             // seconds, drives fluid animation
+
+in vec3 vUVL;
+in vec3 vColor;
+in float vEmissive;
+in float vAnim;
+in vec3 vWorld;
+out vec4 outColor;
+
+float sunAt(vec3 world) {
+  vec4 light = uLightMatrix * vec4(world, 1.0);
+  vec3 proj = light.xyz / light.w * 0.5 + 0.5;
+  if (proj.x < 0.002 || proj.x > 0.998 || proj.y < 0.002 || proj.y > 0.998
+      || proj.z > 0.999) {
+    return 1.0;
+  }
+  vec2 texel = 1.0 / vec2(textureSize(uShadow, 0));
+  float bias = 0.0016;
+  float sum = 0.0;
+  for (int y = -1; y <= 1; y += 1) {
+    for (int x = -1; x <= 1; x += 1) {
+      sum += texture(uShadow, vec3(proj.xy + vec2(x, y) * texel, proj.z - bias));
+    }
+  }
+  return sum * (1.0 / 9.0);
+}
+
+void main() {
+  // Fluid sprites hold one layer per animation frame; vAnim is the frame
+  // count (1 for a still texture). Vanilla advances fluid frames every
+  // two ticks, so the map cycles at ten frames per second.
+  float frame = vAnim > 1.5 ? mod(floor(uTime * 10.0), vAnim) : 0.0;
+  vec4 texel = texture(uAtlas, vec3(vUVL.xy, vUVL.z + frame));
+  if (texel.a < 0.35) discard;
+  float sun = mix(sunAt(vWorld), 1.0, vEmissive);
+  vec3 color = texel.rgb * vColor * (0.8 + 0.3 * sun);
+  float fog = smoothstep(uFogStart, uFogEnd, distance(vWorld, uCamera));
+  color = mix(color, uFogColor, fog * 0.85);
+  outColor = vec4(color, texel.a);
+}
+`;
+
+const MAP3D_SHADOW_VERTEX = `#version 300 es
+in vec3 aPos;
+in vec2 aUV;
+in float aLayer;
+uniform mat4 uLightMatrix;
+out vec3 vUVL;
+
+void main() {
+  vUVL = vec3(aUV, aLayer);
+  gl_Position = uLightMatrix * vec4(aPos, 1.0);
+}
+`;
+
+const MAP3D_SHADOW_FRAGMENT = `#version 300 es
+precision highp float;
+precision highp sampler2DArray;
+uniform sampler2DArray uAtlas;
+in vec3 vUVL;
 out vec4 outColor;
 
 void main() {
-  if (vTile < 0.5) discard;
-  vec4 texel = texture(uAtlas, vec3(vUV, vTile));
-  if (texel.a < 0.15) discard;
-  outColor = vec4(texel.rgb * vShade, 1.0);
+  if (texture(uAtlas, vUVL).a < 0.4) discard;
+  outColor = vec4(1.0);
+}
+`;
+
+const MAP3D_SKY_VERTEX = `#version 300 es
+out vec2 vUV;
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  vUV = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.9999, 1.0);
+}
+`;
+
+const MAP3D_SKY_FRAGMENT = `#version 300 es
+precision highp float;
+in vec2 vUV;
+out vec4 outColor;
+
+void main() {
+  vec3 top = vec3(0.32, 0.51, 0.82);
+  vec3 horizon = vec3(0.68, 0.79, 0.94);
+  float t = smoothstep(0.35, 1.0, vUV.y);
+  vec3 color = mix(horizon, top, t);
+  outColor = vec4(color, 1.0);
 }
 `;
 
@@ -499,15 +287,16 @@ function map3dCompile(gl, type, source) {
   return shader;
 }
 
-function map3dProgram(gl, gl2) {
-  const vertex = map3dCompile(gl, gl.VERTEX_SHADER,
-    gl2 ? MAP3D_VERTEX_SHADER_GL2 : MAP3D_VERTEX_SHADER);
-  const fragment = map3dCompile(gl, gl.FRAGMENT_SHADER,
-    gl2 ? MAP3D_FRAGMENT_SHADER_GL2 : MAP3D_FRAGMENT_SHADER);
+function map3dProgram(gl, vertexSource, fragmentSource, attributes) {
+  const vertex = map3dCompile(gl, gl.VERTEX_SHADER, vertexSource);
+  const fragment = map3dCompile(gl, gl.FRAGMENT_SHADER, fragmentSource);
   if (!vertex || !fragment) return null;
   const program = gl.createProgram();
   gl.attachShader(program, vertex);
   gl.attachShader(program, fragment);
+  if (attributes) {
+    attributes.forEach((name, index) => gl.bindAttribLocation(program, index, name));
+  }
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     console.error("map3d link:", gl.getProgramInfoLog(program));
@@ -516,376 +305,7 @@ function map3dProgram(gl, gl2) {
   return program;
 }
 
-function map3dTexture(gl, image) {
-  const texture = gl.createTexture();
-  const powerOfTwo = (value) => value > 0 && (value & (value - 1)) === 0;
-  gl.bindTexture(gl.TEXTURE_2D, texture);
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  // Mipmaps keep the block textures from turning into moire noise when the
-  // whole world is in view. They are only allowed on power-of-two images.
-  if (powerOfTwo(image.width) && powerOfTwo(image.height)) {
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER,
-                     gl.LINEAR_MIPMAP_LINEAR);
-    gl.generateMipmap(gl.TEXTURE_2D);
-  } else {
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  }
-  map3dAnisotropy(gl, gl.TEXTURE_2D);
-  return texture;
-}
-
-const MAP3D_ATLAS_TILE = 32;
-const MAP3D_ATLAS_COLS = 16;
-
-function map3dAnisotropy(gl, target) {
-  const ext = gl.getExtension("EXT_texture_filter_anisotropic")
-    || gl.getExtension("WEBKIT_EXT_texture_filter_anisotropic");
-  if (!ext) return;
-  try {
-    const max = gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT);
-    gl.texParameterf(target, ext.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, max));
-  } catch (err) {
-    /* optional nicety */
-  }
-}
-
-/* Slice the atlas into one texture layer per block, so a block texture can
-   repeat seamlessly on its own face without touching its neighbours. */
-function map3dArrayTexture(gl, image) {
-  const cols = MAP3D_ATLAS_COLS;
-  // The atlas is a square grid; derive the tile size from the image so an
-  // older atlas (16 px tiles) is handled exactly like a current one.
-  const tile = Math.round(image.width / cols);
-  const layers = cols * cols;
-  const canvas = document.createElement("canvas");
-  canvas.width = image.width;
-  canvas.height = image.height;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  ctx.drawImage(image, 0, 0);
-  const src = ctx.getImageData(0, 0, image.width, image.height).data;
-  const data = new Uint8Array(tile * tile * 4 * layers);
-  for (let layer = 0; layer < layers; layer += 1) {
-    const sx = (layer % cols) * tile;
-    const sy = Math.floor(layer / cols) * tile;
-    if (sy + tile > image.height) break;
-    for (let y = 0; y < tile; y += 1) {
-      const from = ((sy + y) * image.width + sx) * 4;
-      data.set(src.subarray(from, from + tile * 4),
-               (layer * tile + y) * tile * 4);
-    }
-  }
-  const texture = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-  gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, tile, tile, layers, 0,
-                gl.RGBA, gl.UNSIGNED_BYTE, data);
-  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER,
-                   gl.LINEAR_MIPMAP_LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
-  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
-  gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
-  map3dAnisotropy(gl, gl.TEXTURE_2D_ARRAY);
-  return texture;
-}
-
-function map3dCamera() {
-  const model = map3d.model;
-  const eye = map3d.pos;
-  const cp = Math.cos(map3d.pitch);
-  const forward = [
-    cp * Math.sin(map3d.yaw),
-    Math.sin(map3d.pitch),
-    cp * Math.cos(map3d.yaw),
-  ];
-  const center = [eye[0] + forward[0], eye[1] + forward[1], eye[2] + forward[2]];
-  const proj = new Float32Array(16);
-  const view = new Float32Array(16);
-  const viewProj = new Float32Array(16);
-  const aspect = map3d.canvas.width / Math.max(1, map3d.canvas.height);
-  // Far plane covers the whole map, so distant lowres terrain is not clipped.
-  const span = Math.max(map3d.fullWidth || 0, map3d.fullDepth || 0,
-                        model ? model.width : 0, model ? model.depth : 0);
-  const far = Math.max(2000, span * 2.2);
-  m4Perspective(proj, Math.PI / 3.0, aspect, 0.15, far);
-  m4LookAt(view, eye, center, [0, 1, 0]);
-  m4Multiply(viewProj, proj, view);
-  return viewProj;
-}
-
-function map3dDraw() {
-  const gl = map3d.gl;
-  if (!map3d.ready || !gl || !map3d.program) return;
-
-  const canvas = map3d.canvas;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const width = Math.max(1, Math.round(canvas.clientWidth * dpr));
-  const height = Math.max(1, Math.round(canvas.clientHeight * dpr));
-  if (canvas.width !== width || canvas.height !== height) {
-    canvas.width = width;
-    canvas.height = height;
-  }
-  gl.viewport(0, 0, width, height);
-
-  gl.clearColor(0.055, 0.086, 0.13, 1.0);
-  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  gl.enable(gl.DEPTH_TEST);
-  gl.disable(gl.CULL_FACE);
-  gl.disable(gl.BLEND);
-
-  const program = map3d.program;
-  const loc = map3d.location;
-  gl.useProgram(program);
-  gl.uniformMatrix4fv(loc.viewProj, false, map3dCamera());
-  gl.activeTexture(gl.TEXTURE0);
-  if (map3d.gl2) {
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, map3d.buffers.atlas);
-  } else {
-    gl.uniform1f(loc.tiles, MAP3D_ATLAS_COLS);
-    gl.bindTexture(gl.TEXTURE_2D, map3d.buffers.atlas);
-  }
-  gl.uniform1i(loc.atlas, 0);
-
-  gl.bindBuffer(gl.ARRAY_BUFFER, map3d.buffers.vertices);
-  const stride = 7 * 4;
-  gl.enableVertexAttribArray(loc.pos);
-  gl.vertexAttribPointer(loc.pos, 3, gl.FLOAT, false, stride, 0);
-  gl.enableVertexAttribArray(loc.uv);
-  gl.vertexAttribPointer(loc.uv, 2, gl.FLOAT, false, stride, 3 * 4);
-  gl.enableVertexAttribArray(loc.tile);
-  gl.vertexAttribPointer(loc.tile, 1, gl.FLOAT, false, stride, 5 * 4);
-  gl.enableVertexAttribArray(loc.shade);
-  gl.vertexAttribPointer(loc.shade, 1, gl.FLOAT, false, stride, 6 * 4);
-
-  gl.drawArrays(gl.TRIANGLES, 0, map3d.vertexCount);
-  map3d.needsDraw = false;
-}
-
-function map3dLoop() {
-  if (map3d.disposed) return;
-  map3dUpdateMovement();
-  if (map3d.needsDraw) map3dDraw();
-  map3d.frame = requestAnimationFrame(map3dLoop);
-}
-
-/* ------------------------------------------------------------------ load */
-
-async function map3dLoad(data) {
-  map3dDispose();
-  if (!data.heightUrl || !data.blockUrl || !data.atlasUrl) return false;
-
-  const stage = $("#map-stage");
-  if (!stage) return false;
-
-  const canvas = document.createElement("canvas");
-  canvas.className = "map-canvas-3d";
-  stage.appendChild(canvas);
-  map3d.canvas = canvas;
-
-  const gl = canvas.getContext("webgl2", { antialias: true, alpha: false })
-    || canvas.getContext("webgl", { antialias: true, alpha: false });
-  if (!gl) {
-    canvas.remove();
-    map3d.canvas = null;
-    console.error("map3d: WebGL is not available");
-    return false;
-  }
-  map3d.gl = gl;
-  map3d.gl2 = typeof gl.createVertexArray === "function";
-
-  const program = map3dProgram(gl, map3d.gl2);
-  if (!program) {
-    canvas.remove();
-    return false;
-  }
-  map3d.program = program;
-  map3d.location = {
-    pos: gl.getAttribLocation(program, "aPos"),
-    uv: gl.getAttribLocation(program, "aUV"),
-    tile: gl.getAttribLocation(program, "aTile"),
-    shade: gl.getAttribLocation(program, "aShade"),
-    viewProj: gl.getUniformLocation(program, "uViewProj"),
-    atlas: gl.getUniformLocation(program, "uAtlas"),
-    tiles: gl.getUniformLocation(program, "uTiles"),
-  };
-
-  let heights;
-  let blocks;
-  let atlas;
-  try {
-    const [heightData, blockData, atlasBlob] = await Promise.all([
-      map3dFetchImage(data.heightUrl),
-      map3dFetchImage(data.blockUrl),
-      fetch(data.atlasUrl, { cache: "force-cache" }).then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.blob();
-      }),
-    ]);
-    heights = heightData;
-    blocks = blockData;
-    atlas = await createImageBitmap(atlasBlob);
-  } catch (err) {
-    console.error("map3d: could not read the map files", err);
-    if (map3d.canvas === canvas) map3dDispose();
-    return false;
-  }
-
-  const model = map3dBuildGeometry(heights, blocks, data);
-  if (!model.vertexCount) {
-    map3dDispose();
-    return false;
-  }
-  model.atlasBitmap = atlas;
-
-  const vertices = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, vertices);
-  gl.bufferData(gl.ARRAY_BUFFER, model.data, gl.STATIC_DRAW);
-
-  map3d.model = model;
-  map3d.buffers = {
-    vertices,
-    atlas: map3d.gl2
-      ? map3dArrayTexture(gl, atlas)
-      : map3dTexture(gl, atlas),
-  };
-  map3d.vertexCount = model.vertexCount;
-  if (isVoxel) {
-    const span = Math.max(map3d.fullWidth || 0, map3d.fullDepth || 0, 256);
-    map3d.pos = [
-      map3d.localCenter[0],
-      (map3d.startY || 70) + 30,
-      map3d.localCenter[1] + Math.min(160, span * 0.18),
-    ];
-    map3d.target = map3d.pos.slice();
-    map3d.speed = 48;
-  } else {
-    map3d.dist = Math.max(model.width, model.depth) * 1.35;
-    map3d.target = [
-      model.width / 2,
-      model.seaLevel,
-      model.depth / 2,
-    ];
-    map3d.pos = [
-      map3d.target[0],
-      map3d.target[1] + map3d.dist * 0.5,
-      map3d.target[2] + map3d.dist,
-    ];
-  }
-  map3d.pitch = -0.45;
-  map3d.yaw = Math.PI;
-  map3d.ready = true;
-  map3d.disposed = false;
-  map3d.needsDraw = true;
-  map3dCoords();
-  map3dBind();
-  if (!map3d.frame) map3d.frame = requestAnimationFrame(map3dLoop);
-  return true;
-}
-
-/* --------------------------------------------------------------- controls */
-
-function map3dClampDistance(value) {
-  const model = map3d.model;
-  const span = Math.max(model.width, model.depth);
-  return Math.min(span * 3.2, Math.max(model.cell * 2.5, value));
-}
-
-function map3dResetCamera() {
-  const model = map3d.model;
-  if (!model) return;
-  const cx = map3d.localCenter ? map3d.localCenter[0] : model.width / 2;
-  const cz = map3d.localCenter ? map3d.localCenter[1] : model.depth / 2;
-  const span = Math.max(map3d.fullWidth || model.width, map3d.fullDepth || model.depth, 256);
-  map3d.yaw = Math.PI;
-  map3d.pitch = -0.45;
-  map3d.pos = [cx, (map3d.startY || 70) + 30, cz + Math.min(160, span * 0.18)];
-  map3d.target = map3d.pos.slice();
-  map3d.speed = 48;
-  map3d.needsDraw = true;
-  map3dCoords();
-}
-
-function map3dCoords() {
-  const el = $("#map-coords");
-  if (!el || !map3d.model) return;
-  const x = Math.round(map3d.model.origin[0] + map3d.pos[0]);
-  const z = Math.round(map3d.model.origin[1] + map3d.pos[2]);
-  const y = Math.round(map3d.pos[1]);
-  el.textContent = `X ${x} · Y ${y} · Z ${z}`;
-}
-
-function map3dBind() {
-  const canvas = map3d.canvas;
-  if (!canvas) return;
-  const stage = $("#map-stage");
-
-  // Wheel adjusts fly speed instead of a camera distance.
-  canvas.addEventListener("wheel", (event) => {
-    if (!map3d.ready) return;
-    event.preventDefault();
-    map3d.speed = Math.min(1200, Math.max(4, map3d.speed * Math.exp(-event.deltaY * 0.0012)));
-    map3d.needsDraw = true;
-  }, { passive: false });
-
-  canvas.addEventListener("contextmenu", (event) => event.preventDefault());
-
-  // Click to capture the mouse: then moving the mouse looks around freely,
-  // like spectator mode. Escape releases it.
-  const look = (dx, dy) => {
-    map3d.yaw -= dx * 0.0028;
-    map3d.pitch = Math.max(-1.55, Math.min(1.55, map3d.pitch - dy * 0.0028));
-    map3d.needsDraw = true;
-  };
-
-  canvas.addEventListener("pointerdown", (event) => {
-    if (!map3d.ready) return;
-    event.preventDefault();
-    if (canvas.requestPointerLock && !map3d.locked) {
-      canvas.requestPointerLock();
-    }
-    canvas.setPointerCapture(event.pointerId);
-    map3d.pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
-  });
-
-  document.addEventListener("pointerlockchange", () => {
-    map3d.locked = document.pointerLockElement === canvas;
-    canvas.classList.toggle("is-locked", !!map3d.locked);
-  });
-
-  canvas.addEventListener("pointermove", (event) => {
-    if (!map3d.ready) return;
-    if (map3d.locked) {
-      look(event.movementX || 0, event.movementY || 0);
-      return;
-    }
-    const pointer = map3d.pointer;
-    if (!pointer || pointer.id !== event.pointerId) return;
-    // Fallback when pointer lock is unavailable: drag to look around.
-    look(event.clientX - pointer.x, event.clientY - pointer.y);
-    pointer.x = event.clientX;
-    pointer.y = event.clientY;
-  });
-
-  const release = (event) => {
-    if (!map3d.pointer || map3d.pointer.id !== event.pointerId) return;
-    map3d.pointer = null;
-  };
-  canvas.addEventListener("pointerup", release);
-  canvas.addEventListener("pointercancel", release);
-
-  if (!map3d.resizeBound) {
-    map3d.resizeBound = true;
-    window.addEventListener("resize", () => {
-      if (map3d.ready) map3d.needsDraw = true;
-    });
-  }
-}
-
-/* --------------------------------------------------------- small mat4 kit */
+/* ------------------------------------------------------------------ maths */
 
 function m4Perspective(out, fovy, aspect, near, far) {
   const f = 1 / Math.tan(fovy / 2);
@@ -937,4 +357,820 @@ function m4Multiply(out, a, b) {
     }
   }
   return out;
+}
+
+function m4Ortho(out, left, right, bottom, top, near, far) {
+  out.fill(0);
+  out[0] = 2 / (right - left);
+  out[5] = 2 / (top - bottom);
+  out[10] = -2 / (far - near);
+  out[12] = -(right + left) / (right - left);
+  out[13] = -(top + bottom) / (top - bottom);
+  out[14] = -(far + near) / (far - near);
+  out[15] = 1;
+  return out;
+}
+
+/* Six clipped-space planes of one view-projection matrix, for tile culling. */
+function map3dFrustum(m) {
+  const rows = [
+    [m[0], m[4], m[8], m[12]],
+    [m[1], m[5], m[9], m[13]],
+    [m[2], m[6], m[10], m[14]],
+    [m[3], m[7], m[11], m[15]],
+  ];
+  const planes = [];
+  const add = (sign, row) => {
+    const plane = [
+      rows[3][0] + sign * rows[row][0],
+      rows[3][1] + sign * rows[row][1],
+      rows[3][2] + sign * rows[row][2],
+      rows[3][3] + sign * rows[row][3],
+    ];
+    const length = Math.hypot(plane[0], plane[1], plane[2]) || 1;
+    planes.push([
+      plane[0] / length, plane[1] / length,
+      plane[2] / length, plane[3] / length,
+    ]);
+  };
+  add(1, 0);      // left
+  add(-1, 0);     // right
+  add(1, 1);      // bottom
+  add(-1, 1);     // top
+  add(1, 2);      // near
+  add(-1, 2);     // far
+  return planes;
+}
+
+function map3dVisible(planes, tile) {
+  const size = tile.size || [32, 128, 32];
+  const cx = tile.origin[0] + size[0] / 2;
+  const cy = tile.origin[1] + size[1] / 2;
+  const cz = tile.origin[2] + size[2] / 2;
+  const radius = 0.5 * Math.hypot(size[0], size[1], size[2]);
+  for (const plane of planes) {
+    if (plane[0] * cx + plane[1] * cy + plane[2] * cz + plane[3] < -radius) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* ---------------------------------------------------------------- loading */
+
+async function map3dLoad(data) {
+  map3dDispose();
+  if (!data || !data.ok) return false;
+  if (typeof data.tileSource !== "function" && typeof call !== "function") {
+    return false;
+  }
+  const stage = $("#map-stage");
+  if (!stage) return false;
+
+  map3d.slug = String(data.slug || "");
+  map3d.world = String(data.world || "");
+  map3d.tileSource = typeof data.tileSource === "function"
+    ? data.tileSource : null;
+  map3d.onStats = typeof data.onStats === "function" ? data.onStats : null;
+  map3d.tileSize = Number(data.tile) || 32;
+  map3d.surface = Number(data.surface) || 63;
+  map3d.seaLevel = Number(data.seaLevel) || 63;
+  map3d.yRange = Array.isArray(data.yRange)
+    ? data.yRange.map(Number) : [0, 128];
+  map3d.center = Array.isArray(data.center)
+    ? data.center.map(Number) : [0, map3d.surface, 0];
+  map3d.sun = Array.isArray(data.sun)
+    ? data.sun.map(Number) : [-0.45, 1.0, 0.35];
+
+  const canvas = document.createElement("canvas");
+  canvas.className = "map-canvas-3d";
+  stage.appendChild(canvas);
+  map3d.canvas = canvas;
+
+  const gl = canvas.getContext("webgl2", {
+    antialias: true, alpha: false, powerPreference: "high-performance",
+  });
+  if (!gl) {
+    canvas.remove();
+    map3d.canvas = null;
+    console.error("map3d: WebGL2 is not available");
+    return false;
+  }
+  map3d.gl = gl;
+
+  // Model faces are wound so their outside is clockwise in our corner order;
+  // declaring that lets the renderer cull duplicate back faces (the two sides
+  // of crossed plants, overlapping boxes of stairs) instead of z-fighting.
+  gl.frontFace(gl.CW);
+
+  const program = map3dProgram(gl, MAP3D_VERTEX, MAP3D_FRAGMENT,
+    ["aPos", "aUV", "aLayer", "aColor", "aEmissive", "aAnim"]);
+  const shadowProgram = map3dProgram(gl, MAP3D_SHADOW_VERTEX,
+    MAP3D_SHADOW_FRAGMENT, ["aPos", "aUV", "aLayer"]);
+  const skyProgram = map3dProgram(gl, MAP3D_SKY_VERTEX, MAP3D_SKY_FRAGMENT);
+  if (!program || !shadowProgram || !skyProgram) {
+    canvas.remove();
+    return false;
+  }
+  map3d.program = program;
+  map3d.shadowProgram = shadowProgram;
+  map3d.skyProgram = skyProgram;
+  map3d.location = {
+    viewProj: gl.getUniformLocation(program, "uViewProj"),
+    atlas: gl.getUniformLocation(program, "uAtlas"),
+    shadow: gl.getUniformLocation(program, "uShadow"),
+    lightMatrix: gl.getUniformLocation(program, "uLightMatrix"),
+    fogColor: gl.getUniformLocation(program, "uFogColor"),
+    fogStart: gl.getUniformLocation(program, "uFogStart"),
+    fogEnd: gl.getUniformLocation(program, "uFogEnd"),
+    camera: gl.getUniformLocation(program, "uCamera"),
+    time: gl.getUniformLocation(program, "uTime"),
+  };
+  map3d.slider = {
+    lightMatrix: gl.getUniformLocation(shadowProgram, "uLightMatrix"),
+    atlas: gl.getUniformLocation(shadowProgram, "uAtlas"),
+  };
+
+  const shadow = map3dShadowTexture(gl);
+  const shadowFramebuffer = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFramebuffer);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D,
+    shadow, 0);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    console.warn("map3d: shadow framebuffer is incomplete");
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  map3d.shadow = shadow;
+  map3d.shadowFramebuffer = shadowFramebuffer;
+
+  map3d.session += 1;
+  map3d.ready = true;
+  map3d.disposed = false;
+  map3d.needsDraw = true;
+  map3d.lastFrame = performance.now();
+  map3dResetCamera();
+  map3dBind();
+  map3dBindKeys();
+  map3dCoords();
+  if (!map3d.frame) map3d.frame = requestAnimationFrame(map3dLoop);
+
+  map3dUpdateTiles();
+  await map3dWarm(MAP3D_WARM_TILES);
+  if (!map3d.ready) return false;
+  map3d.needsDraw = true;
+  map3dCoords();
+  return true;
+}
+
+async function map3dFetchTileData(tx, tz) {
+  if (map3d.tileSource) return map3d.tileSource(tx, tz);
+  if (typeof call !== "function" || !map3d.slug) {
+    throw new Error("no tile source");
+  }
+  // A tile that cannot be built is retried when the ring moves; it must not
+  // pop an error toast over the map.
+  const fetcher = typeof callQuiet === "function" ? callQuiet : call;
+  return fetcher("world_tile", map3d.slug, map3d.world, tx, tz);
+}
+
+async function map3dFetchBuffer(url) {
+  const res = await fetch(url, { cache: "force-cache" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.arrayBuffer();
+}
+
+/* The nearest tile that is neither loaded nor already on its way. */
+function map3dNextTile() {
+  while (map3d.queue.length) {
+    const key = map3d.queue.shift();
+    if (map3d.tiles.has(key) || map3d.pending.has(key)
+      || map3d.failed.has(key)) {
+      continue;
+    }
+    return key;
+  }
+  return null;
+}
+
+function map3dUpdateTiles() {
+  if (!map3d.ready) return;
+  const tile = map3d.tileSize;
+  /* Stream around what the camera is looking at, not around the camera itself:
+     a diorama is usually viewed from a hill or from outside the build. */
+  const forward = map3dForward();
+  const drop = map3d.camera[1] - map3d.surface;
+  const reach = forward[1] < -0.02
+    ? Math.min(128, Math.max(16, drop / -forward[1]))
+    : 32;
+  const focusX = map3d.camera[0] + forward[0] * reach * 0.85;
+  const focusZ = map3d.camera[2] + forward[2] * reach * 0.85;
+  const cx = Math.floor(focusX / tile);
+  const cz = Math.floor(focusZ / tile);
+  if (map3d.tileCenter && map3d.tileCenter[0] === cx
+    && map3d.tileCenter[1] === cz) {
+    return;
+  }
+  map3d.tileCenter = [cx, cz];
+  map3d.failed.clear();
+  const wanted = [];
+  for (let dz = -MAP3D_LOAD_RADIUS; dz <= MAP3D_LOAD_RADIUS; dz += 1) {
+    for (let dx = -MAP3D_LOAD_RADIUS; dx <= MAP3D_LOAD_RADIUS; dx += 1) {
+      const key = `${cx + dx},${cz + dz}`;
+      if (map3d.tiles.has(key) || map3d.pending.has(key)) continue;
+      wanted.push({ key, d: dx * dx + dz * dz });
+    }
+  }
+  wanted.sort((a, b) => a.d - b.d);
+  map3d.queue = wanted.map((item) => item.key);
+  for (const [key, loaded] of map3d.tiles) {
+    const far = Math.max(Math.abs(loaded.tx - cx), Math.abs(loaded.tz - cz));
+    if (far > MAP3D_KEEP_RADIUS) {
+      map3dDisposeTile(loaded);
+      map3d.tiles.delete(key);
+    }
+  }
+  map3dPump();
+}
+
+function map3dPump() {
+  if (!map3d.ready) return;
+  while (map3d.inflight < MAP3D_MAX_INFLIGHT) {
+    const key = map3dNextTile();
+    if (!key) return;
+    const session = map3d.session;
+    map3d.pending.add(key);
+    map3d.inflight += 1;
+    map3dLoadTile(key, session).catch((err) => {
+      map3d.failed.add(key);
+      console.warn("map3d: tile failed", key, err);
+    }).finally(() => {
+      map3d.pending.delete(key);
+      map3d.inflight = Math.max(0, map3d.inflight - 1);
+      if (map3d.session !== session) return;
+      map3d.needsDraw = true;
+      map3dPump();
+    });
+  }
+}
+
+async function map3dWarm(count) {
+  const session = map3d.session;
+  for (let index = 0; index < count; index += 1) {
+    const key = map3dNextTile();
+    if (!key) return;
+    map3d.pending.add(key);
+    try {
+      await map3dLoadTile(key, session);
+    } catch (err) {
+      map3d.failed.add(key);
+      console.warn("map3d: tile failed", key, err);
+    } finally {
+      map3d.pending.delete(key);
+    }
+    if (!map3d.ready || map3d.session !== session) return;
+  }
+}
+
+async function map3dLoadTile(key, session) {
+  const [tx, tz] = key.split(",").map(Number);
+  const data = await map3dFetchTileData(tx, tz);
+  if (!map3d.ready || map3d.session !== session) return;
+  if (!data || !data.ok) {
+    throw new Error((data && data.error) || "tile error");
+  }
+  if (data.empty) {
+    map3d.tiles.set(key, { tx, tz, empty: true });
+    return;
+  }
+  const [mesh, trans, skirt, skirtTrans, atlas] = await Promise.all([
+    map3dFetchBuffer(data.meshUrl),
+    data.transUrl ? map3dFetchBuffer(data.transUrl) : null,
+    data.skirtUrl ? map3dFetchBuffer(data.skirtUrl) : null,
+    data.skirtTransUrl ? map3dFetchBuffer(data.skirtTransUrl) : null,
+    map3dFetchBuffer(data.atlasUrl),
+  ]);
+  if (!map3d.ready || map3d.session !== session) return;
+  map3dUploadTile(key, data, { mesh, trans, skirt, skirtTrans, atlas });
+  map3dReport();
+}
+
+function map3dVao(gl, buffer) {
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, MAP3D_BYTES, 0);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 2, gl.FLOAT, false, MAP3D_BYTES, 12);
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 1, gl.FLOAT, false, MAP3D_BYTES, 20);
+  gl.enableVertexAttribArray(3);
+  gl.vertexAttribPointer(3, 3, gl.FLOAT, false, MAP3D_BYTES, 24);
+  gl.enableVertexAttribArray(4);
+  gl.vertexAttribPointer(4, 1, gl.FLOAT, false, MAP3D_BYTES, 36);
+  gl.enableVertexAttribArray(5);
+  gl.vertexAttribPointer(5, 1, gl.FLOAT, false, MAP3D_BYTES, 40);
+  gl.bindVertexArray(null);
+  return vao;
+}
+
+function map3dPart(gl, buffer) {
+  if (!buffer || !buffer.byteLength) return null;
+  const id = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, id);
+  gl.bufferData(gl.ARRAY_BUFFER, buffer, gl.STATIC_DRAW);
+  return {
+    id,
+    vao: map3dVao(gl, id),
+    count: Math.floor(buffer.byteLength / MAP3D_BYTES),
+  };
+}
+
+function map3dUploadTile(key, data, buffers) {
+  const gl = map3d.gl;
+  const pixels = Number(data.tilePixels) || 32;
+  const layerBytes = pixels * pixels * 4;
+  const maxLayers = gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS) || 256;
+  const layers = Math.min(Number(data.layers) || 0, maxLayers,
+    Math.floor(buffers.atlas.byteLength / layerBytes));
+  if (!layers) return;
+  const atlasData = new Uint8Array(buffers.atlas, 0, layers * layerBytes);
+  const atlas = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, atlas);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, pixels, pixels, layers, 0,
+    gl.RGBA, gl.UNSIGNED_BYTE, atlasData);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER,
+    gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+  map3dAnisotropy(gl, gl.TEXTURE_2D_ARRAY);
+
+  const opaque = map3dPart(gl, buffers.mesh);
+  if (!opaque) {
+    gl.deleteTexture(atlas);
+    return;
+  }
+  const tile = {
+    tx: data.tile[0],
+    tz: data.tile[1],
+    empty: false,
+    origin: (data.origin || [0, 0, 0]).map(Number),
+    size: (data.size || [32, 128, 32]).map(Number),
+    atlas,
+    opaque,
+    trans: map3dPart(gl, buffers.trans),
+    skirt: map3dPart(gl, buffers.skirt),
+    skirtTrans: map3dPart(gl, buffers.skirtTrans),
+    skirtRanges: data.skirt || {},
+    skirtTransRanges: data.skirtTrans || {},
+    faces: Number(data.faces) || 0,
+    animated: Boolean(data.animated),
+  };
+  const previous = map3d.tiles.get(key);
+  if (previous) map3dDisposeTile(previous);
+  map3d.tiles.set(key, tile);
+  map3d.stats.tiles += 1;
+  map3d.stats.faces += tile.faces;
+  map3d.stats.blocks += tile.size[0] * tile.size[2];
+  map3d.needsDraw = true;
+}
+
+function map3dReport() {
+  if (!map3d.onStats) return;
+  const now = performance.now();
+  if (now - map3d.statsAt < 400) return;
+  map3d.statsAt = now;
+  try {
+    map3d.onStats({ ...map3d.stats, tile: map3d.tileSize });
+  } catch (err) {
+    /* a broken hint never stops the map */
+  }
+}
+
+function map3dAnisotropy(gl, target) {
+  const ext = gl.getExtension("EXT_texture_filter_anisotropic")
+    || gl.getExtension("WEBKIT_EXT_texture_filter_anisotropic");
+  if (!ext) return;
+  try {
+    const max = gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT);
+    gl.texParameterf(target, ext.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, max));
+  } catch (err) {
+    /* optional nicety */
+  }
+}
+
+function map3dShadowTexture(gl) {
+  const texture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, MAP3D_SHADOW_SIZE,
+    MAP3D_SHADOW_SIZE, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE,
+    gl.COMPARE_REF_TO_TEXTURE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+  return texture;
+}
+
+/* -------------------------------------------------------------- rendering */
+
+function map3dForward() {
+  const cp = Math.cos(map3d.pitch);
+  return [
+    cp * Math.sin(map3d.yaw),
+    Math.sin(map3d.pitch),
+    cp * Math.cos(map3d.yaw),
+  ];
+}
+
+function map3dLightMatrix() {
+  const sun = map3d.sun;
+  const length = Math.hypot(sun[0], sun[1], sun[2]) || 1;
+  const direction = [sun[0] / length, sun[1] / length, sun[2] / length];
+  const half = 128;
+  const depth = 320;
+  const focus = [
+    map3d.camera[0],
+    Math.min(map3d.surface + 30, Math.max(map3d.surface - 30,
+      map3d.camera[1])),
+    map3d.camera[2],
+  ];
+  const eye = [
+    focus[0] + direction[0] * depth,
+    focus[1] + direction[1] * depth,
+    focus[2] + direction[2] * depth,
+  ];
+  let up = [0, 1, 0];
+  if (Math.abs(direction[1]) > 0.98) up = [0, 0, 1];
+  const view = new Float32Array(16);
+  const proj = new Float32Array(16);
+  const out = new Float32Array(16);
+  m4LookAt(view, eye, focus, up);
+  m4Ortho(proj, -half, half, -half, half, 0.1, depth * 2.0);
+  m4Multiply(out, proj, view);
+  return out;
+}
+
+function map3dCamera() {
+  const eye = map3d.camera;
+  const forward = map3dForward();
+  const center = [
+    eye[0] + forward[0], eye[1] + forward[1], eye[2] + forward[2],
+  ];
+  const aspect = map3d.canvas.width / Math.max(1, map3d.canvas.height);
+  const proj = new Float32Array(16);
+  const view = new Float32Array(16);
+  const viewProj = new Float32Array(16);
+  m4Perspective(proj, MAP3D_FOV, aspect, 0.15, 2000);
+  m4LookAt(view, eye, center, [0, 1, 0]);
+  m4Multiply(viewProj, proj, view);
+  return viewProj;
+}
+
+function map3dResize() {
+  const canvas = map3d.canvas;
+  if (!canvas) return false;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const width = Math.max(1, Math.round(canvas.clientWidth * dpr));
+  const height = Math.max(1, Math.round(canvas.clientHeight * dpr));
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+    return true;
+  }
+  return false;
+}
+
+/* Is the tile's edge facing a direction that has no loaded neighbour yet?
+   Then the wall of that edge still has to be drawn. */
+function map3dNeedsSkirt(tile, side) {
+  const offset = MAP3D_SIDES[side];
+  const other = map3d.tiles.get(`${tile.tx + offset[0]},${tile.tz + offset[1]}`);
+  return !other || other.empty;
+}
+
+function map3dDrawPart(gl, part, ranges, tile, skirts) {
+  if (!part) return;
+  if (!skirts) {
+    gl.bindVertexArray(part.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, part.count);
+    return;
+  }
+  gl.bindVertexArray(part.vao);
+  for (const side of ["north", "south", "east", "west"]) {
+    if (!map3dNeedsSkirt(tile, side)) continue;
+    const range = ranges[side];
+    if (!range || !range[1]) continue;
+    gl.drawArrays(gl.TRIANGLES, range[0], range[1]);
+  }
+}
+
+function map3dDraw() {
+  const gl = map3d.gl;
+  if (!map3d.ready || !gl || !map3d.program) return;
+  const loc = map3d.location;
+  map3dResize();
+  const viewProj = map3dCamera();
+  const lightMatrix = map3dLightMatrix();
+  const planes = map3dFrustum(viewProj);
+  const visible = [];
+  for (const tile of map3d.tiles.values()) {
+    if (tile.empty || !tile.opaque) continue;
+    if (!map3dVisible(planes, tile)) continue;
+    visible.push(tile);
+  }
+
+  /* Shadow pass: opaque geometry only, alpha-tested so leaves cast holes. */
+  gl.bindFramebuffer(gl.FRAMEBUFFER, map3d.shadowFramebuffer);
+  gl.viewport(0, 0, MAP3D_SHADOW_SIZE, MAP3D_SHADOW_SIZE);
+  gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.disable(gl.BLEND);
+  gl.enable(gl.CULL_FACE);
+  gl.cullFace(gl.BACK);
+  gl.useProgram(map3d.shadowProgram);
+  gl.uniformMatrix4fv(map3d.slider.lightMatrix, false, lightMatrix);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.uniform1i(map3d.slider.atlas, 0);
+  for (const tile of visible) {
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, tile.atlas);
+    map3dDrawPart(gl, tile.opaque, tile.skirtRanges, tile, false);
+    map3dDrawPart(gl, tile.skirt, tile.skirtRanges, tile, true);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+  gl.viewport(0, 0, map3d.canvas.width, map3d.canvas.height);
+  /* Below the sea the view turns into a blue-green haze, like the game's
+     water fog; above it the horizon fades into a light blue distance. */
+  const underwater = map3d.camera[1] < map3d.seaLevel - 0.25;
+  if (underwater) {
+    gl.clearColor(0.16, 0.34, 0.52, 1.0);
+  } else {
+    gl.clearColor(0.42, 0.58, 0.8, 1.0);
+  }
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+  /* Sky gradient. */
+  if (!underwater) {
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.depthMask(false);
+    gl.useProgram(map3d.skyProgram);
+    gl.bindVertexArray(null);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.depthMask(true);
+    gl.enable(gl.DEPTH_TEST);
+  }
+
+  gl.useProgram(map3d.program);
+  gl.uniformMatrix4fv(loc.viewProj, false, viewProj);
+  gl.uniformMatrix4fv(loc.lightMatrix, false, lightMatrix);
+  gl.uniform1f(loc.time, performance.now() * 0.001);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.uniform1i(loc.atlas, 0);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, map3d.shadow);
+  gl.uniform1i(loc.shadow, 1);
+  if (underwater) {
+    gl.uniform3f(loc.fogColor, 0.11, 0.30, 0.47);
+    gl.uniform1f(loc.fogStart, 8);
+    gl.uniform1f(loc.fogEnd, 72);
+  } else {
+    gl.uniform3f(loc.fogColor, 0.62, 0.74, 0.9);
+    gl.uniform1f(loc.fogStart, 220);
+    gl.uniform1f(loc.fogEnd, 760);
+  }
+  gl.uniform3f(loc.camera, map3d.camera[0], map3d.camera[1], map3d.camera[2]);
+  gl.enable(gl.CULL_FACE);
+  gl.cullFace(gl.BACK);
+  gl.disable(gl.BLEND);
+
+  for (const tile of visible) {
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, tile.atlas);
+    map3dDrawPart(gl, tile.opaque, tile.skirtRanges, tile, false);
+    map3dDrawPart(gl, tile.skirt, tile.skirtRanges, tile, true);
+  }
+
+  /* Water, ice and glass, blended and without depth writes. */
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.depthMask(false);
+  for (const tile of visible) {
+    if (!tile.trans && !tile.skirtTrans) continue;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, tile.atlas);
+    map3dDrawPart(gl, tile.trans, null, tile, false);
+    map3dDrawPart(gl, tile.skirtTrans, tile.skirtTransRanges, tile, true);
+  }
+  gl.depthMask(true);
+  gl.disable(gl.BLEND);
+  gl.bindVertexArray(null);
+  map3d.needsDraw = false;
+}
+
+/* --------------------------------------------------------------- movement */
+
+function map3dUpdateMovement() {
+  if (!map3d.ready || map3d.disposed) return;
+  const now = performance.now();
+  let dt = (now - map3d.lastFrame) / 1000;
+  map3d.lastFrame = now;
+  if (!Number.isFinite(dt)) return;
+  dt = Math.min(dt, 0.1);
+  const keys = map3d.keys;
+  if (!keys.size) return;
+
+  const forward = map3dForward();
+  const flat = Math.hypot(forward[0], forward[2]) || 1;
+  const fx = forward[0] / flat;
+  const fz = forward[2] / flat;
+  const rx = -fz;
+  const rz = fx;
+  let moveX = 0;
+  let moveZ = 0;
+  if (keys.has("w") || keys.has("ц") || keys.has("arrowup")) {
+    moveX += fx; moveZ += fz;
+  }
+  if (keys.has("s") || keys.has("ы") || keys.has("arrowdown")) {
+    moveX -= fx; moveZ -= fz;
+  }
+  if (keys.has("d") || keys.has("в") || keys.has("arrowright")) {
+    moveX += rx; moveZ += rz;
+  }
+  if (keys.has("a") || keys.has("ф") || keys.has("arrowleft")) {
+    moveX -= rx; moveZ -= rz;
+  }
+  let vertical = 0;
+  if (keys.has(" ")) vertical += 1;
+  if (keys.has("shift") || keys.has("control")) vertical -= 1;
+  if (!moveX && !moveZ && !vertical) return;
+
+  const length = Math.hypot(moveX, moveZ);
+  if (length > 1) {
+    moveX /= length;
+    moveZ /= length;
+  }
+  const boost = keys.has("control") ? 2.4 : 1;
+  const step = map3d.speed * boost * dt;
+  const camera = map3d.camera;
+  camera[0] += moveX * step;
+  camera[1] = Math.max(-100, Math.min(420, camera[1] + vertical * step));
+  camera[2] += moveZ * step;
+  map3d.needsDraw = true;
+  map3dUpdateTiles();
+  map3dCoords();
+}
+
+function map3dAnimated() {
+  for (const tile of map3d.tiles.values()) {
+    if (tile.animated) return true;
+  }
+  return false;
+}
+
+function map3dLoop() {
+  if (map3d.disposed) return;
+  map3dUpdateMovement();
+  map3dUpdateTiles();
+  map3dPump();
+  if (map3d.needsDraw) {
+    map3dDraw();
+  } else if (map3dAnimated()) {
+    // Fluid sprites advance ten times a second; redrawing between those
+    // steps would only burn the GPU on an unchanged picture.
+    const step = Math.floor(performance.now() / 100);
+    if (step !== map3d.animStep) {
+      map3d.animStep = step;
+      map3dDraw();
+    }
+  }
+  map3d.frame = requestAnimationFrame(map3dLoop);
+}
+
+/* --------------------------------------------------------------- controls */
+
+function map3dResetCamera() {
+  const center = map3d.center;
+  map3d.camera = [
+    center[0],
+    Math.max(center[1] + 26, map3d.surface + 26),
+    center[2] + 84,
+  ];
+  map3d.yaw = Math.PI;
+  map3d.pitch = -0.30;
+  map3d.speed = 36;
+  map3d.tileCenter = null;
+  map3d.needsDraw = true;
+  if (map3d.ready) map3dUpdateTiles();
+  map3dCoords();
+}
+
+function map3dCoords() {
+  const el = $("#map-coords");
+  if (!el || !map3d.ready) return;
+  const x = Math.round(map3d.camera[0]);
+  const z = Math.round(map3d.camera[2]);
+  const y = Math.round(map3d.camera[1]);
+  const speed = Math.round(map3d.speed);
+  el.textContent = `X ${x} · Y ${y} · Z ${z} · ${speed} b/s`;
+}
+
+function map3dBindKeys() {
+  if (map3d.keysBound) return;
+  map3d.keysBound = true;
+  window.addEventListener("keydown", (event) => {
+    if (!map3d.ready) return;
+    const key = String(event.key || "").toLowerCase();
+    if (["w", "a", "s", "d", " ", "shift", "control",
+      "arrowup", "arrowdown", "arrowleft", "arrowright",
+      "ц", "ф", "ы", "в"].includes(key)) {
+      map3d.keys.add(key);
+      if (key === " ") event.preventDefault();
+      map3d.needsDraw = true;
+    }
+  });
+  window.addEventListener("keyup", (event) => {
+    map3d.keys.delete(String(event.key || "").toLowerCase());
+  });
+  window.addEventListener("blur", () => map3d.keys.clear());
+}
+
+function map3dBind() {
+  const canvas = map3d.canvas;
+  if (!canvas) return;
+
+  canvas.addEventListener("wheel", (event) => {
+    if (!map3d.ready) return;
+    event.preventDefault();
+    map3d.speed = Math.min(2000,
+      Math.max(2, map3d.speed * Math.exp(-event.deltaY * 0.0012)));
+    map3dCoords();
+  }, { passive: false });
+
+  canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+
+  const look = (dx, dy) => {
+    map3d.yaw -= dx * 0.0026;
+    map3d.pitch = Math.max(-1.54, Math.min(1.54, map3d.pitch - dy * 0.0026));
+    map3d.needsDraw = true;
+  };
+
+  canvas.addEventListener("pointerdown", (event) => {
+    if (!map3d.ready) return;
+    event.preventDefault();
+    if (canvas.requestPointerLock) {
+      try {
+        const pending = canvas.requestPointerLock();
+        if (pending && typeof pending.catch === "function") pending.catch(() => {});
+      } catch (err) { /* optional */ }
+    }
+    try {
+      canvas.setPointerCapture(event.pointerId);
+    } catch (err) {
+      // The pointer can be gone already (a quick click after pointer lock);
+      // capture is a convenience, not a requirement for looking around.
+    }
+    map3d.dragging = true;
+    map3d.pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  });
+
+  document.addEventListener("pointerlockchange", () => {
+    map3d.locked = document.pointerLockElement === canvas;
+    canvas.classList.toggle("is-locked", !!map3d.locked);
+  });
+
+  canvas.addEventListener("pointermove", (event) => {
+    if (!map3d.ready) return;
+    if (map3d.locked) {
+      look(event.movementX || 0, event.movementY || 0);
+      return;
+    }
+    const pointer = map3d.pointer;
+    if (!pointer || pointer.id !== event.pointerId) return;
+    look(event.clientX - pointer.x, event.clientY - pointer.y);
+    pointer.x = event.clientX;
+    pointer.y = event.clientY;
+  });
+
+  const release = (event) => {
+    map3d.dragging = false;
+    if (!map3d.pointer || map3d.pointer.id !== event.pointerId) return;
+    map3d.pointer = null;
+  };
+  canvas.addEventListener("pointerup", release);
+  canvas.addEventListener("pointercancel", release);
+
+  if (!map3d.resizeBound) {
+    map3d.resizeBound = true;
+    window.addEventListener("resize", () => {
+      if (map3d.ready) map3d.needsDraw = true;
+    });
+  }
 }

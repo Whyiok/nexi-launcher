@@ -87,6 +87,8 @@ class ProfilesApi:
         banner = profile_banner_path(
             instance["_root"], instance.get("banner"))
         account = self._account_by_id(instance.get("account", ""))
+        optimize_state = instance.get("optimize")
+        optimize_state = optimize_state if isinstance(optimize_state, dict) else {}
         shared = instance.get("shared")
         shared = shared if isinstance(shared, dict) else {}
         link = ({key: shared.get(key) for key in (
@@ -115,6 +117,12 @@ class ProfilesApi:
             # Game options written into options.txt before each launch.
             "defaults": normalize_defaults(instance.get("game_defaults")),
             "defaults_set": isinstance(instance.get("game_defaults"), dict),
+            # What the launcher changed when this build was optimized, so the
+            # settings card can offer "Turn off optimization".
+            "optimize": {
+                "applied": bool(optimize_state.get("applied_at")),
+                "mods": len(optimize_state.get("mods") or []),
+            },
             # Epoch seconds of the last launch (0 when never started), so the
             # Home screen can show the most recent build first.
             "last_played": float(instance.get("last_played") or 0),
@@ -505,6 +513,7 @@ class ProfilesApi:
             "mods": instance_mods_dir(root),
             "resourcepacks": game / "resourcepacks",
             "shaderpacks": game / "shaderpacks",
+            "datapacks": game / "datapacks",
             "worlds": game / "saves",
             "screenshots": game / "screenshots",
             "logs": game / "logs",

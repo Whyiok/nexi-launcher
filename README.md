@@ -310,7 +310,8 @@ and the Microsoft Edge WebView2 Runtime are required (Windows 11 includes it).
 - **Automatic Java**: the Mojang runtime matching the selected version is
   reused or downloaded on demand.
 - **Profile tools**: duplicate, automatic and manual world backups, file
-  verification, custom icon, JVM arguments, mod compatibility/conflict checks,
+  verification, custom icon and banner (a new profile starts with the artwork
+  of its Minecraft version), JVM arguments, mod compatibility/conflict checks,
   a live Minecraft log viewer (`logs/latest.log` of the selected profile),
   worlds and screenshots panes, Play / Stop / Restart. The screenshots pane
   shows live thumbnails, refreshes itself while it is open, previews a
@@ -407,6 +408,7 @@ nexi/
   versions.py             version JSON, classpath and launch arguments
   java_runtime.py         Mojang Java runtime download and Java discovery
   instances.py            isolated profiles: files, mods, packs, icons
+  banners.py              version artwork used as the default profile banner
   loaders.py              Fabric / Forge / NeoForge builds and installers
   vanilla.py              vanilla install and file verification
   modpacks.py             `.zip` / `.mrpack` import helpers

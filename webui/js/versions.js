@@ -509,7 +509,7 @@ async function restoreVersion(snapshotId) {
     // The files on disk changed; drop the cached contents so every pane
     // re-reads the restored mods and configs.
     detail.contents = null;
-    if (typeof loadProfileContents === "function") loadProfileContents(true);
+    if (typeof loadProfileContents === "function") loadProfileContents(true, true);
   }
   applyVcsResult(result, "Version restored.");
 }

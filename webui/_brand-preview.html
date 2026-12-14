@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>NEXI LAUNCHER — Clash Display vs Unbounded</title>
+<style>
+  @font-face {
+    font-family: "Unbounded";
+    font-style: normal;
+    font-weight: 200 900;
+    src: url("fonts/unbounded-latin.woff2") format("woff2");
+  }
+  @font-face {
+    font-family: "Clash Display";
+    font-style: normal;
+    font-weight: 600;
+    src: url("fonts/clash-display-600.woff2") format("woff2");
+  }
+  :root {
+    --bg: #0a0a0a;
+    --surface: #141414;
+    --surface-2: #1c1c1c;
+    --line: #2a2a2a;
+    --fg: #f3f3f3;
+    --dim: #9a9a9a;
+    --faint: #6c6c6c;
+    --accent: #6ee7b7;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    padding: 28px;
+    background:
+      radial-gradient(800px 420px at 20% -10%, rgba(110, 231, 183, .12), transparent 70%),
+      var(--bg);
+    color: var(--fg);
+    font-family: "Segoe UI", system-ui, sans-serif;
+  }
+  h1 {
+    margin: 0 0 4px;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: .02em;
+  }
+  .lead { margin: 0 0 24px; color: var(--faint); font-size: 12px; }
+  .compare {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+    max-width: 1100px;
+  }
+  .panel {
+    padding: 18px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--surface);
+  }
+  .panel h2 {
+    margin: 0 0 16px;
+    color: var(--dim);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+  }
+  .label {
+    margin: 18px 0 8px;
+    color: var(--faint);
+    font-size: 10.5px;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+  }
+  .label:first-of-type { margin-top: 0; }
+
+  .brand-lockup {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .brand-icon { width: 32px; height: 32px; object-fit: contain; }
+  .brand {
+    display: flex;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 5px;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .brand-main {
+    font-family: "Clash Display", sans-serif;
+    font-weight: 600;
+    font-size: 17px;
+    line-height: 1;
+    letter-spacing: -.01em;
+  }
+  .brand-sub {
+    font-family: "Clash Display", sans-serif;
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1;
+    color: var(--accent);
+    letter-spacing: -.01em;
+    text-transform: uppercase;
+  }
+  .unbounded .brand-main,
+  .unbounded .brand-sub,
+  .unbounded .boot-name,
+  .unbounded .boot-sub,
+  .unbounded .welcome-name,
+  .unbounded .welcome-sub {
+    font-family: "Unbounded", sans-serif;
+  }
+  .unbounded .brand-main { font-weight: 600; letter-spacing: -.02em; }
+  .unbounded .brand-sub { font-weight: 600; letter-spacing: -.02em; }
+
+  .topbar-mock {
+    display: flex;
+    align-items: center;
+    height: 64px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--line);
+    border-radius: 12px 12px 0 0;
+    background: var(--surface-2);
+  }
+
+  .boot-mock {
+    display: grid;
+    place-items: center;
+    min-height: 170px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background:
+      radial-gradient(320px 180px at 50% 0%, rgba(110, 231, 183, .10), transparent 70%),
+      var(--bg);
+  }
+  .boot-inner { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  .boot-logo { width: 58px; height: 58px; object-fit: contain; }
+  .boot-brand { display: flex; align-items: baseline; gap: 6px; line-height: 1; }
+  .boot-name {
+    font-family: "Clash Display", sans-serif;
+    font-weight: 600;
+    font-size: 26px;
+    line-height: 1;
+  }
+  .boot-sub {
+    font-family: "Clash Display", sans-serif;
+    font-weight: 600;
+    font-size: 26px;
+    line-height: 1;
+    color: var(--accent);
+    text-transform: uppercase;
+  }
+  .boot-bar {
+    width: 110px;
+    height: 3px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .08);
+  }
+  .boot-bar span {
+    display: block;
+    width: 42%;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent);
+    transform: translateX(30%);
+  }
+
+  .welcome-mock {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface-2);
+  }
+  .welcome-brand { display: flex; align-items: baseline; gap: 6px; line-height: 1.2; }
+  .welcome-name {
+    font-family: "Clash Display", sans-serif;
+    font-weight: 600;
+    font-size: 16px;
+    line-height: 1;
+  }
+  .welcome-sub {
+    font-family: "Clash Display", sans-serif;
+    font-weight: 600;
+    font-size: 16px;
+    line-height: 1;
+    color: var(--accent);
+    text-transform: uppercase;
+  }
+  .welcome-skip {
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    color: var(--dim);
+    font-size: 11px;
+  }
+
+  .note {
+    margin: 8px 0 0;
+    color: var(--faint);
+    font-size: 10.5px;
+    line-height: 1.45;
+  }
+</style>
+</head>
+<body>
+  <h1>NEXI LAUNCHER — подпись бренда</h1>
+  <p class="lead">Одинаковые размеры (17 / 26 / 16 px), один акцентный цвет. Слева текущий Clash Display, справа Unbounded.</p>
+
+  <div class="compare">
+    <section class="panel">
+      <h2>Сейчас — Clash Display</h2>
+
+      <p class="label">Шапка · 17 px</p>
+      <div class="topbar-mock">
+        <div class="brand-lockup">
+          <img class="brand-icon" src="star_icon.svg" alt="">
+          <div class="brand">
+            <span class="brand-main">NEXI</span>
+            <span class="brand-sub">launcher</span>
+          </div>
+        </div>
+      </div>
+
+      <p class="label">Загрузка · 26 px</p>
+      <div class="boot-mock">
+        <div class="boot-inner">
+          <img class="boot-logo" src="star_icon.svg" alt="">
+          <div class="boot-brand">
+            <span class="boot-name">NEXI</span>
+            <span class="boot-sub">launcher</span>
+          </div>
+          <div class="boot-bar"><span></span></div>
+        </div>
+      </div>
+
+      <p class="label">Приветствие · 16 px</p>
+      <div class="welcome-mock">
+        <div class="welcome-brand">
+          <span class="welcome-name">NEXI</span>
+          <span class="welcome-sub">launcher setup</span>
+        </div>
+        <span class="welcome-skip">Skip setup</span>
+      </div>
+      <p class="note">Узкий геометричный гротеск. «LAUNCHER» читается как подпись, длина строки компактная.</p>
+    </section>
+
+    <section class="panel unbounded">
+      <h2>Вариант — Unbounded</h2>
+
+      <p class="label">Шапка · 17 px</p>
+      <div class="topbar-mock">
+        <div class="brand-lockup">
+          <img class="brand-icon" src="star_icon.svg" alt="">
+          <div class="brand">
+            <span class="brand-main">NEXI</span>
+            <span class="brand-sub">launcher</span>
+          </div>
+        </div>
+      </div>
+
+      <p class="label">Загрузка · 26 px</p>
+      <div class="boot-mock">
+        <div class="boot-inner">
+          <img class="boot-logo" src="star_icon.svg" alt="">
+          <div class="boot-brand">
+            <span class="boot-name">NEXI</span>
+            <span class="boot-sub">launcher</span>
+          </div>
+          <div class="boot-bar"><span></span></div>
+        </div>
+      </div>
+
+      <p class="label">Приветствие · 16 px</p>
+      <div class="welcome-mock">
+        <div class="welcome-brand">
+          <span class="welcome-name">NEXI</span>
+          <span class="welcome-sub">launcher setup</span>
+        </div>
+        <span class="welcome-skip">Skip setup</span>
+      </div>
+      <p class="note">Шире и заметно крупнее по оптическому объёму: строка становится длиннее, «LAUNCHER» звучит громче и сильнее спорит с «NEXI».</p>
+    </section>
+  </div>
+</body>
+</html>

@@ -42,6 +42,10 @@ function renderHomeView() {
     button.classList.toggle("active", on);
     button.setAttribute("aria-selected", on ? "true" : "false");
   });
+  if (typeof updateSegFill === "function") {
+    updateSegFill($(".home-view-tabs"));
+    updateSegHover($(".home-view-tabs"));
+  }
   const eyebrow = $("#friends-eyebrow");
   if (eyebrow) {
     eyebrow.textContent = homePanelView === "clans" ? "Clans"

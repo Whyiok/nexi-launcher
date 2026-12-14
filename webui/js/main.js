@@ -146,9 +146,10 @@ function hideCreateCopyButton() {
   if (btn) btn.classList.add("hidden");
 }
 
-/* Drag a .mrpack or .zip onto the window to import it as a new profile.
-   WebView2 gives the page the file bytes but not the path, so the archive is
-   base64-encoded and handed to import_modpack_upload. */
+/* Drag a .mrpack/.zip onto the window to import it as a new profile, or a
+   .zip world while the Worlds pane is open. WebView2 gives the page the file
+   bytes but not the path, so archives are base64-encoded and handed to
+   import_modpack_upload / world_import_upload. */
 function bindModpackDrop() {
   const overlay = $("#drop-overlay");
   if (!overlay) return;
@@ -160,11 +161,25 @@ function bindModpackDrop() {
     depth = 0;
     overlay.classList.add("hidden");
   };
+  // While the Worlds pane is the open one, a dropped archive is a world.
+  const worldTarget = () => typeof screen !== "undefined"
+    && screen === "profiles" && typeof detail !== "undefined" && detail
+    && detail.pane === "worlds" && typeof S !== "undefined" && !!S.instance;
+  const setOverlayCopy = (world) => {
+    const title = overlay.querySelector(".drop-overlay-title");
+    const sub = overlay.querySelector(".drop-overlay-sub");
+    if (title) title.textContent = world ? "Drop a world to import"
+      : "Drop a modpack to install";
+    if (sub) sub.textContent = world
+      ? ".zip, .rar or .7z — it unpacks into this profile"
+      : ".mrpack or .zip — it becomes a new profile";
+  };
 
   window.addEventListener("dragenter", (event) => {
     if (!hasFiles(event)) return;
     event.preventDefault();
     depth += 1;
+    setOverlayCopy(worldTarget());
     overlay.classList.remove("hidden");
   });
   window.addEventListener("dragover", (event) => {
@@ -183,6 +198,10 @@ function bindModpackDrop() {
     hide();
     const file = event.dataTransfer.files && event.dataTransfer.files[0];
     if (!file) return;
+    if (worldTarget() && /\.(zip|rar|7z)$/i.test(file.name || "")) {
+      if (typeof uploadWorldArchive === "function") uploadWorldArchive(file);
+      return;
+    }
     const name = file.name || "";
     if (!/\.(mrpack|zip)$/i.test(name)) {
       setStatus("Drop a .mrpack or .zip modpack.", true);
@@ -270,6 +289,10 @@ function bind() {
   $("#btn-win-max").addEventListener("click", toggleWindowMaximize);
   $("#btn-win-close").addEventListener("click", () => call("window_close"));
   $("#btn-restart-launcher").addEventListener("click", restartLauncher);
+  const navBack = $("#btn-nav-back");
+  const navForward = $("#btn-nav-forward");
+  if (navBack) navBack.addEventListener("click", goBack);
+  if (navForward) navForward.addEventListener("click", goForward);
   const dragRegion = $(".titlebar-drag");
   if (dragRegion) dragRegion.addEventListener("dblclick", toggleWindowMaximize);
   $$("[data-window-resize]").forEach((node) => {
@@ -283,8 +306,21 @@ function bind() {
   // Delegated on the document: the main tabs can live in the top bar or in
   // the left builds rail depending on Appearance → Tab position.
   document.addEventListener("click", (event) => {
+    const pop = $("#account-popover");
+    if (pop && !pop.classList.contains("hidden")
+        && !event.target.closest("#account-popover")
+        && !event.target.closest(".skin-tab")) {
+      closeAccountPopover();
+    }
     const tab = event.target.closest(".tab[data-screen]");
     if (tab && !tab.disabled) {
+      // The account head in the rail opens a compact popover instead of
+      // taking over the Settings screen.
+      if (tab.classList.contains("skin-tab")) {
+        event.preventDefault();
+        toggleAccountPopover(tab);
+        return;
+      }
       if (editSlug) resetCreateMode();
       setScreen(tab.dataset.screen);
     }
@@ -477,11 +513,39 @@ function bind() {
     hideProfileMenu();
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
-    if (!$("#shot-viewer").classList.contains("hidden")) {
-      hideShotViewer();
+    const viewer = $("#shot-viewer");
+    if (viewer && !viewer.classList.contains("hidden")) {
+      if (event.key === "Escape") {
+        hideShotViewer();
+        return;
+      }
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        stepShot(-1);
+        return;
+      }
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        stepShot(1);
+        return;
+      }
+      if (event.key === "+" || event.key === "=") {
+        event.preventDefault();
+        zoomShot(1.25);
+        return;
+      }
+      if (event.key === "-" || event.key === "_") {
+        event.preventDefault();
+        zoomShot(1 / 1.25);
+        return;
+      }
+      if (event.key === "0") {
+        event.preventDefault();
+        resetShotZoom();
+      }
       return;
     }
+    if (event.key !== "Escape") return;
     closeNewBuildModal();
     hideProfileMenu();
   });
@@ -522,11 +586,6 @@ function bind() {
     call("open_instance", "screenshots"));
   $("#shot-viewer").addEventListener("click", (event) => {
     if (event.target.closest("[data-shot-close]")) hideShotViewer();
-  });
-  $("#btn-shot-close").addEventListener("click", hideShotViewer);
-  $("#btn-shot-copy").addEventListener("click", () => copyShot(shots.open));
-  $("#btn-shot-open").addEventListener("click", () => {
-    if (shots.open) call("open_instance", "screenshots", shots.open.name);
   });
   $("#btn-pane-open-game").addEventListener("click", () => call("open", "game"));
   $("#btn-pane-edit").addEventListener("click", openEditProfile);
@@ -584,8 +643,83 @@ function bind() {
   $("#btn-apply-defaults").addEventListener("click", applyGameDefaults);
   $("#btn-open-shared").addEventListener("click", () => call("open_shared"));
 
-  $("#btn-ms-login").addEventListener("click", msLogin);
   $("#btn-ms-cancel").addEventListener("click", msCancel);
+  const msCopy = $("#btn-ms-copy");
+  if (msCopy) msCopy.addEventListener("click", copyMsCode);
+  $("#btn-ms-open").addEventListener("click", openMsLoginModal);
+  $("#ms-login-modal").addEventListener("click", (event) => {
+    if (event.target.closest("[data-ms-close]")) closeMsLoginModal();
+  });
+  $("#btn-account-popover-manage").addEventListener("click", () => {
+    closeAccountPopover();
+    setScreen("settings");
+    setSettingsTab("account", true);
+  });
+  // Skins page and the skin editor dialog.
+  const skinEdit = $("#btn-skin-edit");
+  if (skinEdit) skinEdit.addEventListener("click", openSkinEditModal);
+  const skinEditModal = $("#skin-edit-modal");
+  if (skinEditModal) {
+    skinEditModal.addEventListener("click", (event) => {
+      if (event.target.closest("[data-skin-edit-close]")
+          || event.target === skinEditModal) {
+        closeSkinEditModal();
+      }
+    });
+  }
+  const skinTexture = $("#btn-skin-texture");
+  if (skinTexture) {
+    skinTexture.addEventListener("click", async () => {
+      await chooseSkin();
+      renderSkinEditor();
+    });
+  }
+  const skinArms = $("#skin-edit-arms");
+  if (skinArms) {
+    skinArms.addEventListener("click", async (event) => {
+      const button = event.target.closest("button[data-skin-variant]");
+      if (!button) return;
+      await changeSkinVariant(button.dataset.skinVariant);
+      renderSkinEditor();
+    });
+  }
+  const skinSave = $("#btn-skin-save");
+  if (skinSave) {
+    skinSave.addEventListener("click", async () => {
+      skinSave.classList.add("busy");
+      try {
+        await saveSkinFromEditor();
+      } finally {
+        skinSave.classList.remove("busy");
+      }
+    });
+  }
+  $("#skin-library-seg")?.addEventListener("click", async (event) => {
+    const button = event.target.closest("button[data-skin-variant]");
+    if (!button) return;
+    await changeSkinVariant(button.dataset.skinVariant);
+    renderSkinEditor();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    closeSkinAccountMenu();
+    const modal = $("#skin-edit-modal");
+    if (modal && !modal.classList.contains("hidden")) {
+      event.preventDefault();
+      closeSkinEditModal();
+      event.stopImmediatePropagation();
+      return;
+    }
+    closeAccountPopover();
+  });
+  document.addEventListener("keydown", (event) => {
+    const modal = $("#ms-login-modal");
+    if (event.key !== "Escape" || !modal || modal.classList.contains("hidden")) {
+      return;
+    }
+    event.preventDefault();
+    closeMsLoginModal();
+  });
   // Sign-in with the Nexi site, the site profile, friends and shared builds
   // are wired by the site module; the flag there turns all of it on or off.
   initSiteModule();
@@ -732,6 +866,7 @@ function bind() {
   if (typeof bindCrashScreen === "function") bindCrashScreen();
   if (typeof bindFiles === "function") bindFiles();
   bindModpackDrop();
+  if (typeof bindWorldDrop === "function") bindWorldDrop();
   bindNetworkSettings();
   if (typeof bindUpdate === "function") bindUpdate();
 
@@ -742,11 +877,12 @@ function bind() {
     gameLogs.stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
   });
 
-  $("#btn-skin-choose").addEventListener("click", chooseSkin);
-  $("#btn-skin-apply").addEventListener("click", applySkin);
-  $("#skin-account-select").addEventListener("change", (event) => {
-    skin.account = event.target.value || "";
-    loadSkin();
+  const skinAccount = $("#skin-account-toggle");
+  if (skinAccount) {
+    skinAccount.addEventListener("click", toggleSkinAccountMenu);
+  }
+  document.addEventListener("pointerdown", (event) => {
+    if (!event.target.closest(".skin-name-pick")) closeSkinAccountMenu();
   });
   document.addEventListener("pointermove", trackSkinPointer);
   const resetSkinAim = () => {
@@ -757,18 +893,20 @@ function bind() {
   document.addEventListener("mouseleave", resetSkinAim);
   document.addEventListener("pointerleave", resetSkinAim);
   const skinCanvas = $("#skin-canvas");
-  skinCanvas.addEventListener("pointerdown", skinDragStart);
-  skinCanvas.addEventListener("pointermove", skinDragMove);
-  skinCanvas.addEventListener("pointerup", skinDragEnd);
-  skinCanvas.addEventListener("pointercancel", skinDragEnd);
-  $("#skin-seg").addEventListener("click", (event) => {
-    const button = event.target.closest("button[data-skin-variant]");
-    if (button) changeSkinVariant(button.dataset.skinVariant);
-  });
-  $("#btn-skin-history-clear").addEventListener("click", clearSkinHistory);
+  if (skinCanvas) {
+    skinCanvas.addEventListener("pointerdown", skinDragStart);
+    skinCanvas.addEventListener("pointermove", skinDragMove);
+    skinCanvas.addEventListener("pointerup", skinDragEnd);
+    skinCanvas.addEventListener("pointercancel", skinDragEnd);
+  }
+  const skinHistoryClear = $("#btn-skin-history-clear");
+  if (skinHistoryClear) {
+    skinHistoryClear.addEventListener("click", clearSkinHistory);
+  }
 
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
+    closeAccountPopover();
     if (screen !== "profiles") setScreen("profiles");
   });
 
@@ -790,98 +928,6 @@ async function pollOnce() {
     syncMods();
     syncLoaders();
   }
-}
-
-let orbRaf = 0;
-
-function startOrb() {
-  const canvas = document.querySelector(".orb");
-  if (!canvas) return;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  if (orbRaf) {
-    cancelAnimationFrame(orbRaf);
-    orbRaf = 0;
-  }
-  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const size = Math.max(24, Math.round(
-    canvas.getBoundingClientRect().width || 42));
-  canvas.width = Math.round(size * dpr);
-  canvas.height = Math.round(size * dpr);
-
-  const accentHex = getComputedStyle(document.documentElement)
-    .getPropertyValue("--accent").trim();
-  const hex = /^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(accentHex);
-  const rgb = hex
-    ? [parseInt(hex[1], 16), parseInt(hex[2], 16), parseInt(hex[3], 16)]
-    : [244, 244, 244];
-  const strokePrefix = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, `;
-
-  const COUNT = 150;
-  const pts = [];
-  let max = 0;
-  for (let i = 0; i < COUNT; i += 1) {
-    const t = (i / COUNT) * Math.PI * 2;
-    const p = {
-      x: Math.sin(t) + 2 * Math.sin(2 * t),
-      y: Math.cos(t) - 2 * Math.cos(2 * t),
-      z: -Math.sin(3 * t),
-    };
-    max = Math.max(max, Math.hypot(p.x, p.y, p.z));
-    pts.push(p);
-  }
-  for (const p of pts) {
-    p.x /= max;
-    p.y /= max;
-    p.z /= max;
-  }
-
-  function frame(now) {
-    const w = canvas.width;
-    const h = canvas.height;
-    const cx = w / 2;
-    const cy = h / 2;
-    const R = Math.min(w, h) * 0.4 * (1 + 0.03 * Math.sin(now * 0.0006));
-    const a = now * 0.00028;
-    const b = now * 0.00016;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    const cb = Math.cos(b);
-    const sb = Math.sin(b);
-
-    ctx.clearRect(0, 0, w, h);
-    ctx.lineWidth = Math.max(1.2, dpr * 1.6);
-    ctx.lineJoin = "round";
-    ctx.lineCap = "round";
-
-    let prev = null;
-    for (let i = 0; i <= COUNT; i += 1) {
-      const p = pts[i % COUNT];
-      const x1 = p.x * ca + p.z * sa;
-      const z1 = -p.x * sa + p.z * ca;
-      const y1 = p.y * cb - z1 * sb;
-      const z2 = p.y * sb + z1 * cb;
-      const k = 3.2 / (3.2 + z2);
-      const cur = {
-        x: cx + x1 * R * k,
-        y: cy + y1 * R * k,
-        z: z2,
-      };
-      if (prev) {
-        const depth = 0.3 + 0.65 * (1 - (prev.z + cur.z + 2) / 4);
-        ctx.strokeStyle = `${strokePrefix}${depth.toFixed(3)})`;
-        ctx.beginPath();
-        ctx.moveTo(prev.x, prev.y);
-        ctx.lineTo(cur.x, cur.y);
-        ctx.stroke();
-      }
-      prev = cur;
-    }
-
-    if (!reduce) orbRaf = requestAnimationFrame(frame);
-  }
-  frame(reduce ? 1200 : performance.now());
 }
 
 /* Callbacks queued until the splash has fully faded out. The heavy first-paint
@@ -1026,6 +1072,7 @@ async function boot() {
   // fade stays smooth.
   whenBootSplashHidden(() => {
     preloadScreens();
+    if (typeof initPlugins === "function") initPlugins();
     queueMaximizedSync();
     if (typeof maybeShowWelcome === "function") maybeShowWelcome();
     setInterval(pollOnce, 160);
@@ -1038,7 +1085,6 @@ async function boot() {
 }
 
 bind();
-startOrb();
 // Never let the splash trap the UI if a boot step stalls.
 window.setTimeout(hideBootSplash, 12000);
 if (window.pywebview && window.pywebview.api) boot();

@@ -81,47 +81,84 @@ function manageField(label, value = "", placeholder = "") {
 
 /* ---------------------------------------------------------------- worlds */
 
+/* Same compact action as a mod row: the icon alone, with its name shown
+   underneath on hover (see .files-tool-label). */
 function worldButton(icon, title, onClick, danger = false) {
-  const button = elem("button", "btn ghost sm pane-icon-btn quick");
+  const button = elem("button", "btn ghost sm pane-icon-btn quick files-tool");
   button.type = "button";
   button.title = title;
   button.setAttribute("aria-label", title);
   if (danger) button.classList.add("danger");
   button.appendChild(iconNode(icon));
+  button.appendChild(elem("span", "files-tool-label", title));
   button.addEventListener("click", onClick);
   return button;
 }
 
-function renderWorldRows(list, worlds) {
-  for (const world of worlds) {
-    const row = elem("div", "pane-row");
-    const text = elem("div", "pane-row-text");
-    const title = elem("span", "pane-row-title", world.name);
-    title.title = "Open the world folder";
-    title.style.cursor = "pointer";
-    title.addEventListener("click", () =>
-      call("open_instance", "worlds", world.name));
-    text.appendChild(title);
-    text.appendChild(elem("span", "pane-row-meta",
-      [fmtSize(world.size), world.modified].filter(Boolean).join(" · ")));
-    row.appendChild(text);
+/* Minecraft writes a 64x64 preview into each save; the glyph is the fallback
+   for worlds that have never been rendered (and while the image loads). */
+function worldAvatar(world) {
+  const node = elem("span", "avatar pane-icon");
+  node.appendChild(iconNode("i-world"));
+  if (!world.icon) return node;
+  const img = new Image();
+  img.alt = "";
+  img.decoding = "async";
+  img.src = world.icon;
+  img.addEventListener("error", () => img.remove());
+  node.appendChild(img);
+  return node;
+}
 
-    const actions = elem("div", "pane-row-actions");
-    actions.appendChild(worldButton("i-play", "Play this world",
-      () => playWorld(world.name)));
-    actions.appendChild(worldButton("i-archive", "Back up this world",
-      () => worldAction("backup", world.name)));
-    actions.appendChild(worldButton("i-import", "Export this world",
-      () => worldExport(world.name)));
-    actions.appendChild(worldButton("i-edit", "Rename this world",
-      () => renameWorld(world.name)));
-    actions.appendChild(worldButton("i-copy", "Duplicate this world",
-      () => worldAction("duplicate", world.name)));
-    actions.appendChild(worldButton("i-trash", "Delete this world",
-      () => confirmDeleteWorld(world.name), true));
-    row.appendChild(actions);
-    list.appendChild(row);
-  }
+function buildWorldRow(world) {
+  const row = elem("div", "pane-row");
+  // Same anatomy as a mod row: a square preview, then the caption column.
+  row.appendChild(worldAvatar(world));
+  const text = elem("div", "pane-row-text");
+  const title = elem("span", "pane-row-title", world.name);
+  title.title = "Open the world folder";
+  title.style.cursor = "pointer";
+  title.addEventListener("click", () =>
+    call("open_instance", "worlds", world.name));
+  text.appendChild(title);
+  text.appendChild(elem("span", "pane-row-meta",
+    [fmtSize(world.size), world.modified].filter(Boolean).join(" · ")));
+  row.appendChild(text);
+
+  // World tools stay off screen until the row is hovered, exactly like the
+  // mod list, so the pane reads as preview + name + size.
+  const action = (icon, title, onClick, danger = false) => {
+    const button = worldButton(icon, title, onClick, danger);
+    button.classList.add("row-act");
+    return button;
+  };
+  const actions = elem("div", "pane-row-actions");
+  actions.appendChild(action("i-world", "3D map",
+    () => openWorldMap(S.instance.slug, world.name, world.name,
+                       S.instance.name)));
+  actions.appendChild(action("i-play", "Play",
+    () => playWorld(world.name)));
+  actions.appendChild(action("i-archive", "Backup",
+    () => worldAction("backup", world.name)));
+  actions.appendChild(action("i-import", "Export",
+    () => worldExport(world.name)));
+  actions.appendChild(action("i-edit", "Rename",
+    () => renameWorld(world.name)));
+  actions.appendChild(action("i-copy", "Duplicate",
+    () => worldAction("duplicate", world.name)));
+  actions.appendChild(action("i-trash", "Delete",
+    () => confirmDeleteWorld(world.name), true));
+  row.appendChild(actions);
+  return row;
+}
+
+function renderWorldRows(list, worlds) {
+  reconcileRows(list, worlds.map((world) => ({
+    key: "world:" + world.name,
+    signature: [world.name, world.size, world.modified,
+                world.icon || ""].join("|"),
+    build: () => buildWorldRow(world),
+  })));
 }
 
 async function playWorld(world) {
@@ -145,7 +182,7 @@ async function worldAction(action, world, name = "") {
     return false;
   }
   setStatus(result.message || "Done.");
-  await loadProfileContents(true);
+  await loadProfileContents(true, true);
   return true;
 }
 
@@ -198,7 +235,81 @@ async function importWorld() {
   if (!result || result.cancelled) return;
   setStatus(result.ok ? (result.message || "World imported.")
     : (result.error || "Could not import the world."), !result.ok);
-  if (result.ok) await loadProfileContents(true);
+  if (result.ok) await loadProfileContents(true, true);
+}
+
+/* Drop or pick a .zip world archive; the launcher unpacks it into saves. */
+const WORLD_UPLOAD_MAX = 128 * 1024 * 1024;
+
+async function uploadWorldArchive(file) {
+  if (!S.instance) {
+    setStatus("Select a profile first.", true);
+    return;
+  }
+  const name = (file && file.name) || "";
+  if (!/\.(zip|rar|7z)$/i.test(name)) {
+    setStatus("Drop a .zip, .rar or .7z world archive — it unpacks automatically.",
+              true);
+    return;
+  }
+  if (file.size > WORLD_UPLOAD_MAX) {
+    setStatus("That world is larger than 128 MB — use Import and pick the file instead.",
+              true);
+    return;
+  }
+  setStatus(`Reading ${name}…`);
+  let data = "";
+  try {
+    const url = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+    data = url.slice(url.indexOf(",") + 1);
+  } catch (error) {
+    setStatus("Could not read that file.", true);
+    return;
+  }
+  if (!data) {
+    setStatus("Could not read that file.", true);
+    return;
+  }
+  setStatus(`Importing ${name}…`);
+  let result = null;
+  try {
+    result = await call("world_import_upload", S.instance.slug, name, data);
+  } catch (error) {
+    result = { ok: false, error: String(error) };
+  }
+  if (result && result.ok) {
+    setStatus(result.message || "World imported.");
+    await loadProfileContents(true, true);
+  } else {
+    setStatus((result && result.error) || "Could not import the world.", true);
+  }
+}
+
+function bindWorldDrop() {
+  const zone = $("#world-drop");
+  const input = $("#world-file");
+  if (!zone || !input) return;
+  const pick = () => input.click();
+  zone.addEventListener("click", (event) => {
+    // The synthetic input click bubbles back here; only the zone opens it.
+    if (event.target === input) return;
+    pick();
+  });
+  zone.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    pick();
+  });
+  input.addEventListener("change", () => {
+    const file = input.files && input.files[0];
+    input.value = "";
+    if (file) uploadWorldArchive(file);
+  });
 }
 
 async function openWorldBackups() {
@@ -236,7 +347,7 @@ async function openWorldBackups() {
           ? (restored.message || "World restored.")
           : ((restored && restored.error) || "Could not restore the world."),
           !(restored && restored.ok));
-        if (restored && restored.ok) await loadProfileContents(true);
+        if (restored && restored.ok) await loadProfileContents(true, true);
       });
       worlds.appendChild(chip);
     }
@@ -276,20 +387,59 @@ function serverPingTitle(server, index) {
           ping.version].filter(Boolean).join("\n");
 }
 
+function buildServerRow(server, index) {
+  const row = elem("div", "pane-row");
+  const icon = elem("span", "pane-icon");
+  if (server.icon) {
+    const img = new Image();
+    img.alt = "";
+    img.src = server.icon;
+    img.addEventListener("error", () => {
+      img.remove();
+      icon.appendChild(iconNode("i-network"));
+    });
+    icon.appendChild(img);
+  } else {
+    icon.appendChild(iconNode("i-network"));
+  }
+  row.appendChild(icon);
+  const text = elem("div", "pane-row-text");
+  text.appendChild(elem("span", "pane-row-title",
+                        server.name || server.ip));
+  text.appendChild(elem("span", "pane-row-meta",
+                        serverMeta(server, index)));
+  row.appendChild(text);
+  const actions = elem("div", "pane-row-actions");
+  const join = elem("button", "btn primary sm", "Join");
+  join.type = "button";
+  join.title = serverPingTitle(server, index);
+  join.addEventListener("click", () => joinServer(server));
+  actions.appendChild(join);
+  actions.appendChild(worldButton("i-edit", "Edit",
+    () => editServer(server, index)));
+  actions.appendChild(worldButton("i-trash", "Remove",
+    () => removeServer(index), true));
+  row.appendChild(actions);
+  return row;
+}
+
 function renderServerPane() {
   const list = $("#pane-servers-list");
   if (!list) return;
   const sub = $("#pane-servers-sub");
+  const statusRow = (signature, text) => ({
+    key: "__status", signature,
+    build: () => elem("div", "pane-empty", text),
+  });
   if (!S.instance) {
-    list.replaceChildren(elem("div", "pane-empty", "Select a profile first."));
+    reconcileRows(list, [statusRow("no-profile", "Select a profile first.")]);
     if (sub) sub.textContent = "—";
     return;
   }
   if (serverState.slug !== S.instance.slug || !serverState.loading
       && !serverState.servers.length && !serverState.loaded) {
     loadServers();
-    list.replaceChildren(elem("div", "pane-empty",
-                              "Reading the server list…"));
+    reconcileRows(list, [statusRow("reading", "Reading the server list…")]);
     if (sub) sub.textContent = "Loading…";
     return;
   }
@@ -297,51 +447,25 @@ function renderServerPane() {
     sub.textContent = serverState.loading
       ? "Loading…" : paneSub(serverState.servers.length, "server");
   }
-  list.replaceChildren();
+  const rows = [];
   if (serverState.loading && !serverState.servers.length) {
-    list.appendChild(elem("div", "pane-empty", "Reading the server list…"));
-    return;
-  }
-  if (!serverState.servers.length) {
-    list.appendChild(elem("div", "pane-empty",
+    rows.push(statusRow("reading", "Reading the server list…"));
+  } else if (!serverState.servers.length) {
+    rows.push(statusRow("empty",
       "No saved servers yet. Use Add server to bookmark one."));
-    return;
-  }
-  serverState.servers.forEach((server, index) => {
-    const row = elem("div", "pane-row");
-    const icon = elem("span", "pane-icon");
-    if (server.icon) {
-      const img = new Image();
-      img.alt = "";
-      img.src = server.icon;
-      img.addEventListener("error", () => {
-        img.remove();
-        icon.appendChild(iconNode("i-network"));
+  } else {
+    serverState.servers.forEach((server, index) => {
+      const signature = [server.name || "", server.ip || "",
+                         server.icon ? 1 : 0, serverMeta(server, index),
+                         serverPingTitle(server, index)].join("|");
+      rows.push({
+        key: "server:" + (server.ip || "") + "#" + index,
+        signature,
+        build: () => buildServerRow(server, index),
       });
-      icon.appendChild(img);
-    } else {
-      icon.appendChild(iconNode("i-network"));
-    }
-    row.appendChild(icon);
-    const text = elem("div", "pane-row-text");
-    text.appendChild(elem("span", "pane-row-title",
-                          server.name || server.ip));
-    text.appendChild(elem("span", "pane-row-meta",
-                          serverMeta(server, index)));
-    row.appendChild(text);
-    const actions = elem("div", "pane-row-actions");
-    const join = elem("button", "btn primary sm", "Join");
-    join.type = "button";
-    join.title = serverPingTitle(server, index);
-    join.addEventListener("click", () => joinServer(server));
-    actions.appendChild(join);
-    actions.appendChild(worldButton("i-edit", "Edit this server",
-      () => editServer(server, index)));
-    actions.appendChild(worldButton("i-trash", "Remove this server",
-      () => removeServer(index), true));
-    row.appendChild(actions);
-    list.appendChild(row);
-  });
+    });
+  }
+  reconcileRows(list, rows);
 }
 
 async function loadServers(force = false) {
@@ -464,13 +588,22 @@ async function joinServer(server) {
 
 /* Packs are managed per kind: resource packs and shaders live in separate
    panes and separate config keys, so each list keeps its own view state. */
-const packViews = { resourcepacks: null, shaderpacks: null };
+const packViews = { resourcepacks: null, shaderpacks: null, datapacks: null };
 
 function packEntryFor(entries, filename) {
   return entries.find((entry) => entry.filename === filename) || null;
 }
 
 function packDisplay(kind, entries, data) {
+  if (kind === "datapacks") {
+    // Profile datapacks carry their own on/off flag; there is no order.
+    const enabled = [];
+    const disabled = [];
+    for (const entry of entries) {
+      (entry.enabled === false ? disabled : enabled).push(entry);
+    }
+    return { enabled, disabled };
+  }
   const config = (data && data.packs) || {};
   const enabled = [];
   const used = new Set();
@@ -496,9 +629,10 @@ function packDisplay(kind, entries, data) {
 }
 
 function packMetaText(kind, entry, on) {
-  return [entry && entry.kind === "folder" ? "folder" : "pack",
-          on ? (kind === "shaderpacks" ? "active" : "enabled") : "disabled"]
-    .filter(Boolean).join(" · ");
+  const noun = kind === "datapacks"
+    ? "datapack" : entry && entry.kind === "folder" ? "folder" : "pack";
+  return [noun, on ? (kind === "shaderpacks" ? "active" : "enabled")
+    : "disabled"].filter(Boolean).join(" · ");
 }
 
 function packToggle(kind, entry, on) {
@@ -506,12 +640,148 @@ function packToggle(kind, entry, on) {
   toggle.type = "button";
   toggle.setAttribute("role", "switch");
   toggle.setAttribute("aria-checked", on ? "true" : "false");
-  toggle.title = on ? "Disable this pack" : "Enable this pack";
+  const noun = kind === "datapacks" ? "datapack" : "pack";
+  toggle.title = on ? `Disable this ${noun}` : `Enable this ${noun}`;
   /* Rows are repainted in place, so read the live state instead of the
      captured one: after the first toggle the closure's `on` is stale. */
-  toggle.addEventListener("click", () =>
-    togglePack(kind, entry, !toggle.classList.contains("on")));
+  toggle.addEventListener("click", () => {
+    const next = !toggle.classList.contains("on");
+    if (kind === "datapacks") toggleDatapack(entry, next);
+    else togglePack(kind, entry, next);
+  });
   return toggle;
+}
+
+function buildPackRow(kind, entry, on) {
+  const row = elem("div", "pane-row" + (on ? "" : " off"));
+  row.dataset.packFile = entry.filename;
+  const title = entry.title || entry.name || "Pack";
+  if (typeof avatarNode === "function") {
+    row.appendChild(avatarNode(entry.icon_url || "", title, "pane-icon"));
+  }
+  const text = elem("div", "pane-row-text");
+  text.appendChild(elem("span", "pane-row-title", title));
+  text.appendChild(elem("span", "pane-row-meta",
+    packMetaText(kind, entry, on)));
+  row.appendChild(text);
+
+  const actions = elem("div", "pane-row-actions");
+  actions.appendChild(packManageButton("i-folder", "Open folder", () =>
+    S.instance && call("pack_action", S.instance.slug, kind, "open",
+                       entry.filename)));
+  actions.appendChild(packManageButton("i-edit", "Rename",
+    () => renamePack(kind, entry)));
+  actions.appendChild(packManageButton("i-copy", "Duplicate",
+    () => duplicatePack(kind, entry)));
+  actions.appendChild(packManageButton("i-trash", "Delete",
+    () => confirmDeletePack(kind, entry), true));
+  actions.appendChild(packToggle(kind, entry, on));
+  row.appendChild(actions);
+  return row;
+}
+
+/* Pack row tools stay off screen until the row is hovered, like the mod tools,
+   so a long list still reads as name + switch. */
+function packManageButton(icon, title, onClick, danger = false) {
+  const button = worldButton(icon, title, onClick, danger);
+  button.classList.add("row-act");
+  return button;
+}
+
+function packLabel(kind) {
+  return kind === "datapacks" ? "datapack"
+    : kind === "shaderpacks" ? "shader pack" : "resource pack";
+}
+
+function renamePack(kind, entry) {
+  const body = document.createElement("div");
+  body.appendChild(manageField("New name", entry.filename));
+  manageDialogOpen({
+    title: `Rename ${packLabel(kind)}`,
+    text: "Keep the file extension; the game still finds the pack after a "
+      + "rename.",
+    body,
+    ok: "Rename",
+    onOk: async () => {
+      const value = body.querySelector("input").value.trim();
+      if (!value || !S.instance) return;
+      manageDialogClose();
+      const result = await call("pack_action", S.instance.slug, kind,
+                                "rename", entry.filename, value);
+      if (!result || !result.ok) {
+        setStatus((result && result.error) || "Could not rename the pack.",
+                  true);
+        return;
+      }
+      setStatus(result.message || "Renamed.");
+      await loadProfileContents(true, true);
+    },
+  });
+}
+
+async function duplicatePack(kind, entry) {
+  if (!S.instance) return;
+  const result = await call("pack_action", S.instance.slug, kind,
+                            "duplicate", entry.filename);
+  if (!result || !result.ok) {
+    setStatus((result && result.error) || "Could not copy the pack.", true);
+    return;
+  }
+  setStatus(result.message || "Copied.");
+  await loadProfileContents(true, true);
+}
+
+function confirmDeletePack(kind, entry) {
+  manageDialogOpen({
+    title: `Delete ${packLabel(kind)}`,
+    text: `Delete "${entry.filename}"? This removes the file from the `
+      + "profile and cannot be undone.",
+    ok: "Delete",
+    danger: true,
+    onOk: async () => {
+      if (!S.instance) return;
+      manageDialogClose();
+      const result = await call("pack_action", S.instance.slug, kind,
+                                "delete", entry.filename);
+      if (!result || !result.ok) {
+        setStatus((result && result.error) || "Could not delete the pack.",
+                  true);
+        return;
+      }
+      setStatus(result.message || "Removed.");
+      await loadProfileContents(true, true);
+    },
+  });
+}
+
+/* Datapacks live in the profile folder and are copied into worlds on launch;
+   switching one off keeps the file but stops that copy. */
+async function toggleDatapack(entry, enabled) {
+  if (!S.instance || entry._toggling) return;
+  const slug = S.instance.slug;
+  const was = entry.enabled !== false;
+  entry.enabled = enabled;
+  entry._toggling = true;
+  paintPackRow("datapacks", entry.filename, enabled);
+  settlePackRows("datapacks");
+  setStatus(`${enabled ? "Enabling" : "Disabling"} ${entry.filename}…`);
+  let result;
+  try {
+    result = await call("pack_toggle", slug, "datapack",
+                        entry.filename, enabled);
+  } finally {
+    entry._toggling = false;
+  }
+  if (!S.instance || S.instance.slug !== slug) return;
+  if (!result || !result.ok) {
+    entry.enabled = was;
+    paintPackRow("datapacks", entry.filename, was);
+    settlePackRows("datapacks");
+    setStatus((result && result.error) || "Could not switch the datapack.",
+              true);
+    return;
+  }
+  setStatus(result.message || "Done.");
 }
 
 function renderPackManager(kind, list, entries, data) {
@@ -523,24 +793,37 @@ function renderPackManager(kind, list, entries, data) {
   const isShader = kind === "shaderpacks";
   const rows = enabled.map((entry) => ({ entry, on: true }))
     .concat(disabled.map((entry) => ({ entry, on: false })));
-  rows.forEach(({ entry, on }) => {
-    const row = elem("div", "pane-row" + (on ? "" : " off"));
-    row.dataset.packFile = entry.filename;
+  reconcileRows(list, rows.map(({ entry, on }) => {
     const title = entry.title || entry.name || "Pack";
-    if (typeof avatarNode === "function") {
-      row.appendChild(avatarNode(entry.icon_url || "", title, "pane-icon"));
-    }
-    const text = elem("div", "pane-row-text");
-    text.appendChild(elem("span", "pane-row-title", title));
-    text.appendChild(elem("span", "pane-row-meta",
-      packMetaText(kind, entry, on)));
-    row.appendChild(text);
+    return {
+      key: "pack:" + entry.filename,
+      signature: [kind, title, entry.icon_url, on ? 1 : 0,
+                  entry.kind || "", entry.enabled === false ? 0 : 1].join("|"),
+      build: () => buildPackRow(kind, entry, on),
+    };
+  }));
+}
 
-    const actions = elem("div", "pane-row-actions");
-    actions.appendChild(packToggle(kind, entry, on));
-    row.appendChild(actions);
-    list.appendChild(row);
-  });
+/* Move the existing rows into the stored order without rebuilding them, so
+   the switch keeps its animation while the enabled pack settles into place. */
+function settlePackRows(kind) {
+  const view = packViews[kind];
+  if (!view || !view.list) return;
+  const { enabled, disabled } = packDisplay(kind, view.entries, view.data);
+  const rows = new Map();
+  for (const node of view.list.querySelectorAll(".pane-row")) {
+    if (node.dataset.packFile) rows.set(node.dataset.packFile, node);
+  }
+  let cursor = view.list.firstElementChild;
+  for (const entry of enabled.concat(disabled)) {
+    const node = rows.get(entry.filename);
+    if (!node) continue;
+    if (node === cursor) {
+      cursor = cursor.nextElementSibling;
+      continue;
+    }
+    view.list.insertBefore(node, cursor);
+  }
 }
 
 /* Repaint a single pack row in place so its switch knob slides, the way the
@@ -563,17 +846,8 @@ function paintPackRow(kind, filename, on) {
   if (toggle) {
     toggle.classList.toggle("on", on);
     toggle.setAttribute("aria-checked", on ? "true" : "false");
-    toggle.title = on ? "Disable this pack" : "Enable this pack";
-  }
-  const hasArrows = !!(actions && actions.querySelector(".pack-up"));
-  const wantArrows = on && kind !== "shaderpacks";
-  if (actions && hasArrows && !wantArrows) {
-    for (const node of actions.querySelectorAll(".pack-up, .pack-down")) {
-      node.remove();
-    }
-  } else if (actions && toggle && !hasArrows && wantArrows) {
-    actions.insertBefore(packArrow(kind, entry, 1), toggle);
-    actions.insertBefore(packArrow(kind, entry, -1), toggle);
+    const noun = kind === "datapacks" ? "datapack" : "pack";
+    toggle.title = on ? `Disable this ${noun}` : `Enable this ${noun}`;
   }
   return true;
 }
@@ -603,6 +877,9 @@ async function savePackOrder(kind, enabledFiles, disabledFiles) {
     config.order = enabledFiles.map((file) => ({ file }));
   }
   view.data.packs = config;
+  // Settle the rows into the stored order (moving a pack or switching one on
+  // changes where it sits in the list) without losing the switch animation.
+  settlePackRows(kind);
   setStatus(result.message || "Pack list saved.");
 }
 
@@ -644,21 +921,6 @@ async function togglePack(kind, entry, enabled) {
   paintPackRow(kind, entry.filename, enabled);
   // Stored order is bottom-first; the display list is top-first.
   await savePackOrder(kind, enabledFiles.slice().reverse(), disabledFiles);
-}
-
-async function movePack(kind, entry, delta) {
-  const view = packViews[kind];
-  if (!view) return;
-  const { enabled: onList, disabled: offList } = packDisplay(
-    kind, view.entries, view.data);
-  const files = onList.map((item) => item.filename);
-  const index = files.indexOf(entry.filename);
-  const target = index + delta;
-  if (index < 0 || target < 0 || target >= files.length) return;
-  files.splice(index, 1);
-  files.splice(target, 0, entry.filename);
-  await savePackOrder(kind, files.slice().reverse(),
-                      offList.map((item) => item.filename));
 }
 
 /* --------------------------------------------------------------- modpack */
@@ -744,7 +1006,7 @@ async function updateModpack() {
   setStatus(result.message || "Modpack updated.");
   if (result.slug) {
     await selectProfileSilently(result.slug);
-    await loadProfileContents(true);
+    await loadProfileContents(true, true);
     loadModpackBlock();
   }
 }

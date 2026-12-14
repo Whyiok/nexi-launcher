@@ -23,9 +23,9 @@ import time
 import zlib
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
-from . import config, mctex, media
+from . import config, mctex, media, native
 from .logging_setup import log
 
 SEA_LEVEL = 63
@@ -36,6 +36,7 @@ MAX_CHUNKS = 6500           # Hard cap on parsed chunks.
 TIME_BUDGET = 9.0           # Seconds before rendering what was collected.
 MAX_CHUNK_BYTES = 24 * 1024 * 1024
 CACHE_VERSION = 7
+ISO_VERSION = 2             # Bumped when the isometric preview changes.
 
 CACHE_DIR = config.DATA_DIR / "worldmaps"
 
@@ -684,6 +685,16 @@ def build(world_path: Path) -> dict:
     return result
 
 
+def _write_meta(path: Path, data: dict) -> None:
+    """Write world-map metadata, dropping runtime-only Path values."""
+    payload = {key: value for key, value in data.items()
+               if not isinstance(value, Path)}
+    try:
+        path.write_text(json.dumps(payload), encoding="utf-8")
+    except OSError:
+        log.exception("worldmap: could not cache %s", path.name)
+
+
 def build_3d(world_path: Path, version: str = "") -> dict:
     """Height and block data plus a texture atlas for the 3D viewer."""
     frame = _frame(world_path)
@@ -708,12 +719,14 @@ def build_3d(world_path: Path, version: str = "") -> dict:
             saved["atlas_path"] = mctex.ATLAS_DIR / saved.get("atlas_file", "")
             iso_path = height_png.with_name(
                 height_png.stem.replace("-h", "-iso") + ".png")
-            if not iso_path.is_file():
+            if not iso_path.is_file() or saved.get("iso_version") != ISO_VERSION:
                 iso_path = build_isometric(
                     height_png, block_png, saved["atlas_path"],
                     saved["pixels"][0], saved["pixels"][1],
                     saved.get("sea_level", SEA_LEVEL),
                     saved.get("max_height", 320))
+                saved["iso_version"] = ISO_VERSION
+                _write_meta(meta_file, saved)
             saved["iso_path"] = iso_path
             saved["cached"] = True
             if "dirt_tile" not in saved:
@@ -795,12 +808,10 @@ def build_3d(world_path: Path, version: str = "") -> dict:
         "atlas_tile": mctex.ATLAS_TILE,
         # Cliffs are drawn as a one-block rim of the surface block, then dirt.
         "dirt_tile": (tiles.get("dirt") or {}).get("side", 0),
+        "iso_version": ISO_VERSION,
         "version": version,
     }
-    try:
-        meta_file.write_text(json.dumps(info), encoding="utf-8")
-    except OSError:
-        log.exception("worldmap: could not cache 3D metadata")
+    _write_meta(meta_file, info)
     
     # Render isometric view
     atlas_full_path = atlas["path"]
@@ -1083,68 +1094,73 @@ def build_voxel(world_path: Path, version: str = "") -> dict:
     return result
 
 
+# Isometric preview geometry: one flattened tile per map column.
+ISO_TILE_W = 10
+ISO_TILE_H = 5
+ISO_BACKGROUND = (7, 11, 18, 255)
+ISO_SIDE_ALPHA = 220
+# build_3d stores the block level with this offset to keep negative levels
+# inside the PNG's unsigned channels.
+ISO_HEIGHT_OFFSET = 1024
+
+
+def _iso_size(cols: int, rows: int, max_height: int) -> tuple[int, int]:
+    return ((cols + rows) * ISO_TILE_W // 2 + 200,
+            (cols + rows) * ISO_TILE_H // 2 + max_height * 2 + 200)
+
+
+def _iso_pillow(height_path: Path, block_path: Path, tiles: bytes,
+                cols: int, rows: int, sea_level: int, max_height: int,
+                out_path: Path, out_w: int, out_h: int) -> None:
+    """Fallback render without the compiled helper: one rectangle per column."""
+    with Image.open(height_path) as image:
+        height_raw = image.convert("RGBA").tobytes()
+    with Image.open(block_path) as image:
+        block_raw = image.convert("RGBA").tobytes()
+    palette = [tuple(tiles[index * 4:index * 4 + 4]) for index in range(256)]
+    # Pillow blends RGBA fills only into an RGB image, so the alpha channel is
+    # restored after drawing; the result is opaque either way.
+    output = Image.new("RGB", (out_w, out_h), ISO_BACKGROUND[:3])
+    draw = ImageDraw.Draw(output, "RGBA")
+    for row in range(rows):
+        for col in range(cols):
+            offset = (row * cols + col) * 4
+            if height_raw[offset + 3] == 0:
+                continue
+            level = (height_raw[offset] + height_raw[offset + 1] * 256
+                     - ISO_HEIGHT_OFFSET)
+            tile_index = block_raw[offset]
+            if tile_index == 0 or level < 1:
+                continue
+            colour = palette[tile_index]
+            x = (col - row) * ISO_TILE_W // 2 + out_w // 2
+            y = (col + row) * ISO_TILE_H // 2 + 100 - level * 6 // 5
+            draw.rectangle((x, y, x + ISO_TILE_W - 1, y + ISO_TILE_H - 1),
+                           fill=colour)
+            if level > sea_level:
+                side_h = min(18, level - sea_level)
+                shaded = (colour[0] * 65 // 100, colour[1] * 65 // 100,
+                          colour[2] * 65 // 100, ISO_SIDE_ALPHA)
+                draw.rectangle((x + ISO_TILE_W // 2, y + ISO_TILE_H,
+                                x + ISO_TILE_W - 1, y + ISO_TILE_H + side_h - 1),
+                               fill=shaded)
+    output.convert("RGBA").save(out_path, "PNG", optimize=True)
+
+
 def build_isometric(height_path: Path, block_path: Path, atlas_path: Path,
                     cols: int, rows: int, sea_level: int, max_height: int) -> Path:
     """Render isometric 3D view as a static PNG (no WebGL needed)."""
     if not height_path.is_file() or not block_path.is_file():
         return None
-    
-    height_img = Image.open(height_path).convert("RGBA")
-    block_img = Image.open(block_path).convert("RGBA")
-    atlas = Image.open(atlas_path).convert("RGBA") if atlas_path.is_file() \
-        else Image.new("RGBA", (256, 256), (80, 80, 80, 255))
-    
-    height_data = list(height_img.getdata())
-    block_data = list(block_img.getdata())
-    
-    # Isometric tile size
-    tile_w = 10
-    tile_h = 5
-    
-    out_w = (cols + rows) * tile_w // 2 + 200
-    out_h = (cols + rows) * tile_h // 2 + max_height * 2 + 200
-    output = Image.new("RGBA", (out_w, out_h), (7, 11, 18, 255))
-    
-    # Draw from back to front
-    for row in range(rows):
-        for col in range(cols):
-            index = row * cols + col
-            h_px = height_data[index]
-            b_px = block_data[index]
-            
-            if h_px[3] == 0:
-                continue
-            
-            height = h_px[0] + h_px[1] * 256
-            tile_index = b_px[0]
-            
-            if tile_index == 0 or height < 1:
-                continue
-            
-            # Isometric screen position
-            iso_x = (col - row) * tile_w // 2 + out_w // 2
-            iso_y = (col + row) * tile_h // 2 + 100 - int(height * 1.2)
-            
-            # Get texture tile and average color
-            tx = (tile_index % 16) * 16
-            ty = (tile_index // 16) * 16
-            tex = atlas.crop((tx, ty, tx + 16, ty + 16))
-            avg = tex.resize((1, 1), Image.Resampling.LANCZOS).getpixel((0, 0))
-            
-            # Top face
-            top = Image.new("RGBA", (tile_w, tile_h), avg)
-            output.alpha_composite(top, (iso_x, iso_y))
-            
-            # Side face (shaded)
-            if height > sea_level:
-                side_h = min(18, int((height - sea_level) * 1.0))
-                side_color = (int(avg[0] * 0.65), int(avg[1] * 0.65),
-                              int(avg[2] * 0.65), 220)
-                side = Image.new("RGBA", (tile_w // 2, side_h), side_color)
-                output.alpha_composite(side, (iso_x + tile_w // 2, iso_y + tile_h))
-    
+
+    out_w, out_h = _iso_size(cols, rows, max_height)
     out_path = height_path.with_name(height_path.stem.replace("-h", "-iso") + ".png")
-    output.save(out_path, "PNG", optimize=True)
-    log.info("worldmap: isometric %s (%dx%d -> %dx%d)",
-             out_path.name, cols, rows, out_w, out_h)
+    tiles = native.tile_table(atlas_path)
+    if not native.render_isometric(height_path, block_path, tiles, cols, rows,
+                                   sea_level, max_height, out_path):
+        _iso_pillow(height_path, block_path, tiles, cols, rows, sea_level,
+                    max_height, out_path, out_w, out_h)
+    log.info("worldmap: isometric %s (%dx%d -> %dx%d, %s)",
+             out_path.name, cols, rows, out_w, out_h,
+             "native" if native.available() else "pillow")
     return out_path

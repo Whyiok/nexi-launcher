@@ -151,3 +151,32 @@ def matches_any(game, ranges):
     if not wanted:
         return True
     return any(matches_range(game, item) for item in wanted)
+
+
+def version_variants(value):
+    """Different spellings of one mod version.
+
+    Catalogues and jar metadata disagree on the order of the pieces: Modrinth
+    calls a Sodium file ``mc26.3-0.9.4-fabric`` while the jar and its
+    dependants declare ``0.9.4+mc26.3``. Both describe the same build, so the
+    dependency check tries the normalised spellings as well.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return set()
+    variants = {text}
+    # Two passes: a catalogue label can carry both a Minecraft prefix and a
+    # loader suffix ("mc26.3-0.9.4-fabric").
+    for _ in range(2):
+        for item in list(variants):
+            no_meta = re.sub(r"\+.*$", "", item).strip()
+            no_loader = re.sub(
+                r"(?i)[-_.]?(?:fabric|forge|neoforge|quilt|common)$", "",
+                no_meta).strip()
+            no_game = re.sub(
+                r"(?i)^(?:mc)?\d+(?:\.\d+)*(?:\.x)?[-_]", "",
+                no_loader).strip()
+            for candidate in (no_meta, no_loader, no_game):
+                if candidate:
+                    variants.add(candidate)
+    return {item for item in variants if item}

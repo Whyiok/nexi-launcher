@@ -69,6 +69,46 @@ def options_for(values) -> dict:
     return options
 
 
+def read_game_options(game_dir) -> dict:
+    """Current UI-facing values from options.txt (only the known keys).
+
+    Missing or malformed lines are simply left out, so callers can fall back
+    to the stored launcher defaults.
+    """
+    path = Path(game_dir) / "options.txt"
+    try:
+        raw = path.read_text(encoding="utf-8-sig",
+                             errors="replace").splitlines()
+    except OSError:
+        return {}
+    stored = {}
+    for line in raw:
+        if ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        stored[key.strip()] = value.strip()
+    data = {}
+
+    def number(key):
+        try:
+            return int(float(stored[key]))
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    render = number("renderDistance")
+    if render is not None:
+        data["render_distance"] = max(2, min(32, render))
+    particles = number("particles")
+    if particles is not None:
+        data["particles"] = max(0, min(2, particles))
+    fps = number("maxFps")
+    if fps is None:
+        fps = number("fpsLimit")
+    if fps is not None:
+        data["fps_limit"] = max(1, min(260, fps))
+    return data
+
+
 def write_game_options(game_dir, values) -> dict:
     """Merge the defaults into options.txt, preserving every other key."""
     path = Path(game_dir) / "options.txt"

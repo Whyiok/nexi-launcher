@@ -11,6 +11,14 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
+# Optional Rust accelerators (nexi/nexi_native.pyd). Skipped when the toolchain
+# is missing; the launcher then uses the Python fallbacks.
+if (Get-Command cargo -ErrorAction SilentlyContinue) {
+    & "$PSScriptRoot\native\build.ps1"
+} else {
+    Write-Host "cargo not found: building without the native accelerators."
+}
+
 python -m PyInstaller "build/Nexi Launcher.spec" `
     --distpath _dist --workpath _build_tmp --noconfirm
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCODE" }

@@ -89,7 +89,7 @@ function searchCatalog() {
     actions.push(
       ["Back up worlds", "Save a copy of this build's worlds", "i-archive",
         () => backupWorlds()],
-      ["Optimize this build", "Pick memory and Aikar's flags",
+      ["Optimize this build", "Review performance mods, settings and flags",
         "i-spark", () => optimizeProfile()],
       ["Export profile", "Save this build as a .mrpack", "i-archive",
         () => exportProfile()],
@@ -102,7 +102,7 @@ function searchCatalog() {
   const screens = [
     ["Home", "Worlds, servers and the Play button", "home", "i-home"],
     ["Profiles", "Builds, mods, worlds and backups", "profiles", "i-builds"],
-    ["Modpacks", "Browse and install modpacks", "modpacks", "i-layers"],
+    ["Skins", "Your skin, capes and the skin library", "skins", "i-skin"],
     ["Settings", "Java, appearance, network and logs", "settings", "i-gear"],
   ];
   for (const [title, sub, target, icon] of screens) {
@@ -124,6 +124,7 @@ function searchCatalog() {
     ["Network settings", "network", "i-network"],
     ["Logs", "logs", "i-logs"],
     ["Launcher settings", "launcher", "i-gear"],
+    ["Plugins", "plugins", "i-layers"],
   ];
   for (const [title, tab, icon] of tabs) {
     add({

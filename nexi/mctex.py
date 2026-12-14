@@ -32,7 +32,7 @@ ROWS = 16
 MAX_TILES = COLS * ROWS
 
 ATLAS_DIR = config.DATA_DIR / "worldmaps"
-ATLAS_VERSION = 3
+ATLAS_VERSION = 4
 
 # Grayscale textures Minecraft tints at runtime; bake a plains-ish tint so the
 # map is not grey. Colours are the vanilla plains values.
@@ -87,7 +87,26 @@ def _short_name(name: str) -> str:
 
 
 def find_version_jar(version: str) -> Path | None:
-    """The client jar of ``version`` inside the shared Minecraft folder."""
+    """The client jar of ``version`` inside the shared Minecraft folder.
+
+    The lookup is memoised per version string: the fallback below has to peek
+    inside the newest jars, and a streamed map asks for the jar once per tile.
+    """
+    key = str(version or "")
+    cached = _JAR_CACHE.get(key, _MISSING)
+    if cached is not _MISSING:
+        if cached is None or Path(cached).is_file():
+            return cached
+    jar = _find_version_jar(version)
+    _JAR_CACHE[key] = jar
+    return jar
+
+
+_MISSING = object()
+_JAR_CACHE: dict[str, Path | None] = {}
+
+
+def _find_version_jar(version: str) -> Path | None:
     versions = config.MC / "versions"
     if version:
         candidates = [versions / version / f"{version}.jar"]
@@ -132,12 +151,13 @@ def _read_tile(archive: zipfile.ZipFile, names: set[str], texture: str):
     except Exception:
         return None
     image = image.convert("RGBA")
+    # Animated textures stack square frames vertically; use the first frame.
+    # The width decides the frame size: flowing water and lava frames are
+    # 32x32 even though the still textures are 16x16.
+    if image.height > image.width and image.height % image.width == 0:
+        image = image.crop((0, 0, image.width, image.width))
     if image.width != TILE or image.height != TILE:
-        # Animated textures stack frames vertically; only the first frame.
-        if image.width == TILE and image.height % TILE == 0:
-            image = image.crop((0, 0, TILE, TILE))
-        else:
-            image = image.resize((TILE, TILE), Image.NEAREST)
+        image = image.resize((TILE, TILE), Image.NEAREST)
     return image
 
 

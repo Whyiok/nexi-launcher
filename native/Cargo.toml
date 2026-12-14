@@ -1,0 +1,21 @@
+[package]
+name = "nexi-native"
+version = "0.1.0"
+edition = "2021"
+description = "CPU-heavy helpers for the Nexi Launcher (world map rendering, checksums)"
+license = "MIT"
+
+[lib]
+name = "nexi_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["abi3-py310", "extension-module"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+sha1 = "0.11"
+rayon = "1.10"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

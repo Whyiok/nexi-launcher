@@ -39,6 +39,23 @@ ACCOUNT_SECRET_FIELDS = {
     "nexi": ("token",),
 }
 
+
+def register_account_secrets(kind, fields):
+    """Declare secret fields for an account type owned by a plugin.
+
+    Called with the plugin's manifest (``account_types[].secret_fields``) so
+    third-party tokens are encrypted exactly like the built-in ones.
+    """
+    kind = str(kind or "").strip().lower()
+    if not kind:
+        return
+    clean = tuple(str(field) for field in (fields or [])
+                  if isinstance(field, str) and field)
+    if not clean:
+        return
+    merged = tuple(ACCOUNT_SECRET_FIELDS.get(kind, ())) + clean
+    ACCOUNT_SECRET_FIELDS[kind] = tuple(dict.fromkeys(merged))
+
 # Sections of accounts.json that hold a secret value directly.
 STORE_SECRET_FIELDS = (("curseforge", "api_key"),)
 

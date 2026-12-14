@@ -5,17 +5,16 @@ Minecraft: Java Edition. There is no offline mode and no third-party auth, so
 every launch is backed by a real licence check.
 """
 
-import secrets
 import threading
 import time
 import urllib.request
 
 from ..logging_setup import log
 from ..ms_auth import (
-    LoopbackServer, MCNotOwnedError, MSRequestError, MS_CLIENT_ID_DEFAULT,
-    MS_SCOPE, MS_TOKEN_URL, _http_json, minecraft_entitlements,
-    minecraft_login, minecraft_profile, ms_authorize_url, ms_exchange_code,
-    pkce_pair, xbox_authenticate, xbox_xsts,
+    MCNotOwnedError, MSRequestError, MS_CLIENT_ID_DEFAULT, MS_SCOPE,
+    MS_TOKEN_URL, _http_json, minecraft_entitlements, minecraft_login,
+    minecraft_profile, ms_device_code, ms_poll_device_code, xbox_authenticate,
+    xbox_xsts,
 )
 from ..util import open_in_system
 
@@ -29,6 +28,9 @@ class AccountsApi:
                         "error": "That account no longer exists.",
                         "state": self.state()}
             self._active_account_id = str(account_id)
+            if account["type"] == "offline":
+                # The game uses the nickname when there is no session.
+                self.player = account["name"]
             self._save()
         return {"ok": True, "state": self.state()}
 
@@ -62,17 +64,20 @@ class AccountsApi:
             if self._active_account_id == account["id"]:
                 self._active_account_id = self._accounts[0]["id"] \
                     if self._accounts else ""
+                active = self._active_account()
+                if active is not None and active["type"] == "offline":
+                    self.player = active["name"]
             self._save()
         log.info("Account removed: %s (%s)", account["name"], account["type"])
         self._event("refresh")
         return {"ok": True, "state": self.state()}
 
     def ms_login(self):
-        """Sign in through the user's own browser (authorization code + PKCE).
+        """Sign in with Microsoft's device-code flow.
 
-        The launcher opens a normal browser window, receives the one-time
-        code on a loopback port and exchanges it itself. No password and no
-        client secret ever touch the launcher.
+        The launcher shows a short code, opens Microsoft's page and polls in
+        the background until the code is approved. No password and no client
+        secret ever touch the launcher, and no local port is needed.
         """
         client_id = MS_CLIENT_ID_DEFAULT
         if not client_id:
@@ -83,30 +88,42 @@ class AccountsApi:
                 and self._ms_device_thread.is_alive():
             return {"ok": False, "error": "Sign-in is already in progress."}
 
-        verifier, challenge = pkce_pair()
-        state = secrets.token_urlsafe(24)
         try:
-            server = LoopbackServer(("localhost", 0), "/", brand="Microsoft")
-        except OSError as exc:
+            device = ms_device_code(client_id)
+        except MSRequestError as exc:
+            log.warning("Microsoft device-code request failed: %s", exc)
             return {"ok": False,
-                    "error": f"Could not open a local sign-in port: {exc}"}
-        port = server.server_address[1]
-        # Microsoft treats http://localhost as a native redirect and ignores
-        # the port, so one loopback URI covers every run.
-        redirect_uri = f"http://localhost:{port}/"
-        url = ms_authorize_url(client_id, redirect_uri, state, challenge)
+                    "error": f"Could not start Microsoft sign-in: {exc}"}
+        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+            return {"ok": False,
+                    "error": f"Could not reach Microsoft: {exc}"}
+
+        device_code = str(device.get("device_code") or "")
+        user_code = str(device.get("user_code") or "")
+        url = str(device.get("verification_uri")
+                  or "https://microsoft.com/devicelogin")
+        if not device_code or not user_code:
+            return {"ok": False,
+                    "error": "Microsoft did not return a sign-in code."}
+        try:
+            interval = max(2, int(device.get("interval") or 5))
+            expires = max(60, int(device.get("expires_in") or 900))
+        except (TypeError, ValueError):
+            interval, expires = 5, 900
 
         self._ms_device_stop = threading.Event()
         self._ms_device_thread = threading.Thread(
-            target=self._ms_code_worker,
-            args=(server, client_id, redirect_uri, verifier, state),
+            target=self._ms_device_worker,
+            args=(device_code, client_id, interval, expires),
             name="ms-login", daemon=True)
         self._ms_device_thread.start()
 
         open_in_system(url)
-        log.info("Microsoft browser sign-in started on port %s", port)
-        self._event("msauth", status="browser", verification_uri=url)
-        return {"ok": True, "browser": True, "verification_uri": url}
+        log.info("Microsoft device sign-in started (code %s)", user_code)
+        self._event("msauth", status="device", user_code=user_code,
+                    verification_uri=url, expires_in=expires)
+        return {"ok": True, "device": True, "user_code": user_code,
+                "verification_uri": url, "expires_in": expires}
 
     def ms_cancel_login(self):
         self._ms_device_stop.set()
@@ -124,61 +141,55 @@ class AccountsApi:
         log.info("Microsoft account removed")
         return {"ok": True, "state": self.state()}
 
-    def _ms_code_worker(self, server, client_id, redirect_uri, verifier,
-                        state):
-        """Wait for the browser redirect, then finish the sign-in."""
-        deadline = time.monotonic() + 300
-        server.timeout = 1.0
-        result = None
-        try:
-            while time.monotonic() < deadline:
+    def _ms_device_worker(self, device_code, client_id, interval, expires):
+        """Poll Microsoft until the player approves the device code."""
+        deadline = time.monotonic() + expires
+        while time.monotonic() < deadline:
+            # Sleep in short steps so Cancel reacts immediately.
+            wake_at = time.monotonic() + interval
+            while time.monotonic() < wake_at:
                 if self._ms_device_stop.is_set():
                     self._event("msauth", status="cancelled")
                     return
-                server.handle_request()
-                if server.result is not None:
-                    result = server.result
-                    break
-        finally:
+                time.sleep(0.25)
+            if self._ms_device_stop.is_set():
+                self._event("msauth", status="cancelled")
+                return
             try:
-                server.server_close()
-            except OSError:
-                pass
-
-        if result is None:
-            self._event("msauth", status="error",
-                        message="The browser sign-in timed out. Start again.")
+                token = ms_poll_device_code(client_id, device_code)
+            except MSRequestError as exc:
+                payload = getattr(exc, "payload", {}) or {}
+                error = str(payload.get("error") or "").lower()
+                if error == "authorization_pending":
+                    continue
+                if error == "slow_down":
+                    interval = min(interval + 5, 30)
+                    continue
+                if error in ("expired_token", "code_expired"):
+                    self._event("msauth", status="error",
+                                message="The Microsoft sign-in code expired. "
+                                        "Start again.")
+                    return
+                if error in ("authorization_declined", "access_denied"):
+                    self._event("msauth", status="error",
+                                message="Sign-in was cancelled in the "
+                                        "browser.")
+                    return
+                if error:
+                    self._event("msauth", status="error", message=str(exc))
+                    return
+                # A network hiccup should not kill a valid code.
+                log.warning("Device sign-in poll failed: %s", exc)
+                interval = min(interval + 2, 15)
+                continue
+            except (urllib.error.URLError, OSError, TimeoutError) as exc:
+                log.warning("Device sign-in poll failed: %s", exc)
+                interval = min(interval + 2, 15)
+                continue
+            self._finish_ms_login(token)
             return
-        if result.get("error"):
-            description = (result.get("error_description") or [""])[0]
-            self._event("msauth", status="error",
-                        message=description or "Sign-in was cancelled.")
-            return
-        if (result.get("state") or [""])[0] != state:
-            self._event("msauth", status="error",
-                        message="The sign-in response did not match this "
-                                "request. Start again.")
-            return
-        code = (result.get("code") or [""])[0]
-        if not code:
-            self._event("msauth", status="error",
-                        message="Microsoft returned no authorization code.")
-            return
-        try:
-            token = ms_exchange_code(client_id, code, redirect_uri, verifier)
-        except MSRequestError as exc:
-            log.warning("MS code exchange failed: %s", exc)
-            message = str(exc)
-            if "redirect" in message.lower():
-                message = ("Microsoft rejected the sign-in redirect. Install "
-                           "the latest launcher build and try again.")
-            self._event("msauth", status="error", message=message)
-            return
-        except (urllib.error.URLError, OSError, TimeoutError) as exc:
-            self._event("msauth", status="error",
-                        message=f"Could not reach Microsoft: {exc}")
-            return
-        self._finish_ms_login(token)
+        self._event("msauth", status="error",
+                    message="The Microsoft sign-in code expired. Start again.")
 
     def _finish_ms_login(self, token):
         try:

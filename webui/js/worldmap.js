@@ -2,71 +2,11 @@
 
 /* --------------------------------------------------------------- world map */
 
-/* The panel prefers BlueMap: its CLI renders the save with real LOD and its
-   own free-flight web app is embedded in an iframe. When the renderer cannot
-   be installed (no Java, no network) the launcher's small voxel view below is
-   used instead. */
+/* The panel shows the launcher's own 3D preview: real block geometry built
+   from the save's region files. Plugins may add their own view to the map
+   dialog. */
 
 const MAP_HINT = "Click to look · WASD to fly · Space/Shift up-down · Wheel — speed";
-const MAP_HINT_BLUEMAP = "BlueMap · WASD to fly · Space/Shift up/down · Wheel to change speed · H for help";
-
-function mapSleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function mapOpenBlueMap(seq, slug, world, name) {
-  const frame = $("#map-frame");
-  const hint = $("#map-hint");
-  if (!frame || typeof call !== "function") return false;
-  let state = null;
-  try {
-    state = await call("bluemap_open", slug, world);
-  } catch (err) {
-    console.warn("worldmap: bluemap_open failed", err);
-    return false;
-  }
-  const deadline = Date.now() + 20 * 60 * 1000;
-  while (mapView.open && seq === mapView.request && Date.now() < deadline) {
-    if (state && state.ok === false) return false;
-    if (state && state.state === "ready" && state.url) {
-      if (frame.getAttribute("src") !== state.url) frame.src = state.url;
-      frame.hidden = false;
-      mapView.mode = "bluemap";
-      mapSetState("");
-      /* Tiles appear as BlueMap renders them; the footer follows the progress
-         so the first minutes do not look like a broken map. */
-      const watch = async () => {
-        while (mapView.open && seq === mapView.request) {
-          const message = state && state.message;
-          if (hint) {
-            hint.textContent = message
-              ? `${message} · you can already fly around`
-              : MAP_HINT_BLUEMAP;
-          }
-          if (!message) return;
-          await mapSleep(5000);
-          try {
-            state = await call("bluemap_status");
-          } catch (err) {
-            /* A busy renderer can drop one poll; keep the hint truthful. */
-            await mapSleep(5000);
-          }
-        }
-      };
-      watch();
-      return true;
-    }
-    if (state && state.state === "error") return false;
-    mapSetState((state && state.message) || "Preparing BlueMap…");
-    await mapSleep(1200);
-    try {
-      state = await call("bluemap_status");
-    } catch (err) {
-      return false;
-    }
-  }
-  return false;
-}
 
 /* A save is rendered as a top-down relief PNG by nexi/worldmap.py; this panel
    is the interactive part: drag to move, wheel (or the buttons) to zoom, with
@@ -194,79 +134,82 @@ async function openWorldMap(slug, world, name, profileName) {
   els.coords.textContent = "";
   els.image.hidden = true;
   els.image.removeAttribute("src");
-  const frame = $("#map-frame");
-  if (frame) {
-    frame.hidden = true;
-    frame.removeAttribute("src");
-  }
   const hint = $("#map-hint");
   if (hint) hint.textContent = MAP_HINT;
   if (typeof map3dDispose === "function") map3dDispose();
-  mapSetState("Preparing the 3D map…");
+  mapSetState("Building the 3D view…");
   els.viewer.classList.remove("hidden");
 
   const seq = ++mapView.request;
 
-  // BlueMap first: real renders, real LOD, its own free-flight camera.
-  const blue = await mapOpenBlueMap(seq, slug, world, mapView.name);
-  if (!mapView.open || seq !== mapView.request) return;
-  if (blue) {
-    mapSetState("");
-    return;
-  }
-  mapSetState("Reading the world…");
-
+  /* Clicking a world opens the launcher's own streaming 3D view: a ring of
+     32x32 block tiles is meshed on demand and kept around the camera. */
   let result = null;
   try {
-    result = await call("world_map", slug, world);
-    console.log("worldmap: API result:", result);
+    result = await call("world_info", slug, world);
   } catch (err) {
-    console.error("worldmap: API error:", err);
+    console.error("worldmap: preview API error:", err);
     result = { ok: false, error: "Could not read this world." };
   }
   if (!mapView.open || seq !== mapView.request) return;
-  if (!result || !result.ok) {
-    mapSetState((result && result.error) || "Could not read this world.", true);
-    return;
-  }
-  
-  // Real-time 3D: WebGL mesh built from the height and block maps.
-  mapView.mode = "3d";
-  mapView.origin = Array.isArray(result.origin) ? result.origin : [0, 0];
-  mapView.pixels = Array.isArray(result.pixels) ? result.pixels : [0, 0];
-  mapView.step = Number(result.step) || 1;
-  const chunks = Number(result.chunks);
-  const size = Array.isArray(result.blocks)
-    ? `${result.blocks[0]}×${result.blocks[1]} blocks` : "";
-  els.meta.textContent = [profileName ? `in ${profileName}` : "", size,
-    chunks > 0 ? `${chunks} chunks` : ""].filter(Boolean).join(" · ");
-  mapUpdateCoords(0, 0);
-
-  mapSetState("Building the 3D view…");
-  let shown = false;
-  if (typeof map3dLoad === "function") {
-    try {
-      console.log("worldmap: calling map3dLoad with mode:", result.mode);
-      shown = await map3dLoad(result);
-      console.log("worldmap: map3dLoad returned:", shown);
-    } catch (err) {
-      console.error("worldmap: map3dLoad error:", err);
-      shown = false;
+  if (result && result.ok) {
+    mapView.mode = "3d";
+    const tile = Number(result.tile) || 32;
+    els.meta.textContent = [
+      profileName ? `in ${profileName}` : "",
+      tile ? `${tile}×${tile} block tiles` : "",
+    ].filter(Boolean).join(" · ");
+    let shown = false;
+    if (typeof map3dLoad === "function") {
+      try {
+        shown = await map3dLoad({
+          ...result,
+          slug,
+          world,
+          onStats: (stats) => {
+            if (!mapView.open || seq !== mapView.request) return;
+            const parts = [
+              profileName ? `in ${profileName}` : "",
+              stats.tiles ? `${stats.tiles} tiles` : "",
+              stats.faces ? `${Math.round(stats.faces / 1000)}k faces` : "",
+            ].filter(Boolean);
+            els.meta.textContent = parts.join(" · ");
+          },
+        });
+      } catch (err) {
+        console.error("worldmap: map3dLoad error:", err);
+        shown = false;
+      }
     }
+    if (!mapView.open || seq !== mapView.request) return;
+    if (shown) {
+      mapSetState("");
+      return;
+    }
+  } else if (result && result.error) {
+    console.warn("worldmap: preview failed:", result.error);
+  }
+
+  /* Older worlds or a machine without WebGL2: show the isometric render. */
+  mapSetState("Rendering a fallback view…");
+  let fallback = null;
+  try {
+    fallback = await call("world_map", slug, world, "3d");
+  } catch (err) {
+    console.error("worldmap: fallback API error:", err);
   }
   if (!mapView.open || seq !== mapView.request) return;
-  if (shown) {
-    mapSetState("");
+  if (!fallback || !fallback.ok || !fallback.isoUrl) {
+    mapSetState((result && result.error)
+      || (fallback && fallback.error)
+      || "Could not read this world.", true);
     return;
   }
-
-  // No WebGL: fall back to the isometric picture of the same world.
   mapView.mode = "isometric";
-  mapView.url = result.isoUrl || "";
-  if (!mapView.url) {
-    mapSetState("3D view needs WebGL, which is turned off here.", true);
-    return;
-  }
+  mapView.origin = Array.isArray(fallback.origin) ? fallback.origin : [0, 0];
+  mapView.pixels = Array.isArray(fallback.pixels) ? fallback.pixels : [0, 0];
+  mapView.step = Number(fallback.step) || 1;
+  mapView.url = fallback.isoUrl;
   els.image.src = mapView.url;
 }
 
@@ -276,11 +219,6 @@ function closeWorldMap() {
   mapView.open = false;
   mapView.request += 1;
   if (typeof map3dDispose === "function") map3dDispose();
-  const frame = $("#map-frame");
-  if (frame) {
-    frame.hidden = true;
-    frame.removeAttribute("src");
-  }
   els.viewer.classList.add("hidden");
   els.image.removeAttribute("src");
   els.image.hidden = true;

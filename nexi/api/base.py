@@ -14,9 +14,11 @@ from pathlib import Path
 
 from .. import config
 from .. import media
+from ..banners import default_banner
 from ..config import (DATA_DIR, MC, NEXI_BASE_URL_DEFAULT, NEXI_BASE_URL_LEGACY,
                       PETS_DIR, app_dir)
 from ..game_options import normalize_defaults
+from ..instances import mods_folder_signature, set_profile_banner_file
 from ..logging_setup import log
 from ..net import normalize_proxy, set_dns, set_proxy
 from ..secret_store import (protect_account,
@@ -41,7 +43,8 @@ class BaseApi:
         "shared_sync": "shared", "shared_auto_sync": "shared",
         "modpack_install": "modpack", "modpack_update": "modpack",
         "world_action": "backup", "world_restore": "backup",
-        "world_import": "backup", "world_export": "backup",
+        "world_import": "backup", "world_import_upload": "backup",
+        "world_export": "backup",
         "vcs_snapshot": "snapshot", "vcs_restore": "snapshot",
         "vcs_delete": "snapshot", "vcs_sync": "snapshot",
         "vcs_pull": "snapshot",
@@ -193,6 +196,16 @@ class BaseApi:
         ms = self._saved("ms", {})
         if not isinstance(ms, dict):
             ms = {}
+        # Plugins run as trusted code; a broken one is reported by the
+        # Plugins settings card instead of stopping the launcher. Manifests
+        # are read before the account store so plugin account types (offline,
+        # Ely.by, ...) keep their fields and their tokens are encrypted.
+        from ..plugins import PluginManager
+        self._plugins = PluginManager(self)
+        try:
+            self._plugins.discover()
+        except Exception:
+            log.exception("plugins: could not read plugin manifests")
         # Account tokens live in accounts.json, never in settings.json, and
         # only as encrypted blobs (secret_store), so that file is safe to copy
         # or share. No third-party API keys are stored at all.
@@ -238,7 +251,17 @@ class BaseApi:
         if nexi_migrated:
             self._save()
         self.refresh_instances(select=self.selected_slug)
+        # Notice jars copied, renamed or deleted outside the launcher, so the
+        # Mods pane updates without pressing Refresh.
+        self._mods_watch_stop = threading.Event()
+        self._mods_watch_thread = threading.Thread(
+            target=self._watch_mods_folder, name="mods-watch", daemon=True)
+        self._mods_watch_thread.start()
         self._adopt_previous_sessions()
+        try:
+            self._plugins.load_enabled()
+        except Exception:
+            log.exception("plugins: could not load enabled plugins")
         self._install_trace()
         log.info("api ready: player=%r ram=%s default_ram=%s java=%r "
                  "instance=%r profiles=%d accounts=%d active=%r",
@@ -430,6 +453,46 @@ class BaseApi:
     def _status(self, screen, text, error=False):
         self._event("status", screen=screen, text=str(text), error=bool(error))
 
+    def _watch_mods_folder(self):
+        """Tell the page when the active profile's mods folder changes.
+
+        Polling a signature is intentionally dependency-free and cheap: only
+        jar names, sizes and mtimes are compared. A change must be stable for
+        one tick before it is announced, so a file that is still being copied
+        is not reported as a half-written jar.
+        """
+        slug, settled, emitted = "", None, None
+        while not self._mods_watch_stop.wait(0.8):
+            try:
+                instance = self.active_instance()
+            except Exception:
+                instance = None
+            if not instance:
+                slug, settled, emitted = "", None, None
+                continue
+            current = str(instance.get("_slug") or self.selected_slug or "")
+            if current != slug:
+                # A different profile: start from its current state without
+                # announcing the switch itself as a folder change.
+                slug = current
+                try:
+                    settled = emitted = mods_folder_signature(
+                        instance["_root"])
+                except Exception:
+                    settled = emitted = None
+                continue
+            try:
+                signature = mods_folder_signature(instance["_root"])
+            except Exception:
+                continue
+            if signature != settled:
+                settled = signature
+                continue
+            if signature == emitted:
+                continue
+            emitted = signature
+            self._event("mods_changed", slug=slug)
+
     def _log(self, channel, line):
         self._event("log", channel=channel, line=str(line))
 
@@ -440,6 +503,16 @@ class BaseApi:
         def log(text):
             self._log(channel, text)
         return log
+
+    def _default_banner(self, instance, version_id, log):
+        """Give a fresh profile the artwork of its Minecraft version."""
+        try:
+            source = default_banner(version_id, log=log)
+            if source is None:
+                return
+            set_profile_banner_file(instance["_root"], source)
+        except Exception as exc:  # noqa: BLE001 - the profile works without art
+            log(f"WARNING: Could not set the default banner: {exc}")
 
     def _saved(self, key, default):
         for path in (Path(self._settings_path()), app_dir() / "settings.json"):
@@ -523,12 +596,14 @@ class BaseApi:
             except OSError:
                 pass
 
-    @staticmethod
-    def _normalize_account(item):
+    def _normalize_account(self, item):
         if not isinstance(item, dict):
             return None
-        kind = str(item.get("type", "") or "")
-        if kind not in ("microsoft", "nexi"):
+        kind = str(item.get("type", "") or "").strip().lower()
+        # Built-in types plus the types plugins declare (offline, ely, ...).
+        # Unknown but well-formed types are kept as well, so a plugin that is
+        # temporarily disabled or missing never erases the accounts it owns.
+        if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,31}", kind):
             return None
         name = str(item.get("name", "") or "").strip()[:16]
         account = {
@@ -560,6 +635,15 @@ class BaseApi:
                 "custom": bool(mc.get("custom")),
                 "linked_at": mc.get("linked_at") or None,
             }
+        elif kind not in ("microsoft", "nexi"):
+            # A plugin-owned type: keep every plain field the plugin stored
+            # (tokens, client ids, kind markers) and drop private/runtime ones.
+            for key, value in item.items():
+                if key.startswith("_") or key in account \
+                        or key == "skin_variant":
+                    continue
+                if isinstance(value, (str, int, float, bool)) or value is None:
+                    account[key] = value
         variant = str(item.get("skin_variant", "") or "")
         if variant in ("classic", "slim"):
             account["skin_variant"] = variant
@@ -609,16 +693,26 @@ class BaseApi:
         return None
 
     def _account_public(self, account):
+        label = ""
+        label_getter = getattr(getattr(self, "_plugins", None),
+                               "account_label", None)
+        if callable(label_getter):
+            try:
+                label = label_getter(account["type"]) or ""
+            except Exception:
+                label = ""
+        label = label or {"microsoft": "Microsoft",
+                          "nexi": "Nexi"}.get(account["type"], "")
         public = {
             "id": account["id"],
             "type": account["type"],
             "name": account["name"],
             "uuid": account.get("uuid", ""),
+            "label": label,
             "active": account["id"] == self._active_account_id,
-            "signed_in": (account["type"] == "nexi"
-                          and bool(account.get("token")))
-            or bool(account.get("uuid")
-                    and account.get("refresh_token")),
+            "signed_in": account["type"] == "offline" or bool(
+                account.get("token") or account.get("refresh_token")
+                or account.get("access_token")),
         }
         if account["type"] == "nexi":
             handle_name = (account.get("username") or account.get("nexi_id")
@@ -643,6 +737,14 @@ class BaseApi:
                 (item for item in self._accounts
                  if item.get("type") == "nexi"
                  and item.get("nexi_id") == account.get("nexi_id")), None)
+        elif account.get("type") == "offline":
+            # Offline accounts have no profile id; the nickname is the key.
+            wanted = str(account.get("name") or "").strip().lower()
+            existing = next(
+                (item for item in self._accounts
+                 if item.get("type") == "offline"
+                 and str(item.get("name") or "").strip().lower() == wanted),
+                None) if wanted else None
         else:
             existing = self._account_for_profile(
                 account["type"], account.get("uuid", ""))
@@ -699,6 +801,10 @@ class BaseApi:
         self._save_accounts()
 
     def on_close(self):
+        try:
+            self._plugins.unload_all()
+        except Exception:
+            log.exception("plugins: unload on close failed")
         self._save()
 
     def set_default_ram(self, value):

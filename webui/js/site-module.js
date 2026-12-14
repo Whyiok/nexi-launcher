@@ -95,6 +95,7 @@ function fillNexiAccount(accounts) {
   const nexiStatus = $("#nexi-status");
   if (nexiStatus) {
     nexiStatus.textContent = nexiAccount ? "signed in" : "not signed in";
+    nexiStatus.classList.toggle("on", Boolean(nexiAccount));
   }
   const showNexiProfile = !!nexiAccount && !nexiFlow.active;
   $("#nexi-signed-out").classList.toggle(

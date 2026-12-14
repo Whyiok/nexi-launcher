@@ -1,11 +1,6 @@
-"""Microsoft OAuth (browser code flow) and Minecraft services login."""
+"""Microsoft OAuth (device-code flow) and Minecraft services login."""
 
-import base64
-import hashlib
-import http.server
 import json
-import secrets
-import threading
 import urllib.parse
 import urllib.request
 
@@ -16,14 +11,18 @@ from .net import open_url
 MS_SCOPE = "XboxLive.signin offline_access"
 
 
+# Nexi Launcher's own Azure app (approved by Mojang on 2026-12-11 for the
+# Minecraft API allow list). Prism's c36a9fb6-... ID was only for local tests.
 MS_CLIENT_ID_DEFAULT = "e0940eeb-b136-4711-ad12-d40ac761cd4d"
 
 
-MS_AUTHORIZE_URL = ("https://login.microsoftonline.com/consumers/"
-                    "oauth2/v2.0/authorize")
+MS_DEVICE_CODE_URL = ("https://login.microsoftonline.com/consumers/"
+                      "oauth2/v2.0/devicecode")
 
 MS_TOKEN_URL = ("https://login.microsoftonline.com/consumers/"
                 "oauth2/v2.0/token")
+
+MS_DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 
 
 XBL_URL = "https://user.auth.xboxlive.com/user/authenticate"
@@ -44,6 +43,10 @@ MC_ENTITLEMENTS_URL = ("https://api.minecraftservices.com/"
 
 
 MC_SKIN_URL = ("https://api.minecraftservices.com/minecraft/profile/skins")
+
+
+MC_CAPE_URL = ("https://api.minecraftservices.com/"
+               "minecraft/profile/capes/active")
 
 
 XSTS_ERRORS = {
@@ -71,15 +74,17 @@ class MSRequestError(Exception):
         super().__init__(detail)
 
 
-def _http_json(url, payload=None, token=None, timeout=60, form=False):
+def _http_json(url, payload=None, token=None, timeout=60, form=False,
+               method=None):
     if payload is None:
         data = None
     elif form:
         data = urllib.parse.urlencode(payload).encode("utf-8")
     else:
         data = json.dumps(payload).encode("utf-8")
-    request = urllib.request.Request(
-        url, data=data, method="POST" if data is not None else "GET")
+    if method is None:
+        method = "POST" if data is not None else "GET"
+    request = urllib.request.Request(url, data=data, method=method)
     request.add_header("Accept", "application/json")
     if data is not None:
         request.add_header(
@@ -107,35 +112,24 @@ def _http_json(url, payload=None, token=None, timeout=60, form=False):
     return json.loads(body) if body else {}
 
 
-def ms_authorize_url(client_id, redirect_uri, state, challenge):
-    """Authorization-code sign-in URL for the user's own browser.
-
-    The code challenge is PKCE (S256), so the app never needs a client secret
-    and a stolen redirect cannot be replayed by another program.
-    """
-    params = {
+def ms_device_code(client_id):
+    """Start a device-code sign-in and return the code the player types."""
+    return _http_json(MS_DEVICE_CODE_URL, {
         "client_id": client_id,
-        "response_type": "code",
-        "redirect_uri": redirect_uri,
-        "response_mode": "query",
         "scope": MS_SCOPE,
-        "state": state,
-        "code_challenge": challenge,
-        "code_challenge_method": "S256",
-        "prompt": "select_account",
-    }
-    return MS_AUTHORIZE_URL + "?" + urllib.parse.urlencode(params)
+    }, form=True)
 
 
-def ms_exchange_code(client_id, code, redirect_uri, verifier):
-    """Swap the one-time code from the browser for Microsoft tokens."""
+def ms_poll_device_code(client_id, device_code):
+    """Poll Microsoft once for the device-code token.
+
+    While the player has not finished, Microsoft answers HTTP 400 with the
+    ``authorization_pending`` error; :class:`MSRequestError` carries it.
+    """
     return _http_json(MS_TOKEN_URL, {
         "client_id": client_id,
-        "grant_type": "authorization_code",
-        "code": code,
-        "redirect_uri": redirect_uri,
-        "code_verifier": verifier,
-        "scope": MS_SCOPE,
+        "grant_type": MS_DEVICE_GRANT,
+        "device_code": device_code,
     }, form=True)
 
 
@@ -227,52 +221,46 @@ def minecraft_profile(token):
     return {"id": profile_id, "name": name}
 
 
-def pkce_pair():
-    """Return (verifier, S256 challenge) for the OAuth2 PKCE flow."""
-    verifier = secrets.token_urlsafe(64)
-    digest = hashlib.sha256(verifier.encode("ascii")).digest()
-    challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
-    return verifier, challenge
+def minecraft_capes(token):
+    """The capes owned by the account, newest profile data first.
+
+    Minecraft only lets a player enable a cape they already own; the launcher
+    never uploads a cape texture. Each entry carries the texture URL and the
+    ``ACTIVE``/``INACTIVE`` state reported by Mojang.
+    """
+    data = _http_json(MC_PROFILE_URL, token=token)
+    capes = data.get("capes") if isinstance(data, dict) else None
+    items = []
+    if not isinstance(capes, list):
+        return items
+    for cape in capes:
+        if not isinstance(cape, dict):
+            continue
+        cape_id = str(cape.get("id") or "").strip()
+        url = str(cape.get("url") or "").strip()
+        # Mojang still serves some old cape URLs over plain http; the texture
+        # host answers over https, so upgrade instead of dropping the cape.
+        if url.startswith("http://"):
+            url = "https://" + url[len("http://"):]
+        if not cape_id or not url.startswith("https://"):
+            continue
+        items.append({
+            "id": cape_id,
+            "url": url,
+            "alias": str(cape.get("alias") or "").strip(),
+            "state": str(cape.get("state") or "").strip(),
+        })
+    return items
 
 
-class LoopbackServer(http.server.HTTPServer):
-    """Local receiver for the OAuth redirect on ``http://localhost:{port}/``."""
-
-    allow_reuse_address = True
-
-    def __init__(self, address, callback_path, brand="Microsoft"):
-        super().__init__(address, _LoopbackHandler)
-        self.callback_path = callback_path.rstrip("/") or "/"
-        self.brand = brand
-        self.result = None
-        self.event = threading.Event()
+def minecraft_set_cape(token, cape_id=""):
+    """Enable an owned cape, or hide the current one when *cape_id* is empty."""
+    cape_id = str(cape_id or "").strip()
+    if cape_id:
+        # Mojang's cape endpoint only accepts PUT; POST answers 405.
+        return _http_json(MC_CAPE_URL, {"capeId": cape_id}, token=token,
+                          method="PUT")
+    return _http_json(MC_CAPE_URL, token=token, method="DELETE")
 
 
-class _LoopbackHandler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        parsed = urllib.parse.urlparse(self.path)
-        path = parsed.path.rstrip("/") or "/"
-        if path != self.server.callback_path:
-            self._reply(404, "<!doctype html><meta charset='utf-8'>"
-                             "<h1>Not found</h1>")
-            return
-        self.server.result = urllib.parse.parse_qs(parsed.query)
-        self.server.event.set()
-        self._reply(200, "<!doctype html><meta charset='utf-8'>"
-                         f"<title>{self.server.brand}</title>"
-                         "<body style='font:16px Segoe UI,sans-serif;"
-                         "background:#0a0a0a;color:#f4f4f4;display:grid;"
-                         "place-items:center;height:100vh;margin:0'>"
-                         f"<p>{self.server.brand} sign-in complete — you can "
-                         "close this tab and return to the launcher.</p>")
 
-    def _reply(self, status, html):
-        body = html.encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, fmt, *args):
-        log.debug("Microsoft callback: " + fmt, *args)

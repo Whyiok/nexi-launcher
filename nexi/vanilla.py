@@ -1,11 +1,11 @@
 """Vanilla version install and file verification."""
 
-import hashlib
 import json
 import threading
 from pathlib import Path
 
 from .config import ARCH, MC, OS_NAME
+from . import native
 from .loaders import maven_path
 from .net import _download_many, _download_with_retry, http_get
 from .util import InstallCancelled
@@ -203,26 +203,42 @@ def install_vanilla(version_id: str, entry, log=lambda _text: None,
     return data
 
 
-def _sha1_file(path: Path) -> str:
-    digest = hashlib.sha1()
-    with Path(path).open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+def _intact_map(jobs, cancel=None) -> dict:
+    """Path -> is the file present, the right size and matching its SHA-1.
 
-
-def _file_intact(path, size=None, sha1="") -> bool:
-    path = Path(path)
-    try:
-        if not path.is_file():
-            return False
-        if size is not None and path.stat().st_size != int(size):
-            return False
-        if sha1 and _sha1_file(path) != str(sha1).lower():
-            return False
-        return True
-    except (OSError, ValueError):
-        return False
+    Checking a whole install means hashing thousands of small files, and the
+    time mostly goes into waiting for the disk (and the antivirus). The digests
+    are therefore computed as one parallel batch instead of file by file.
+    """
+    state = {}
+    pending = []
+    for _url, target, size, sha1 in jobs:
+        key = str(target)
+        if key in state:
+            continue
+        try:
+            path = Path(target)
+            if not path.is_file():
+                state[key] = False
+                continue
+            if size is not None and path.stat().st_size != int(size):
+                state[key] = False
+                continue
+        except (OSError, ValueError):
+            state[key] = False
+            continue
+        if not sha1:
+            state[key] = True
+            continue
+        if cancel is not None and cancel.is_set():
+            raise InstallCancelled()
+        state[key] = False
+        pending.append((key, str(sha1).lower()))
+    if pending:
+        digests = native.sha1_files([key for key, _want in pending])
+        for (key, want), digest in zip(pending, digests):
+            state[key] = digest == want
+    return state
 
 
 def _asset_verify_jobs(data: dict):
@@ -299,11 +315,12 @@ def verify_version_files(version_id: str, log=lambda _text: None,
         runtime_paths = []
 
     log(f"Checking {len(jobs) + len(runtime_paths)} files for {version_id}…")
+    intact = _intact_map(jobs, cancel)
     missing = []
     for index, (url, target, size, sha1) in enumerate(jobs, 1):
         if cancel is not None and cancel.is_set():
             raise InstallCancelled()
-        if not _file_intact(target, size, sha1):
+        if not intact.get(str(target), False):
             try:
                 Path(target).unlink()
             except OSError:

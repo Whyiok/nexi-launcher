@@ -692,7 +692,7 @@ async function installMod() {
     if (!installContextIsCurrent(context)) return;
     screenStatus("mods", result.message || "Done.");
     await refreshModStatus();
-    if (installContextIsCurrent(context)) await loadProfileContents(true);
+    if (installContextIsCurrent(context)) await loadProfileContents(true, true);
     return;
   }
   if (installContextIsCurrent(context)) {
@@ -750,7 +750,7 @@ async function installSelected() {
     : `Installed ${done} ${done === 1 ? "item" : "items"}.`, !!errors.length);
   if (done) {
     await refreshModStatus();
-    if (installContextIsCurrent(context)) await loadProfileContents(true);
+    if (installContextIsCurrent(context)) await loadProfileContents(true, true);
   }
 }
 
@@ -782,7 +782,7 @@ async function uninstallMod() {
     // Update the cached profile pane in place; no full reload.
     if (detail.slug !== context.instanceSlug
         || !dropProfileContent(context.kind, filename)) {
-      if (installContextIsCurrent(context)) await loadProfileContents(true);
+      if (installContextIsCurrent(context)) await loadProfileContents(true, true);
     }
     return;
   }

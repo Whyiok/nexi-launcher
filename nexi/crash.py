@@ -35,6 +35,15 @@ def _description(report_text: str) -> str:
     return match.group(1).strip() if match else ""
 
 
+def _level_name(report_text: str, log_text: str) -> str:
+    """The world that was open when the game died, if the log names it."""
+    for source in (report_text, log_text):
+        match = re.search(r"^Level name:\s*(.+)$", source, re.MULTILINE)
+        if match:
+            return match.group(1).strip()
+    return ""
+
+
 def _excerpt(report_text: str, log_text: str, stderr_text: str = "") -> str:
     interesting = []
     keys = ("exception", "error", "caused by", "fatal", "crash", "failed",
@@ -79,6 +88,7 @@ def diagnose_crash(game_dir, exit_code, ram=0, ram_max=16,
         "report": str(report) if report else "",
         "report_name": report.name if report else "",
         "description": description,
+        "world": _level_name(report_text, log_text),
     }
 
     if _has(text, "outofmemoryerror", "java heap space",
@@ -145,9 +155,15 @@ def diagnose_crash(game_dir, exit_code, ram=0, ram_max=16,
     if _has(text, "incompatible mod set", "mod resolution encountered an error",
             "missing or unsupported mandatory dependencies",
             "duplicate mods", "incompatible mods found",
-            "mod resolution failed", "mods.toml"):
+            "mod resolution failed", "mods.toml",
+            "mixin apply failed", "mixin transformation",
+            "invalidinjectionexception", "mixin config", "mixinextras",
+            "mixin.injection", "mixin apply",
+            "nosuchmethoderror", "nosuchfielderror", "abstractmethoderror",
+            "mod loading issue", "modlauncher error"):
         fix = ({"action": "disable_mods", "label": "Disable mods"}
                if mods_present else None)
+        mixin = _has(text, "mixin")
         steps = []
         if fix:
             steps.append("Use Auto-fix to move the mods folder aside — the "
@@ -161,12 +177,17 @@ def diagnose_crash(game_dir, exit_code, ram=0, ram_max=16,
         steps.append("Add mods back in small groups to find the one that "
                      "breaks the game.")
         crash.update(
-            kind="mods",
+            kind="mixin" if mixin else "mods",
             title="A mod stopped the game from starting",
-            summary="The loader found conflicting, missing or incompatible "
-                    "mods and refused to launch.",
-            why="Mods must match the game version and the loader, and every "
-                "dependency has to be installed at a compatible version.",
+            summary=("A mod could not be patched into the game (a mixin "
+                     "failed), so Minecraft stopped." if mixin else
+                     "The loader found conflicting, missing or incompatible "
+                     "mods and refused to launch."),
+            why=("Mixin patches are version-specific: a mod built for another "
+                 "Minecraft or loader version, or a second copy of the same "
+                 "mod, breaks the patch and stops the game." if mixin else
+                 "Mods must match the game version and the loader, and every "
+                 "dependency has to be installed at a compatible version."),
             steps=steps,
             fix=fix)
         return crash
@@ -174,7 +195,8 @@ def diagnose_crash(game_dir, exit_code, ram=0, ram_max=16,
     if _has(text, "failed to locate library", "missing library",
             "invalid or corrupt jarfile", "error opening zip file",
             "could not find or load main class", "unable to access jarfile",
-            "noclassdeffounderror", "classnotfoundexception", "jvm.cfg"):
+            "noclassdeffounderror", "classnotfoundexception", "jvm.cfg",
+            "0xc0000135", "0xc000007b", "vcruntime", "msvcp140"):
         crash.update(
             kind="files",
             title="Game files are missing or damaged",
@@ -185,11 +207,34 @@ def diagnose_crash(game_dir, exit_code, ram=0, ram_max=16,
                 "a version without all of its libraries.",
             steps=[
                 "Use Auto-fix to re-download any missing or damaged files.",
+                "If the error names vcruntime or msvcp, install the Microsoft "
+                "Visual C++ Redistributable (x64) and start the game again.",
                 "If an antivirus lists a game file as a threat, add the "
                 "launcher folder to its exclusions.",
                 "Start the game again after the check finishes.",
             ],
             fix={"action": "verify_files", "label": "Verify game files"})
+        return crash
+
+    if _has(text, "shaderpack", "shader compilation", "glsl", "createprogram",
+            "program link", "iris shaders", "iris-shaders"):
+        steps = ["Use Auto-fix to switch the shaderpacks folder off — the "
+                 "game will start without shaders."]
+        steps.append("Reinstall the shaderpack, or pick one built for this "
+                     "Minecraft version.")
+        steps.append("Update the graphics driver if the game also crashes "
+                     "without shaders.")
+        crash.update(
+            kind="shaders",
+            title="A shader pack could not be loaded",
+            summary="Minecraft or the shader mod failed while compiling the "
+                    "active shader pack, so the game stopped.",
+            why="Shader packs target specific versions of Iris/OptiFine and "
+                "Minecraft, and a partially copied pack or a driver that "
+                "cannot compile it will stop the game.",
+            steps=steps,
+            fix={"action": "disable_shaderpacks",
+                 "label": "Switch shaders off"})
         return crash
 
     if _has(text, "pixel format not accelerated", "glfw error",
@@ -222,6 +267,24 @@ def diagnose_crash(game_dir, exit_code, ram=0, ram_max=16,
                 "can all interrupt the game this way.",
             steps=steps,
             fix=fix)
+        return crash
+
+    if _has(text, "level.dat", "chunk file at", "corrupted chunk",
+            "region file", "failed to load level", "corrupted save"):
+        world = crash.get("world") or "this world"
+        crash.update(
+            kind="world",
+            title="The world could not be loaded",
+            summary=f'Minecraft failed while reading the save "{world}".',
+            why="The save was interrupted while writing, the disk ran out of "
+                "space, or an old world was opened by a much newer version.",
+            steps=[
+                "Use Auto-fix to restore the newest world backup if one "
+                "exists (the damaged save is left untouched).",
+                "Open the world with the Minecraft version it was created in.",
+                "Check that the disk has free space before playing again.",
+            ],
+            fix=None)
         return crash
 
     if _has(text, "invalid session", "failed to authenticate",

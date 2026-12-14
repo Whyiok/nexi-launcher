@@ -1,12 +1,25 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+# ddgs discovers its backends at runtime with pkgutil/importlib, which
+# PyInstaller cannot see, so the engine modules are collected explicitly.
+from PyInstaller.utils.hooks import collect_submodules
+
+import os
+
+ddgs_modules = collect_submodules('ddgs.engines') + ['ddgs.ddgs']
+
+# The Rust accelerators are optional: build them with native/build.ps1. Without
+# the extension the launcher falls back to Pillow and hashlib.
+_native_ext = os.path.join(SPECPATH, '..', 'nexi', 'nexi_native.pyd')
+binaries = [(_native_ext, 'nexi')] if os.path.isfile(_native_ext) else []
+
 
 a = Analysis(
     ['../launcher.py'],
     pathex=['..'],
-    binaries=[],
-    datas=[('../webui', 'webui')],
-    hiddenimports=[],
+    binaries=binaries,
+    datas=[('../webui', 'webui'), ('../builtin_plugins', 'builtin_plugins')],
+    hiddenimports=ddgs_modules,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

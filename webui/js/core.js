@@ -81,7 +81,7 @@ let S = {
 let screen = "home";
 let booted = false;
 
-const msFlow = { active: false };
+const msFlow = { active: false, pending: false, code: "", uri: "" };
 const nexiFlow = { active: false, login: "", email: "" };
 
 const versions = {
@@ -111,7 +111,7 @@ const mods = { hits: [], selected: -1, loader: "any", game: "", kind: "mod",
 /* Each profile keeps its own mod browser: search text, results and selection. */
 const browserStates = new Map();
 const detail = { slug: "", contents: null, loading: false, pane: "mods",
-                 request: 0 };
+                 request: 0, scrollSlug: "" };
 let iconsKey = "";
 const lb = { label: "Fabric", builds: [], selected: -1, key: "", loading: false, busy: false,
              statusText: "", statusError: false, startedAt: 0, ticker: null };
@@ -127,8 +127,12 @@ const gameLogs = {
   visible: () => screen === "profiles" && detail.pane === "logs",
 };
 /* Screenshot previews: the grid rechecks the folder while it is visible and
-   re-renders only when a new file or a size changes. */
-const shots = { timer: null, key: "", open: null };
+   re-renders only when a new file or a size changes. The viewer keeps the
+   full list so the arrows can page through it without asking the backend. */
+const shots = {
+  timer: null, key: "", open: null, list: [], index: 0, slug: "",
+  zoom: 1, panX: 0, panY: 0, bound: false, copyTimer: 0,
+};
 
 const createLogLines = [];
 const loaderLogLines = [];
@@ -136,6 +140,18 @@ const loaderLogLines = [];
 /* ---------------------------------------------------------------- helpers */
 
 function api() { return window.pywebview && window.pywebview.api; }
+
+async function callQuiet(method, ...args) {
+  const bridge = api();
+  if (!bridge || typeof bridge[method] !== "function") {
+    return { error: "The interface is still starting." };
+  }
+  try {
+    return (await bridge[method](...args)) ?? {};
+  } catch (err) {
+    return { error: String((err && err.message) || err) };
+  }
+}
 
 async function call(method, ...args) {
   const bridge = api();
@@ -761,12 +777,13 @@ function setSeg(selector, value) {
 
 const FILL_CONTAINERS = [
   "#tabs", "#side-nav", "#detail-tabs",
-  "#skin-seg",
+  "#skin-library-seg",
   "#kind-seg", "#source-seg", "#loader-seg", "#mods-seg", "#loaders-seg",
   "#mode-seg", "#lang-seg", "#winter-seg", "#nav-seg", "#builds-seg",
   "#pet-seg",
   "#settings-tabs", "#logs-tabs",
   "#welcome-mode", "#welcome-design",
+  ".home-view-tabs", "#welcome-pack-sources",
 ];
 
 const hoverButtons = new WeakMap();
@@ -881,6 +898,15 @@ function initSegHover() {
       const button = event.target.closest("button");
       if (!button || button.parentElement !== container) return;
       if (button.disabled) {
+        if (!hoverButtons.has(container)) return;
+        hoverButtons.delete(container);
+        updateSegHover(container);
+        return;
+      }
+      // The active button already sits on the solid fill; a second
+      // translucent pill on top of it would only muddy the accent.
+      if (button.classList.contains("on")
+          || button.classList.contains("active")) {
         if (!hoverButtons.has(container)) return;
         hoverButtons.delete(container);
         updateSegHover(container);

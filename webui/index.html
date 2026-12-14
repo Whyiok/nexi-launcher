@@ -53,6 +53,9 @@
   <symbol id="i-plus" viewBox="0 0 24 24">
     <path d="M12 5v14M5 12h14"/>
   </symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24">
+    <path d="M5 12h14"/>
+  </symbol>
   <symbol id="i-mods" viewBox="0 0 24 24">
     <rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/>
     <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/>
@@ -135,8 +138,14 @@
   <symbol id="i-chev" viewBox="0 0 24 24">
     <path d="m6.5 9.5 5.5 5.5 5.5-5.5"/>
   </symbol>
+  <symbol id="i-move" viewBox="0 0 24 24">
+    <path d="M12 3v18M3 12h18M9.4 5.6 12 3l2.6 2.6M9.4 18.4 12 21l2.6-2.6M5.6 9.4 3 12l2.6 2.6M18.4 9.4 21 12l-2.6 2.6"/>
+  </symbol>
   <symbol id="i-arrow-left" viewBox="0 0 24 24">
     <path d="M19 12H5.4M11 5.6 4.6 12l6.4 6.4"/>
+  </symbol>
+  <symbol id="i-arrow-right" viewBox="0 0 24 24">
+    <path d="M5 12h13.6M13 5.6l6.4 6.4-6.4 6.4"/>
   </symbol>
   <symbol id="i-external" viewBox="0 0 24 24">
     <path d="M13.4 5H5.8c-.9 0-1.6.7-1.6 1.6v11.6c0 .9.7 1.6 1.6 1.6h11.6c.9 0 1.6-.7 1.6-1.6v-7.6"/>
@@ -184,28 +193,9 @@
 <canvas class="festive-snow" id="festive-snow" aria-hidden="true"></canvas>
 
 <div class="app">
-  <header class="titlebar">
+  <!-- One bar holds everything: brand, search, tabs and the window buttons. -->
+  <header class="titlebar topbar">
     <div class="titlebar-drag pywebview-drag-region"></div>
-    <div class="titlebar-controls">
-      <button class="titlebar-btn restart" id="btn-restart-launcher" type="button"
-              title="Restart Nexi Launcher" aria-label="Restart Nexi Launcher">
-        <svg class="icon"><use href="#i-refresh"/></svg>
-      </button>
-      <button class="titlebar-btn" id="btn-win-min" type="button"
-              title="Minimize" aria-label="Minimize">
-        <svg class="icon"><use href="#i-min"/></svg>
-      </button>
-      <button class="titlebar-btn" id="btn-win-max" type="button"
-              title="Maximize" aria-label="Maximize">
-        <svg class="icon"><use href="#i-max"/></svg>
-      </button>
-      <button class="titlebar-btn close" id="btn-win-close" type="button"
-              title="Close" aria-label="Close">
-        <svg class="icon"><use href="#i-x"/></svg>
-      </button>
-    </div>
-  </header>
-  <header class="topbar">
     <div class="topbar-left">
       <div class="brand-lockup">
         <img class="brand-icon" src="star_icon.svg" alt=""
@@ -215,7 +205,16 @@
           <span class="brand-sub">launcher</span>
         </div>
       </div>
-      <canvas class="orb" aria-hidden="true"></canvas>
+      <div class="topbar-nav" role="group" aria-label="Navigation">
+        <button class="nav-btn" id="btn-nav-back" type="button"
+                title="Back" aria-label="Back" disabled>
+          <svg class="icon"><use href="#i-arrow-left"/></svg>
+        </button>
+        <button class="nav-btn" id="btn-nav-forward" type="button"
+                title="Forward" aria-label="Forward" disabled>
+          <svg class="icon"><use href="#i-arrow-right"/></svg>
+        </button>
+      </div>
       <span class="pet-slot" id="pet-slot">
         <button class="pet" id="pet" type="button" title="Axi"
                 aria-label="Axi">
@@ -243,32 +242,56 @@
         <span id="topbar-update-label">Update</span>
       </button>
       <nav class="tabs" id="tabs" aria-label="Sections">
-      <button class="tab" data-screen="home" type="button">
-        <svg class="icon"><use href="#i-home"/></svg><span>Home</span>
-      </button>
-      <button class="tab" data-screen="profiles" type="button">
-        <svg class="icon"><use href="#i-builds"/></svg><span>Profiles</span>
-      </button>
-      <button class="tab" data-screen="modpacks" type="button">
-        <svg class="icon"><use href="#i-layers"/></svg><span>Modpacks</span>
-      </button>
-      <button class="tab" data-screen="settings" type="button">
-        <svg class="icon"><use href="#i-gear"/></svg><span>Settings</span>
-      </button>
-      <button class="tab skin-tab" data-screen="account" type="button"
-              title="Account and skin" aria-label="Account and skin">
-        <span class="skin-tab-head" id="skin-tab-head">?</span>
-        <span class="side-account-text">
-          <span class="side-account-name" id="side-account-name">Account</span>
-          <span class="side-account-meta" id="side-account-meta">Not signed in</span>
-        </span>
-      </button>
-      <button class="tab site-profile" id="btn-site-profile" type="button"
-              title="Open your profile on the Nexi site"
-              aria-label="Open your profile on the Nexi site">
-        <span class="site-skin">?</span>
-      </button>
-    </nav>
+        <button class="tab" data-screen="home" type="button">
+          <svg class="icon"><use href="#i-home"/></svg><span>Home</span>
+        </button>
+        <button class="tab" data-screen="profiles" type="button">
+          <svg class="icon"><use href="#i-builds"/></svg><span>Profiles</span>
+        </button>
+        <button class="tab" data-screen="skins" type="button">
+          <svg class="icon"><use href="#i-skin"/></svg><span>Skins</span>
+        </button>
+        <!-- The assistant tab only appears once the Axi plugin is loaded;
+             without it the screen would be empty. -->
+        <button class="tab" data-screen="axi" type="button" hidden>
+          <svg class="icon"><use href="#i-spark"/></svg><span>Axi</span>
+        </button>
+        <button class="tab" data-screen="settings" type="button">
+          <svg class="icon"><use href="#i-gear"/></svg><span>Settings</span>
+        </button>
+        <button class="tab skin-tab" data-screen="account" type="button"
+                title="Account and skin" aria-label="Account and skin"
+                aria-haspopup="dialog" aria-expanded="false">
+          <span class="skin-tab-head" id="skin-tab-head">?</span>
+          <span class="side-account-text">
+            <span class="side-account-name" id="side-account-name">Account</span>
+            <span class="side-account-meta" id="side-account-meta">Not signed in</span>
+          </span>
+        </button>
+        <button class="tab site-profile" id="btn-site-profile" type="button"
+                title="Open your profile on the Nexi site"
+                aria-label="Open your profile on the Nexi site">
+          <span class="site-skin">?</span>
+        </button>
+      </nav>
+      <div class="titlebar-controls">
+        <button class="titlebar-btn restart" id="btn-restart-launcher" type="button"
+                title="Restart Nexi Launcher" aria-label="Restart Nexi Launcher">
+          <svg class="icon"><use href="#i-refresh"/></svg>
+        </button>
+        <button class="titlebar-btn" id="btn-win-min" type="button"
+                title="Minimize" aria-label="Minimize">
+          <svg class="icon"><use href="#i-min"/></svg>
+        </button>
+        <button class="titlebar-btn" id="btn-win-max" type="button"
+                title="Maximize" aria-label="Maximize">
+          <svg class="icon"><use href="#i-max"/></svg>
+        </button>
+        <button class="titlebar-btn close" id="btn-win-close" type="button"
+                title="Close" aria-label="Close">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
     </div>
   </header>
   <div class="rule"></div>
@@ -285,7 +308,7 @@
           <span class="eyebrow">PROFILES</span>
         </div>
         <div class="profile-list" id="profile-list"></div>
-        <button class="btn primary" id="btn-new-profile" type="button"
+        <button class="btn ghost" id="btn-new-profile" type="button"
                 title="New profile, import or browse modpacks"
                 aria-label="New profile, import or browse modpacks"
                 aria-haspopup="dialog">
@@ -472,13 +495,23 @@
                 <svg class="icon"><use href="#i-clock"/></svg>
                 <span id="detail-playtime-text"></span>
               </span>
+              <button class="btn ghost optimize-quick" id="btn-quick-optimize"
+                      type="button"
+                      title="Review performance mods, game settings and Java flags">
+                <svg class="icon"><use href="#i-spark"/></svg>
+                <span>Optimize</span>
+              </button>
               <button class="btn primary play" id="btn-play" type="button">
                 <svg class="icon"><use href="#i-play"/></svg>
                 <span id="play-label">Play</span>
               </button>
               <div class="play-row hidden" id="play-running">
-                <button class="btn ghost" id="btn-stop" type="button">Stop</button>
+                <button class="btn ghost" id="btn-stop" type="button">
+                  <svg class="icon"><use href="#i-stop"/></svg>
+                  Stop
+                </button>
                 <button class="btn primary" id="btn-restart" type="button">
+                  <svg class="icon"><use href="#i-refresh"/></svg>
                   Restart
                 </button>
               </div>
@@ -551,6 +584,7 @@
                             type="button" title="Check conflicts"
                             aria-label="Check conflicts">
                       <svg class="icon"><use href="#i-alert"/></svg>
+                      <span class="conflict-spin" aria-hidden="true"></span>
                       <span class="files-tool-label">Check conflicts</span>
                       <span class="conflict-badge hidden" id="btn-pane-conflicts-count">0</span>
                     </button>
@@ -559,6 +593,7 @@
                             aria-label="Update all">
                       <svg class="icon"><use href="#i-refresh"/></svg>
                       <span class="files-tool-label">Update all</span>
+                      <span class="conflict-badge update-badge hidden" id="btn-pane-update-count">0</span>
                     </button>
                     <button class="btn ghost files-tool" id="btn-pane-browse-mods"
                             type="button" title="Browse mods"
@@ -652,6 +687,14 @@
                       <svg class="icon"><use href="#i-folder"/></svg>Open folder
                     </button>
                   </div>
+                </div>
+                <div class="world-drop" id="world-drop" role="button"
+                     tabindex="0" aria-label="Import a world archive">
+                  <svg class="icon"><use href="#i-import"/></svg>
+                  <span class="world-drop-title">Drop a world here or click to choose</span>
+                  <span class="world-drop-sub">.zip · .rar · .7z — unpacks itself</span>
+                  <input class="hidden" id="world-file" type="file"
+                         accept=".zip,.rar,.7z" tabindex="-1" aria-hidden="true">
                 </div>
                 <div class="pane-scroll" id="pane-worlds-list"></div>
               </section>
@@ -907,12 +950,52 @@
                     </div>
                     <div class="setting-block" id="pane-jvm-block">
                       <span class="field-label">PERFORMANCE</span>
+                      <div class="optimize-card">
+                        <div class="optimize-card-head">
+                          <span class="optimize-card-badge" aria-hidden="true">
+                            <svg class="icon"><use href="#i-spark"/></svg>
+                          </span>
+                          <div class="optimize-card-text">
+                            <span class="setting-name">Optimize this build</span>
+                            <span class="hint optimize-card-desc">The launcher
+                               checks the Minecraft version and loader, picks
+                               the performance mods that fit, tunes the game
+                               options and sets Java flags. You review every
+                               step before anything changes.</span>
+                          </div>
+                        </div>
+                        <ul class="optimize-points">
+                          <li>
+                            <svg class="icon"><use href="#i-mods"/></svg>
+                            <span>Installs performance mods that have a file
+                               for this exact version and loader.</span>
+                          </li>
+                          <li>
+                            <svg class="icon"><use href="#i-gear"/></svg>
+                            <span>Tunes particles, render distance and the
+                               frame limit.</span>
+                          </li>
+                          <li>
+                            <svg class="icon"><use href="#i-spark"/></svg>
+                            <span>Applies Aikar's flags and a heap size based
+                               on the mod count and your RAM.</span>
+                          </li>
+                        </ul>
+                        <div class="optimize-card-actions">
+                          <button class="btn primary sm" id="btn-pane-optimize"
+                                  type="button"
+                                  title="Review the optimization before anything is changed">
+                            <svg class="icon"><use href="#i-spark"/></svg>Optimize
+                          </button>
+                          <button class="btn ghost sm hidden"
+                                  id="btn-pane-optimize-off" type="button"
+                                  title="Remove the mods and restore the settings the launcher changed">
+                            <svg class="icon"><use href="#i-x"/></svg>Turn off optimization
+                          </button>
+                        </div>
+                        <span class="hint optimize-state" id="pane-optimize-state"></span>
+                      </div>
                       <div class="pane-actions">
-                        <button class="btn ghost" id="btn-pane-optimize"
-                                type="button"
-                                title="Choose memory and Aikar's flags automatically">
-                          <svg class="icon"><use href="#i-spark"/></svg>Optimize
-                        </button>
                         <button class="btn ghost" id="btn-pane-export"
                                 type="button"
                                 title="Save this profile as a .mrpack archive">
@@ -1359,8 +1442,8 @@
       <div class="screen-head">
         <div>
           <h1 class="screen-title">Settings</h1>
-          <p class="screen-sub">Accounts, Minecraft launch options, appearance
-             and the launcher itself. Changes are saved automatically.</p>
+          <p class="screen-sub">Accounts, Minecraft launch options, appearance,
+             plugins and the launcher itself. Changes are saved automatically.</p>
         </div>
         <button class="btn ghost" id="btn-open-shared" type="button">
           <svg class="icon"><use href="#i-folder"/></svg>Shared folder
@@ -1373,10 +1456,6 @@
         <button class="on" type="button" role="tab" aria-selected="true"
                 data-settings-tab="account">
           <svg class="icon"><use href="#i-profile"/></svg><span>Accounts</span>
-        </button>
-        <button type="button" role="tab" aria-selected="false" tabindex="-1"
-                data-settings-tab="skin">
-          <svg class="icon"><use href="#i-skin"/></svg><span>Skins</span>
         </button>
         <button type="button" role="tab" aria-selected="false" tabindex="-1"
                 data-settings-tab="game">
@@ -1394,6 +1473,11 @@
                 data-settings-tab="logs">
           <svg class="icon"><use href="#i-logs"/></svg><span>Logs</span>
         </button>
+        <!-- Plugins sit directly above the launcher's own settings. -->
+        <button type="button" role="tab" aria-selected="false" tabindex="-1"
+                data-settings-tab="plugins">
+          <svg class="icon"><use href="#i-layers"/></svg><span>Plugins</span>
+        </button>
         <button type="button" role="tab" aria-selected="false" tabindex="-1"
                 data-settings-tab="launcher">
           <svg class="icon"><use href="#i-gear"/></svg><span>Launcher</span>
@@ -1406,46 +1490,44 @@
         <div class="account-layout">
         <section class="card settings-card account-card">
           <div class="card-head">
-            <span class="eyebrow">Account</span>
-            <span class="count" id="account-status">signed out</span>
+            <span class="eyebrow account-eyebrow">
+              <svg class="mc-block" viewBox="0 0 24 24" aria-hidden="true">
+                <path class="mc-block-top" d="M12 1.8 22 7 12 12.2 2 7Z"/>
+                <path class="mc-block-left" d="M2 7 12 12.2v10L2 17Z"/>
+                <path class="mc-block-right" d="M22 7 12 12.2v10L22 17Z"/>
+                <path class="mc-block-grass-l" d="M2 7 12 12.2v3.4L2 10.4Z"/>
+                <path class="mc-block-grass-r" d="M22 7 12 12.2v3.4L22 10.4Z"/>
+              </svg>
+              Account
+            </span>
+            <span class="status-pill" id="account-status">signed out</span>
           </div>
 
-          <div class="account-list" id="account-list"></div>
-          <p class="hint">Drag an account with the mouse to change its order.</p>
-
-          <div class="account-add">
-            <span class="field-label">Add account</span>
-            <div class="account-panel" id="panel-microsoft">
-              <div class="account-row" id="account-signed-out">
-                <span class="account-avatar">
-                  <svg class="icon ms-logo"><use href="#i-microsoft"/></svg>
-                </span>
-                <div class="setting-text">
-                  <span class="account-name">Not signed in</span>
-                  <span class="hint">Sign in with the Microsoft account that
-                     owns Minecraft: Java Edition. You can add more than one
-                     and switch between them at any time.</span>
-                </div>
-                <button class="btn primary" id="btn-ms-login" type="button">
-                  Sign in
-                </button>
-              </div>
-
-              <div class="ms-wait hidden" id="ms-wait">
-                <p class="hint" id="ms-wait-hint">Finish signing in in the
-                   browser window that just opened.</p>
-                <button class="link" id="btn-ms-cancel" type="button">
-                  Cancel
-                </button>
-              </div>
-            </div>
+          <div class="account-roster">
+            <div class="account-list" id="account-list"></div>
+            <button class="account-add-btn" id="btn-ms-open" type="button">
+              <span class="account-add-icon">
+                <svg class="icon ms-logo"><use href="#i-microsoft"/></svg>
+              </span>
+              <span class="account-add-text">
+                <span class="account-add-title">Add Microsoft account</span>
+                <span class="account-add-sub">Sign in to play with another
+                   account</span>
+              </span>
+              <svg class="icon account-add-plus"><use href="#i-plus"/></svg>
+            </button>
           </div>
+          <p class="hint account-reorder-hint">Drag an account to change its
+             order.</p>
         </section>
 
         <section class="card settings-card" id="nexi-card">
           <div class="card-head">
-            <span class="eyebrow">NEXI SITE</span>
-            <span class="count" id="nexi-status">not signed in</span>
+            <span class="eyebrow nexi-eyebrow">
+              <img class="nexi-brand" src="star_icon.svg" alt="">
+              Nexi site
+            </span>
+            <span class="status-pill" id="nexi-status">not signed in</span>
           </div>
           <div class="account-panel" id="panel-nexi">
             <div class="account-row" id="nexi-signed-out">
@@ -1569,72 +1651,6 @@
             </div>
           </div>
         </section>
-        </div>
-      </div>
-
-      <div class="settings-pane" data-settings-pane="skin" role="tabpanel">
-        <div class="account-layout">
-        <section class="card settings-card" id="skin-card">
-          <div class="card-head">
-            <span class="eyebrow">SKIN</span>
-          </div>
-          <div class="skin-screen">
-            <div class="skin-preview">
-              <canvas id="skin-canvas" width="260" height="340"
-                      aria-label="3D skin preview"></canvas>
-              <p class="hint skin-hint">The head follows the cursor; drag the
-                model sideways to spin it.</p>
-            </div>
-            <div class="skin-side">
-              <div>
-                <span class="field-label">Account</span>
-                <select class="input" id="skin-account-select"
-                        aria-label="Account whose skin is shown"></select>
-              </div>
-              <div>
-                <span class="field-label">Model</span>
-                <div class="seg" id="skin-seg">
-                  <button type="button" data-skin-variant="classic">Classic</button>
-                  <button type="button" data-skin-variant="slim">Slim</button>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-text">
-                  <span class="setting-name" id="skin-account-name">—</span>
-                  <span class="hint" id="skin-account-hint">—</span>
-                </div>
-              </div>
-              <div class="skin-actions">
-                <span class="count" id="skin-sub">Sign in to manage your
-                   skin.</span>
-                <button class="btn ghost" id="btn-skin-choose" type="button">
-                  Choose PNG…
-                </button>
-                <button class="btn primary" id="btn-skin-apply" type="button">
-                  Apply to account
-                </button>
-              </div>
-              <p class="hint" id="skin-note">A skin is a 64×64 or 64×32 PNG. The
-                 file is stored by the launcher and never sent anywhere except the
-                 account you apply it to.</p>
-              <div class="path" id="skin-path" title=""></div>
-              <div class="skin-history hidden" id="skin-history">
-                <div class="skin-history-head">
-                  <span class="field-label">Skin history</span>
-                  <button class="link skin-history-clear"
-                          id="btn-skin-history-clear" type="button">
-                    Clear
-                  </button>
-                </div>
-                <div class="skin-history-grid" id="skin-history-grid"></div>
-                <p class="hint skin-history-empty hidden" id="skin-history-empty">
-                  Skins you pick are kept here so you can switch back.
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
-
         </div>
       </div>
 
@@ -1977,6 +1993,17 @@
              versions, libraries and assets are reused in place.</p>
         </section>
 
+        <section class="card settings-card wide" id="about-card">
+          <div class="card-head">
+            <span class="eyebrow">ABOUT NEXI</span>
+            <span class="count">Beta</span>
+          </div>
+          <p class="hint">Nexi is in beta. Screens, the 3D world map and some
+             features are still being finished, so visual bugs, missing
+             details and rough edges are expected. The map only reads your
+             world — it never changes it.</p>
+        </section>
+
         <section class="card settings-card wide" id="update-card">
           <div class="card-head">
             <span class="eyebrow">LAUNCHER UPDATE</span>
@@ -2059,6 +2086,37 @@
                 Open welcome screen
               </button>
             </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="settings-pane" data-settings-pane="plugins" role="tabpanel">
+        <section class="card settings-card wide" id="plugins-card">
+          <div class="card-head">
+            <span class="eyebrow">PLUGINS</span>
+            <span class="count" id="plugins-count">0</span>
+          </div>
+          <p class="hint">A plugin is a folder with a <code>plugin.json</code>
+             manifest. Enabled plugins load when the launcher starts and can
+             add a panel and their own backend actions. Plugins marked Nexi
+             ship with the launcher and are always on. Use Reload to pick up
+             edited files.</p>
+          <div class="plugin-list" id="plugin-list"></div>
+          <!-- A quiet doorway to the bundled plugins; they are not part of
+               the list above. -->
+          <button class="link plugin-builtin-link hidden" id="btn-builtin-plugins"
+                  type="button">
+            <svg class="icon"><use href="#i-spark"/></svg>
+            <span>Built-in plugins</span>
+            <span class="plugin-builtin-count" id="builtin-plugins-count">0</span>
+          </button>
+          <div class="pane-actions plugin-card-actions">
+            <button class="btn ghost" id="btn-plugins-open" type="button">
+              <svg class="icon"><use href="#i-folder"/></svg>Open folder
+            </button>
+            <button class="btn ghost" id="btn-plugins-reload" type="button">
+              <svg class="icon"><use href="#i-refresh"/></svg>Reload
+            </button>
           </div>
         </section>
       </div>
@@ -2169,7 +2227,7 @@
                 </button>
               </div>
             </div>
-            <div class="log console settings-log hidden" id="log-console"></div>
+            <div class="log console settings-log" id="log-console"></div>
             <p class="hint">Diagnostic log of the launcher itself. It rotates
                automatically and never contains passwords or account tokens.</p>
           </div>
@@ -2186,7 +2244,7 @@
                 </button>
               </div>
             </div>
-            <div class="log console settings-log hidden" id="net-console"></div>
+            <div class="log console settings-log" id="net-console"></div>
             <p class="hint">Downloads and what came back. When something fails,
                copy this report — it shows exactly which host is blocked on this
                network.</p>
@@ -2195,6 +2253,72 @@
       </div>
       </div>
       </div>
+
+    </section>
+
+    <!-- Skins ----------------------------------------------------------- -->
+    <section class="screen skins-screen" id="screen-skins">
+      <div class="screen-head">
+        <div>
+          <h1 class="screen-title">Skins</h1>
+          <p class="screen-sub">Preview your skin, drag the model to rotate it,
+             and pick another one from the library.</p>
+        </div>
+      </div>
+
+      <div class="skin-window">
+        <div class="skin-window-body">
+          <aside class="skin-window-left">
+            <div class="skin-name-pick">
+              <button class="skin-name-tag" id="skin-account-toggle" type="button"
+                      aria-haspopup="listbox" aria-expanded="false">
+                <span class="skin-name-face" id="skin-account-face">?</span>
+                <span class="skin-name-label" id="skin-account-label">No account</span>
+                <svg class="icon skin-name-chev"><use href="#i-chev"/></svg>
+              </button>
+              <div class="skin-account-pop hidden" id="skin-account-pop"
+                   role="listbox" aria-label="Accounts"></div>
+            </div>
+            <div class="skin-preview skin-preview-main" id="skin-preview-main">
+              <canvas id="skin-canvas" width="280" height="400"
+                      aria-label="3D skin preview"></canvas>
+            </div>
+            <p class="skin-drag-hint">
+              <svg class="icon"><use href="#i-move"/></svg>
+              <span>Drag to rotate</span>
+            </p>
+            <button class="btn ghost skin-edit-trigger" id="btn-skin-edit"
+                    type="button">
+              <svg class="icon"><use href="#i-edit"/></svg>
+              <span>Edit</span>
+            </button>
+          </aside>
+          <div class="skin-library" id="skin-library">
+            <details class="skin-section" open>
+              <summary class="skin-section-head">
+                <svg class="icon skin-section-chev"><use href="#i-chev"/></svg>
+                <span>Saved skins</span>
+              </summary>
+              <div class="skin-grid skin-picker-grid" id="skin-picker-saved"></div>
+            </details>
+            <details class="skin-section" open>
+              <summary class="skin-section-head">
+                <svg class="icon skin-section-chev"><use href="#i-chev"/></svg>
+                <span>Standard skins</span>
+              </summary>
+              <div class="skin-grid skin-picker-grid"
+                   id="skin-picker-standard"></div>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Axi AI ---------------------------------------------------------- -->
+    <!-- The assistant plugin moves its chat card into this screen, so the
+         assistant lives next to the other pages instead of in a popover. -->
+    <section class="screen axi-screen" id="screen-axi">
+      <div class="axi-screen-host" id="axi-screen-host"></div>
     </section>
 
     <!-- Nexi site profile ----------------------------------------------- -->
@@ -2237,6 +2361,72 @@
       <ol class="status-history-list" id="status-history-list"></ol>
     </div>
   </footer>
+</div>
+
+<!-- Skin editor: lives outside the screens so it can open from Skins. ---- -->
+<div class="skin-edit-modal hidden" id="skin-edit-modal" role="dialog"
+     aria-modal="true" aria-labelledby="skin-edit-title">
+  <div class="skin-edit-card">
+    <div class="skin-edit-head">
+      <h2 class="skin-edit-title" id="skin-edit-title">Skin settings</h2>
+      <button class="skin-edit-close" type="button"
+              data-skin-edit-close aria-label="Close">
+        <svg class="icon"><use href="#i-x"/></svg>
+      </button>
+    </div>
+    <div class="skin-edit-body">
+      <div class="skin-edit-stage">
+        <div class="skin-preview skin-edit-preview"
+             id="skin-edit-canvas-slot"></div>
+        <p class="skin-drag-hint">
+          <svg class="icon"><use href="#i-move"/></svg>
+          <span>Drag to rotate</span>
+        </p>
+      </div>
+      <div class="skin-edit-side">
+        <div class="skin-edit-group">
+          <span class="skin-edit-label">Texture</span>
+          <button class="btn ghost skin-texture-btn" id="btn-skin-texture"
+                  type="button">
+            <svg class="icon"><use href="#i-image"/></svg>
+            <span>Replace texture</span>
+          </button>
+        </div>
+        <div class="skin-edit-group">
+          <span class="skin-edit-label">Arms</span>
+          <div class="skin-arm-row" id="skin-edit-arms" role="radiogroup"
+               aria-label="Arms">
+            <button class="skin-arm-option" type="button" role="radio"
+                    aria-checked="false" data-skin-variant="classic">
+              <span class="skin-arm-dot" aria-hidden="true"></span>
+              <span>Wide</span>
+            </button>
+            <button class="skin-arm-option" type="button" role="radio"
+                    aria-checked="false" data-skin-variant="slim">
+              <span class="skin-arm-dot" aria-hidden="true"></span>
+              <span>Slim</span>
+            </button>
+          </div>
+        </div>
+        <div class="skin-edit-group">
+          <span class="skin-edit-label">Cape</span>
+          <div class="skin-cape-grid" id="skin-edit-capes"></div>
+          <p class="hint" id="skin-cape-hint">Only the capes owned by the
+             account can be enabled.</p>
+        </div>
+      </div>
+    </div>
+    <div class="skin-edit-foot">
+      <button class="btn ghost" type="button" data-skin-edit-close>
+        <svg class="icon"><use href="#i-x"/></svg>
+        <span>Cancel</span>
+      </button>
+      <button class="btn primary" id="btn-skin-save" type="button">
+        <svg class="icon"><use href="#i-check"/></svg>
+        <span>Save skin</span>
+      </button>
+    </div>
+  </div>
 </div>
 
 <!-- The native frame is gone, so these strips start a native resize. -->
@@ -2292,12 +2482,40 @@
      aria-modal="true" aria-label="Screenshot preview">
   <div class="shot-viewer-backdrop" data-shot-close></div>
   <figure class="shot-viewer-frame">
-    <img id="shot-viewer-img" alt="">
+    <div class="shot-viewer-stage" id="shot-viewer-stage">
+      <img id="shot-viewer-img" alt="" draggable="false">
+      <button class="shot-nav shot-prev" id="btn-shot-prev" type="button"
+              aria-label="Previous screenshot" title="Previous screenshot">
+        <svg class="icon"><use href="#i-chev"/></svg>
+      </button>
+      <button class="shot-nav shot-next" id="btn-shot-next" type="button"
+              aria-label="Next screenshot" title="Next screenshot">
+        <svg class="icon"><use href="#i-chev"/></svg>
+      </button>
+    </div>
     <figcaption class="shot-viewer-bar">
-      <span class="shot-viewer-name" id="shot-viewer-name"></span>
+      <span class="shot-viewer-info">
+        <span class="shot-viewer-name" id="shot-viewer-name"></span>
+        <span class="shot-viewer-counter" id="shot-viewer-counter"></span>
+      </span>
       <span class="pane-actions">
+        <span class="shot-viewer-zoom">
+          <button class="btn ghost sm" id="btn-shot-zoom-out" type="button"
+                  aria-label="Zoom out" title="Zoom out">
+            <svg class="icon"><use href="#i-minus"/></svg>
+          </button>
+          <button class="btn ghost sm shot-zoom-reset" id="btn-shot-zoom-reset"
+                  type="button" aria-label="Reset zoom" title="Reset zoom">
+            100%
+          </button>
+          <button class="btn ghost sm" id="btn-shot-zoom-in" type="button"
+                  aria-label="Zoom in" title="Zoom in">
+            <svg class="icon"><use href="#i-plus"/></svg>
+          </button>
+        </span>
         <button class="btn ghost" id="btn-shot-copy" type="button">
-          <svg class="icon"><use href="#i-copy"/></svg>Copy
+          <svg class="icon"><use href="#i-copy"/></svg><span
+            class="shot-copy-label">Copy</span>
         </button>
         <button class="btn ghost" id="btn-shot-open" type="button">
           <svg class="icon"><use href="#i-folder"/></svg>Open file
@@ -2341,9 +2559,9 @@
         </button>
       </div>
     </header>
+    <p class="map-beta">Beta · the 3D view may show visual glitches and
+       unfinished details.</p>
     <div class="map-stage" id="map-stage">
-      <iframe class="map-frame" id="map-frame" hidden
-              title="BlueMap world view"></iframe>
       <img class="map-image" id="map-image" alt="" draggable="false" hidden>
       <div class="map-state" id="map-state">
         <span class="map-spinner" aria-hidden="true"></span>
@@ -2354,6 +2572,69 @@
       <span id="map-hint">Click to look · WASD to fly · Space/Shift up-down · Wheel — speed</span>
       <span class="map-coords" id="map-coords"></span>
     </footer>
+  </div>
+</div>
+
+<!-- Auto-fix is a proposal, not an action: every change the launcher would
+     make is listed here and only applied after the user confirms. -->
+<div class="mirror-modal hidden" id="mod-fix-modal" role="dialog"
+     aria-modal="true" aria-labelledby="mod-fix-title">
+  <div class="mirror-backdrop" data-mod-fix-close></div>
+  <div class="mirror-card mod-fix-card">
+    <div class="mirror-head">
+      <span class="eyebrow">AUTO-FIX</span>
+      <button class="btn ghost mirror-close" id="btn-mod-fix-close"
+              type="button" aria-label="Close">
+        <svg class="icon"><use href="#i-x"/></svg>
+      </button>
+    </div>
+    <h2 class="mirror-title" id="mod-fix-title">Review changes</h2>
+    <p class="mirror-text" id="mod-fix-text"></p>
+    <div class="mod-fix-list" id="mod-fix-list"></div>
+    <p class="hint mirror-action hidden" id="mod-fix-status"></p>
+    <div class="mod-fix-foot">
+      <button class="btn ghost" id="btn-mod-fix-cancel" type="button">Cancel</button>
+      <button class="btn primary" id="btn-mod-fix-apply" type="button">Apply changes</button>
+    </div>
+  </div>
+</div>
+
+<!-- Plugin panel: opened from Settings → Plugins. The plugin's ui.js mounts
+     its own content into #plugin-modal-body. -->
+<div class="mirror-modal hidden" id="plugin-modal" role="dialog"
+     aria-modal="true" aria-labelledby="plugin-modal-title">
+  <div class="mirror-backdrop" data-plugin-close></div>
+  <div class="mirror-card plugin-card">
+    <div class="mirror-head">
+      <span class="eyebrow" id="plugin-modal-eyebrow">PLUGIN</span>
+      <button class="btn ghost mirror-close" type="button"
+              data-plugin-close aria-label="Close">
+        <svg class="icon"><use href="#i-x"/></svg>
+      </button>
+    </div>
+    <h2 class="mirror-title" id="plugin-modal-title"></h2>
+    <p class="mirror-text" id="plugin-modal-sub"></p>
+    <div class="plugin-panel" id="plugin-modal-body"></div>
+  </div>
+</div>
+
+<!-- Bundled plugins live here instead of the normal list. The modal is
+     reached through a quiet link in the Plugins card. -->
+<div class="mirror-modal hidden" id="builtin-plugin-modal" role="dialog"
+     aria-modal="true" aria-labelledby="builtin-plugin-title">
+  <div class="mirror-backdrop" data-builtin-plugins-close></div>
+  <div class="mirror-card plugin-card builtin-plugin-card">
+    <div class="mirror-head">
+      <span class="eyebrow">NEXI</span>
+      <button class="btn ghost mirror-close" type="button"
+              data-builtin-plugins-close aria-label="Close">
+        <svg class="icon"><use href="#i-x"/></svg>
+      </button>
+    </div>
+    <h2 class="mirror-title" id="builtin-plugin-title">Built-in plugins</h2>
+    <p class="mirror-text">Plugins that ship with Nexi Launcher. They are
+       always on and cannot be switched off.</p>
+    <div class="plugin-list" id="builtin-plugin-list"></div>
   </div>
 </div>
 
@@ -2374,6 +2655,39 @@
     <p class="mirror-text" id="mod-version-text"></p>
     <div class="mod-version-list" id="mod-version-list"></div>
     <p class="hint mirror-action hidden" id="mod-version-status"></p>
+  </div>
+</div>
+
+<!-- Optimization review: the launcher lists every performance mod it would
+     install, the game options it would tune and the Java flags it would set.
+     Nothing is changed until the player presses Optimize. -->
+<div class="mirror-modal hidden" id="optimize-modal" role="dialog"
+     aria-modal="true" aria-labelledby="optimize-title">
+  <div class="mirror-backdrop" data-optimize-close></div>
+  <div class="mirror-card mod-fix-card optimize-dialog-card" data-mode="apply">
+    <div class="optimize-dialog-head">
+      <span class="optimize-dialog-badge" aria-hidden="true">
+        <svg class="icon"><use id="optimize-badge-icon" href="#i-spark"/></svg>
+      </span>
+      <div class="optimize-dialog-titles">
+        <h2 class="mirror-title" id="optimize-title">Optimize this build</h2>
+        <p class="mirror-text optimize-dialog-text" id="optimize-text">Checking
+           what fits this Minecraft version and loader…</p>
+      </div>
+      <button class="btn ghost mirror-close" id="btn-optimize-close"
+              type="button" aria-label="Close">
+        <svg class="icon"><use href="#i-x"/></svg>
+      </button>
+    </div>
+    <div class="mod-fix-list optimize-list" id="optimize-list"></div>
+    <p class="hint mirror-action hidden" id="optimize-status"></p>
+    <div class="mod-fix-foot optimize-dialog-foot">
+      <button class="btn ghost" id="btn-optimize-cancel" type="button">Cancel</button>
+      <button class="btn primary" id="btn-optimize-apply" type="button">
+        <svg class="icon"><use id="optimize-apply-icon" href="#i-spark"/></svg>
+        <span id="optimize-apply-label">Optimize</span>
+      </button>
+    </div>
   </div>
 </div>
 
@@ -2404,7 +2718,8 @@
 </div>
 
 <!-- Full-screen crash card: the backend names a likely cause, suggests the
-     next steps and offers a repair that can be applied in one click. -->
+     next steps and proposes a repair plan. Every change is reviewed inline
+     before anything is touched. -->
 <div class="crash-screen hidden" id="crash-screen" role="dialog"
      aria-modal="true" aria-labelledby="crash-title">
   <div class="crash-card">
@@ -2434,6 +2749,22 @@
         <ol class="crash-steps" id="crash-steps"></ol>
       </section>
     </div>
+    <section class="crash-fix" id="crash-fix-block">
+      <div class="crash-fix-head">
+        <span class="crash-label">REVIEW THE FIX</span>
+        <span class="crash-fix-count" id="crash-fix-count"></span>
+      </div>
+      <div class="mod-fix-list" id="crash-fix-list"></div>
+      <p class="hint crash-fix-manual hidden" id="crash-fix-manual"></p>
+      <div class="mod-fix-foot">
+        <button class="btn ghost hidden" id="btn-crash-cancel" type="button">
+          Cancel
+        </button>
+        <button class="btn primary hidden" id="btn-crash-fix" type="button">
+          Apply selected
+        </button>
+      </div>
+    </section>
     <details class="crash-details" id="crash-details">
       <summary>Technical details</summary>
       <pre class="crash-log" id="crash-log"></pre>
@@ -2446,11 +2777,21 @@
       </button>
       <div class="crash-actions">
         <button class="link" id="btn-crash-close-2" type="button">Close</button>
-        <button class="btn primary" id="btn-crash-fix" type="button">
-          Fix automatically
-        </button>
       </div>
     </div>
+  </div>
+</div>
+
+<!-- Accounts popover: opens next to the rail's account head. -->
+<div class="account-popover hidden" id="account-popover" role="dialog"
+     aria-label="Accounts">
+  <div class="account-popover-list" id="account-popover-list"></div>
+  <div class="account-popover-foot">
+    <button class="account-popover-manage" type="button"
+            id="btn-account-popover-manage">
+      <svg class="icon"><use href="#i-gear"/></svg>
+      <span>Manage accounts</span>
+    </button>
   </div>
 </div>
 
@@ -2496,6 +2837,60 @@
         </span>
         <svg class="icon choice-arrow"><use href="#i-chev"/></svg>
       </button>
+    </div>
+  </div>
+</div>
+
+<!-- Microsoft sign-in: the dialog starts the device-code request as soon as it
+     opens and shows the code to enter on Microsoft's page. -->
+<div class="choice-modal ms-modal hidden" id="ms-login-modal" role="dialog"
+     aria-modal="true" aria-labelledby="ms-login-title">
+  <div class="choice-backdrop" data-ms-close></div>
+  <div class="ms-card">
+    <header class="ms-head">
+      <span class="ms-mark">
+        <svg class="icon ms-logo"><use href="#i-microsoft"/></svg>
+      </span>
+      <div class="ms-head-text">
+        <h2 class="ms-title" id="ms-login-title">Sign in with Microsoft</h2>
+        <p class="ms-sub">Minecraft: Java Edition checks the Microsoft account
+           that owns the game.</p>
+      </div>
+      <button class="ms-close" type="button" data-ms-close
+              title="Close" aria-label="Close">
+        <svg class="icon"><use href="#i-x"/></svg>
+      </button>
+    </header>
+
+    <div class="ms-body" id="panel-microsoft">
+      <div class="ms-requesting" id="ms-requesting">
+        <i aria-hidden="true"></i>
+        <span>Requesting a sign-in code…</span>
+      </div>
+
+      <section class="ms-wait hidden" id="ms-wait" aria-live="polite">
+        <p class="ms-lead">Enter this code on Microsoft's sign-in page:</p>
+        <button class="ms-code" id="btn-ms-copy" type="button"
+                title="Copy the code">
+          <code id="ms-device-code"></code>
+          <span class="ms-copy-hint">
+            <svg class="icon"><use href="#i-copy"/></svg>Copy
+          </span>
+        </button>
+        <p class="ms-status"><i aria-hidden="true"></i>Waiting for approval</p>
+        <p class="ms-note" id="ms-wait-hint">The code is already copied. Paste
+          it on the page with Ctrl+V, approve the sign-in, and this window
+          will update itself.</p>
+        <div class="ms-foot">
+          <a class="ms-link" id="ms-device-link"
+             href="https://www.microsoft.com/link" target="_blank"
+             rel="noopener">Open the page again
+            <svg class="icon"><use href="#i-external"/></svg></a>
+          <button class="ms-cancel" id="btn-ms-cancel" type="button">
+            Cancel
+          </button>
+        </div>
+      </section>
     </div>
   </div>
 </div>
@@ -2853,6 +3248,7 @@
 <script src="js/welcome.js"></script>
 <script src="js/versions.js"></script>
 <script src="js/manage.js"></script>
+<script src="js/plugins.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>

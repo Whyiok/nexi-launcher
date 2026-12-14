@@ -1,7 +1,10 @@
 """Server bookmarks, world management, pack order and modpack updates."""
 
+import base64
+import binascii
 import json
 import shutil
+import subprocess
 import tempfile
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -10,13 +13,58 @@ from pathlib import Path
 
 from .. import curseforge, serverlist
 from ..instances import (
-    instance_game_dir, read_instance, write_instance,
+    instance_game_dir, instance_pack_dir, read_disabled_datapacks,
+    read_instance, read_packs_state, sync_datapacks_to_worlds,
+    write_disabled_datapacks, write_instance, write_packs_state,
 )
 from ..logging_setup import log
 from ..modpacks import _extract_zip, _zip_member_target
 from ..modrinth import primary_file
 from ..net import download_file
 from ..util import open_in_system, pick_file, pick_save, safe_filename
+
+WORLD_ARCHIVE_SUFFIXES = (".zip", ".rar", ".7z")
+
+
+def _bsdtar_extract(source: Path, target: Path):
+    """Unpack an archive with the bsdtar bundled into Windows.
+
+    Windows ships ``tar.exe`` (libarchive), which reads zip, 7z and the RAR
+    formats; it is the only unpacker guaranteed to exist on a fresh install.
+    """
+    tool = shutil.which("bsdtar") or shutil.which("tar")
+    if not tool:
+        raise RuntimeError(
+            "No unpacker is available for this archive — install 7-Zip or "
+            "unpack it yourself and drop the folder instead.")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    result = subprocess.run([tool, "-xf", str(source), "-C", str(target)],
+                            capture_output=True, text=True, errors="replace",
+                            creationflags=flags)
+    if result.returncode != 0:
+        detail = (result.stderr or "").strip().splitlines()
+        reason = detail[-1] if detail else "unknown error"
+        raise RuntimeError(
+            f"Could not unpack this archive ({reason}). A RAR file may "
+            "need a newer Windows build or 7-Zip installed.")
+
+
+def _extract_world_archive(source: Path, target: Path):
+    """Unpack .rar/.7z into ``target``; zip is handled by zipfile elsewhere."""
+    if source.suffix.lower() == ".7z":
+        try:
+            import py7zr
+        except ImportError:
+            py7zr = None
+        if py7zr is not None:
+            try:
+                with py7zr.SevenZipFile(str(source), mode="r") as archive:
+                    archive.extractall(path=str(target))
+            except Exception as exc:
+                raise RuntimeError(
+                    f"Could not unpack the .7z archive: {exc}") from None
+            return
+    _bsdtar_extract(source, target)
 
 
 def _unique_folder(folder: Path, name: str) -> Path:
@@ -97,6 +145,39 @@ def _pack_id(filename: str) -> str:
 def _pack_file(identifier: str) -> str:
     text = str(identifier or "")
     return text[len("file/"):] if text.startswith("file/") else ""
+
+
+PACK_KIND_ALIASES = {
+    "resourcepack": "resourcepack", "resourcepacks": "resourcepack",
+    "shader": "shader", "shaderpack": "shader", "shaderpacks": "shader",
+    "datapack": "datapack", "datapacks": "datapack",
+}
+
+PACK_NAME_BAD = set('<>:"/\\|?*')
+
+
+def _pack_kind(kind):
+    return PACK_KIND_ALIASES.get(str(kind or "").strip().lower())
+
+
+def _pack_name_ok(name):
+    return (bool(name) and name not in (".", "..") and len(name) <= 200
+            and not any(char in PACK_NAME_BAD for char in name)
+            and name == name.rstrip(" ."))
+
+
+def _unique_pack_copy(folder: Path, filename: str) -> Path:
+    path = Path(filename)
+    if path.suffix:
+        stem, suffix = path.stem, path.suffix
+    else:
+        stem, suffix = path.name, ""
+    candidate = folder / f"{stem} copy{suffix}"
+    index = 2
+    while candidate.exists():
+        candidate = folder / f"{stem} copy {index}{suffix}"
+        index += 1
+    return candidate
 
 
 class ManageApi:
@@ -352,55 +433,152 @@ class ManageApi:
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "message": f'Exported "{world}" to {target}.'}
 
+    def _import_world_zip(self, instance, source):
+        """Unpack every world found in a zip into the profile's saves folder.
+
+        Handles the archive shapes NeXi, vanilla clients and world sites
+        produce: a ``saves/<world>/`` tree, a bare world folder with
+        ``level.dat`` at the root, or a single top-level folder holding it.
+        """
+        saves = self._game(instance) / "saves"
+        saves.mkdir(parents=True, exist_ok=True)
+        restored = []
+        with zipfile.ZipFile(source) as archive:
+            names = [name.replace("\\", "/")
+                     for name in archive.namelist()]
+            worlds = sorted({
+                parts[1] for parts in (name.split("/") for name in names)
+                if len(parts) >= 3 and parts[0] == "saves" and parts[1]
+            })
+            if worlds:
+                for name in worlds:
+                    target = _unique_folder(saves, name)
+                    _extract_zip(archive, target, f"saves/{name}",
+                                 lambda text: None)
+                    restored.append(target.name)
+            elif "level.dat" in names:
+                target = _unique_folder(saves, source.stem or "World")
+                _extract_zip(archive, target, "", lambda text: None)
+                restored.append(target.name)
+            else:
+                tops = {name.split("/")[0] for name in names
+                        if "/" in name}
+                if len(tops) == 1:
+                    top = next(iter(tops))
+                    if f"{top}/level.dat" in names:
+                        target = _unique_folder(saves, top)
+                        _extract_zip(archive, target, f"{top}/",
+                                     lambda text: None)
+                        restored.append(target.name)
+        if not restored:
+            raise RuntimeError("This archive does not contain a world.")
+        return restored
+
+    def _import_world_folder(self, instance, folder, fallback):
+        """Move worlds out of an already unpacked .rar/.7z staging folder.
+
+        NeXi only moves folders that actually hold ``level.dat``, so a pack
+        that happens to be in the archive cannot leak unrelated files into
+        the saves folder.
+        """
+        saves = self._game(instance) / "saves"
+        saves.mkdir(parents=True, exist_ok=True)
+        restored = []
+        nested = folder / "saves"
+        if nested.is_dir():
+            worlds = sorted(
+                (path for path in nested.iterdir()
+                 if path.is_dir() and (path / "level.dat").is_file()),
+                key=lambda path: path.name.lower())
+            for world in worlds:
+                target = _unique_folder(saves, world.name)
+                shutil.move(str(world), str(target))
+                restored.append(target.name)
+        if not restored and (folder / "level.dat").is_file():
+            target = _unique_folder(saves, fallback)
+            shutil.move(str(folder), str(target))
+            restored.append(target.name)
+        if not restored:
+            tops = [path for path in folder.iterdir() if path.is_dir()]
+            if len(tops) == 1 and (tops[0] / "level.dat").is_file():
+                target = _unique_folder(saves, tops[0].name)
+                shutil.move(str(tops[0]), str(target))
+                restored.append(target.name)
+        if not restored:
+            raise RuntimeError("This archive does not contain a world.")
+        return restored
+
+    def _import_world_archive(self, instance, source):
+        """Import a world from a .zip, .rar or .7z archive."""
+        source = Path(source)
+        if source.suffix.lower() == ".zip":
+            return self._import_world_zip(instance, source)
+        staging = Path(tempfile.mkdtemp(prefix="nexi-world-unpack-"))
+        try:
+            _extract_world_archive(source, staging)
+            return self._import_world_folder(instance, staging,
+                                             source.stem or "World")
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
     def world_import(self, slug):
         instance = self._profile(slug)
         if instance is None:
             return {"ok": False, "error": "Select a profile first."}
         try:
             picked = pick_file("Import a world",
-                               (("World archives", "*.zip"), ("All files",
-                                                             "*.*")))
+                               (("World archives", "*.zip;*.rar;*.7z"),
+                                ("Zip archives", "*.zip"),
+                                ("RAR archives", "*.rar"),
+                                ("7-Zip archives", "*.7z"),
+                                ("All files", "*.*")))
         except OSError as exc:
             return {"ok": False, "error": str(exc)}
         if not picked:
             return {"ok": False, "cancelled": True}
-        source = Path(picked)
-        saves = self._game(instance) / "saves"
-        saves.mkdir(parents=True, exist_ok=True)
-        restored = []
         try:
-            with zipfile.ZipFile(source) as archive:
-                names = [name.replace("\\", "/")
-                         for name in archive.namelist()]
-                worlds = sorted({
-                    parts[1] for parts in (name.split("/") for name in names)
-                    if len(parts) >= 3 and parts[0] == "saves" and parts[1]
-                })
-                if worlds:
-                    for name in worlds:
-                        target = _unique_folder(saves, name)
-                        _extract_zip(archive, target, f"saves/{name}",
-                                     lambda text: None)
-                        restored.append(target.name)
-                elif "level.dat" in names:
-                    target = _unique_folder(saves, source.stem or "World")
-                    _extract_zip(archive, target, "", lambda text: None)
-                    restored.append(target.name)
-                else:
-                    tops = {name.split("/")[0] for name in names
-                            if "/" in name}
-                    if len(tops) == 1:
-                        top = next(iter(tops))
-                        if f"{top}/level.dat" in names:
-                            target = _unique_folder(saves, top)
-                            _extract_zip(archive, target, f"{top}/",
-                                         lambda text: None)
-                            restored.append(target.name)
-            if not restored:
-                return {"ok": False,
-                        "error": "This archive does not contain a world."}
+            restored = self._import_world_archive(instance, Path(picked))
         except (OSError, zipfile.BadZipFile, RuntimeError) as exc:
             return {"ok": False, "error": str(exc) or "Import failed."}
+        return {"ok": True, "worlds": restored,
+                "message": "Imported: " + ", ".join(restored)}
+
+    WORLD_UPLOAD_LIMIT = 128 * 1024 * 1024
+
+    def world_import_upload(self, slug, name="", data=""):
+        """Import a world archive dropped onto the Worlds pane.
+
+        WebView2 gives the page the bytes of a dropped file but not its path,
+        so the page sends base64 and the archive is staged in a temp folder
+        before extraction. Bigger worlds still go through :meth:`world_import`,
+        whose native picker has no payload limit.
+        """
+        instance = self._profile(slug)
+        if instance is None:
+            return {"ok": False, "error": "Select a profile first."}
+        safe = Path(str(name or "world.zip")).name
+        if Path(safe).suffix.lower() not in WORLD_ARCHIVE_SUFFIXES:
+            return {"ok": False,
+                    "error": "Drop a .zip, .rar or .7z world archive."}
+        try:
+            raw = base64.b64decode(str(data or ""), validate=True)
+        except (binascii.Error, ValueError):
+            return {"ok": False, "error": "That file could not be read."}
+        if not raw:
+            return {"ok": False, "error": "That file is empty."}
+        if len(raw) > self.WORLD_UPLOAD_LIMIT:
+            return {"ok": False,
+                    "error": ("That world is larger than 128 MB — use "
+                              "Import and pick the file instead.")}
+        folder = Path(tempfile.mkdtemp(prefix="nexi-world-"))
+        try:
+            target = folder / safe
+            target.write_bytes(raw)
+            restored = self._import_world_archive(instance, target)
+        except (OSError, zipfile.BadZipFile, RuntimeError) as exc:
+            return {"ok": False, "error": str(exc) or "Import failed."}
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
         return {"ok": True, "worlds": restored,
                 "message": "Imported: " + ", ".join(restored)}
 
@@ -531,6 +709,198 @@ class ManageApi:
         except OSError as exc:
             return {"ok": False,
                     "error": f"Could not save the pack list: {exc}"}
+
+    @staticmethod
+    def _pack_renamed(root, kind, old_name, new_name):
+        state = read_packs_state(root)
+        bucket = state.get(kind)
+        if isinstance(bucket, dict):
+            for entry in bucket.values():
+                if isinstance(entry, dict) and entry.get("filename") == old_name:
+                    entry["filename"] = new_name
+        write_packs_state(root, state)
+        if kind == "datapack":
+            disabled = read_disabled_datapacks(root)
+            if old_name in disabled:
+                disabled.discard(old_name)
+                disabled.add(new_name)
+                write_disabled_datapacks(root, disabled)
+
+    @staticmethod
+    def _pack_rename_config(game, kind, old_name, new_name):
+        """Keep the game's enabled/active pack pointing at the renamed file."""
+        try:
+            if kind == "shader":
+                path = ManageApi._shader_properties(game)
+                if not path.is_file():
+                    return
+                lines = _read_options_lines(path)
+                if _option_value(lines, "shaderPack") == old_name:
+                    lines = _set_option(lines, "shaderPack", new_name)
+                    _write_options_lines(path, lines)
+                return
+            path = _options_path(game)
+            if not path.is_file():
+                return
+            lines = _read_options_lines(path)
+            for key in ("resourcePacks", "incompatibleResourcePacks"):
+                values = _parse_pack_list(_option_value(lines, key))
+                if _pack_id(old_name) not in values:
+                    continue
+                values = [(_pack_id(new_name)
+                           if item == _pack_id(old_name) else item)
+                          for item in values]
+                lines = _set_option(
+                    lines, key, json.dumps(values, ensure_ascii=False,
+                                           separators=(",", ":")))
+            _write_options_lines(path, lines)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _pack_delete_config(game, kind, filename):
+        """Drop a deleted pack from the game's enabled/active settings."""
+        try:
+            if kind == "shader":
+                path = ManageApi._shader_properties(game)
+                if not path.is_file():
+                    return
+                lines = _read_options_lines(path)
+                if _option_value(lines, "shaderPack") == filename:
+                    lines = _set_option(lines, "shaderPack", "")
+                    lines = _set_option(lines, "shaderPackEnabled", "false")
+                    _write_options_lines(path, lines)
+                return
+            path = _options_path(game)
+            if not path.is_file():
+                return
+            lines = _read_options_lines(path)
+            for key in ("resourcePacks", "incompatibleResourcePacks"):
+                values = _parse_pack_list(_option_value(lines, key))
+                if _pack_id(filename) not in values:
+                    continue
+                values = [item for item in values
+                          if item != _pack_id(filename)]
+                lines = _set_option(
+                    lines, key, json.dumps(values, ensure_ascii=False,
+                                           separators=(",", ":")))
+            _write_options_lines(path, lines)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _pack_deleted(root, kind, filename):
+        state = read_packs_state(root)
+        bucket = state.get(kind)
+        if isinstance(bucket, dict):
+            for project, entry in list(bucket.items()):
+                if isinstance(entry, dict) and entry.get("filename") == filename:
+                    bucket.pop(project, None)
+        write_packs_state(root, state)
+        if kind == "datapack":
+            disabled = read_disabled_datapacks(root)
+            if filename in disabled:
+                disabled.discard(filename)
+                write_disabled_datapacks(root, disabled)
+
+    def pack_action(self, slug, kind, action, filename, name=""):
+        """Open, rename, duplicate or delete one installed pack file."""
+        instance = self._profile(slug)
+        if instance is None:
+            return {"ok": False, "error": "Select a profile first."}
+        kind = _pack_kind(kind)
+        if kind is None:
+            return {"ok": False, "error": "Unknown pack type."}
+        root = instance["_root"]
+        folder = instance_pack_dir(root, kind)
+        source = _zip_member_target(folder, str(filename or ""))
+        if source is None or not source.exists():
+            return {"ok": False, "error": "That pack no longer exists."}
+        action = str(action or "").strip().lower()
+        label = {"resourcepack": "resource pack", "shader": "shader pack",
+                 "datapack": "datapack"}[kind]
+        if action == "open":
+            try:
+                open_in_system(source.parent)
+            except OSError as exc:
+                return {"ok": False, "error": str(exc)}
+            return {"ok": True}
+        if action == "rename":
+            new_name = str(name or "").strip()
+            if not _pack_name_ok(new_name):
+                return {"ok": False,
+                        "error": "That name is not valid — use a plain file name."}
+            destination = folder / new_name
+            if destination == source:
+                return {"ok": True, "filename": source.name}
+            if destination.exists():
+                return {"ok": False,
+                        "error": "An item with that name already exists."}
+            try:
+                source.rename(destination)
+            except OSError as exc:
+                return {"ok": False, "error": f"Could not rename it: {exc}"}
+            self._pack_renamed(root, kind, source.name, new_name)
+            if kind in ("resourcepack", "shader"):
+                self._pack_rename_config(instance_game_dir(root), kind,
+                                         source.name, new_name)
+            if kind == "datapack":
+                sync_datapacks_to_worlds(root)
+            return {"ok": True, "filename": new_name,
+                    "message": f'Renamed to "{new_name}".'}
+        if action == "duplicate":
+            destination = _unique_pack_copy(folder, source.name)
+            try:
+                if source.is_dir():
+                    shutil.copytree(source, destination)
+                else:
+                    shutil.copy2(source, destination)
+            except OSError as exc:
+                return {"ok": False, "error": f"Could not copy it: {exc}"}
+            if kind == "datapack":
+                sync_datapacks_to_worlds(root)
+            return {"ok": True, "filename": destination.name,
+                    "message": f'Created "{destination.name}".'}
+        if action == "delete":
+            try:
+                if source.is_dir():
+                    shutil.rmtree(source)
+                else:
+                    source.unlink()
+            except OSError as exc:
+                return {"ok": False,
+                        "error": f"Could not delete {source.name}: {exc}"}
+            self._pack_deleted(root, kind, source.name)
+            if kind in ("resourcepack", "shader"):
+                self._pack_delete_config(instance_game_dir(root), kind,
+                                         source.name)
+            if kind == "datapack":
+                sync_datapacks_to_worlds(root)
+            return {"ok": True, "message": f"Removed {source.name}."}
+        return {"ok": False, "error": f"Unknown action for this {label}."}
+
+    def pack_toggle(self, slug, kind, filename, enabled):
+        """Switch a profile datapack on or off (it is only applied on launch)."""
+        instance = self._profile(slug)
+        if instance is None:
+            return {"ok": False, "error": "Select a profile first."}
+        if _pack_kind(kind) != "datapack":
+            return {"ok": False, "error": "Only datapacks can be switched here."}
+        root = instance["_root"]
+        folder = instance_pack_dir(root, "datapack")
+        source = _zip_member_target(folder, str(filename or ""))
+        if source is None or not source.exists():
+            return {"ok": False, "error": "That datapack no longer exists."}
+        disabled = read_disabled_datapacks(root)
+        if enabled:
+            disabled.discard(source.name)
+        else:
+            disabled.add(source.name)
+        write_disabled_datapacks(root, disabled)
+        sync_datapacks_to_worlds(root)
+        return {"ok": True, "enabled": bool(enabled),
+                "message": (f"{'Enabled' if enabled else 'Disabled'} "
+                            f"{source.name}.")}
 
     # ----------------------------------------------------------- modpacks
 

@@ -1041,6 +1041,8 @@ class SharedApi:
         self._event("busy", task="shared", on=True)
         try:
             instance = create_instance(name, base, ram=self.default_ram)
+            self._default_banner(instance, base,
+                                 lambda text: log.info("%s", text))
             self._shared_store_link(instance, {
                 "build_id": build_id,
                 "owner": False,

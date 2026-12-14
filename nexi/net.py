@@ -100,6 +100,14 @@ def _url_is_private(url: str) -> bool:
     return _host_is_private(host)
 
 
+def url_is_private(url: str) -> bool:
+    """Whether ``url`` points at localhost, a LAN address or a bare hostname.
+
+    Public so plugins can refuse to fetch the player's own machine and network.
+    """
+    return _url_is_private(str(url or ""))
+
+
 def _opener_for(url: str):
     with _network_lock:
         configured = _proxy_url
@@ -466,6 +474,10 @@ NETWORK_TARGETS = [
     ("resources", "Mojang assets", "game",
      "https://resources.download.minecraft.net/00/"
      "000b09dd0ac7ce50943baa154ca37fe22fadf602"),
+    ("launcher-content", "Mojang launcher artwork", "game",
+     "https://launchercontent.mojang.com/v2/javaPatchNotes.json"),
+    ("minecraft-wiki", "Minecraft Wiki", "game",
+     "https://minecraft.wiki/api.php?action=query&format=json"),
     ("mojang-auth", "Mojang auth", "auth",
      "https://authserver.mojang.com/"),
     ("mojang-session", "Mojang session server", "auth",

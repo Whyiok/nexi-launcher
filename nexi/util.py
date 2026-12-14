@@ -396,14 +396,20 @@ def copy_image_to_clipboard(path) -> bool:
     if os.name != "nt":
         return False
     escaped = str(path).replace("'", "''")
+    # The clipboard can be briefly locked by another process (a browser copy,
+    # Explorer), so SetImage is retried instead of failing the whole copy.
     script = (
         "Add-Type -AssemblyName System.Windows.Forms;"
         "Add-Type -AssemblyName System.Drawing;"
         f"$img=[System.Drawing.Image]::FromFile('{escaped}');"
         "$bmp=New-Object System.Drawing.Bitmap $img;"
-        "[System.Windows.Forms.Clipboard]::SetImage($bmp);"
-        "[System.Windows.Forms.Clipboard]::Flush();"
-        "$bmp.Dispose();$img.Dispose()"
+        "$ok=$false;"
+        "for($i=0;$i -lt 12 -and -not $ok;$i++){"
+        "try{[System.Windows.Forms.Clipboard]::SetImage($bmp);$ok=$true}"
+        "catch{Start-Sleep -Milliseconds 80}};"
+        "if($ok){[System.Windows.Forms.Clipboard]::Flush()};"
+        "$bmp.Dispose();$img.Dispose();"
+        "if(-not $ok){exit 1}"
     )
     try:
         result = subprocess.run(

@@ -285,7 +285,7 @@ async function sharedSyncNow() {
 function sharedRefreshProfile() {
   if (typeof detail !== "undefined" && detail.contents
       && typeof loadProfileContents === "function") {
-    loadProfileContents(true);
+    loadProfileContents(true, true);
   }
   if (typeof instanceKey !== "function") return;
   const profile = instanceKey();

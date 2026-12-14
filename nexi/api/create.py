@@ -130,6 +130,8 @@ class CreateApi:
                     set_profile_banner_file(instance["_root"], banner_path)
                 except Exception as exc:
                     log(f"WARNING: Could not set banner: {exc}")
+            else:
+                self._default_banner(instance, version_id, log)
             log(f'Created profile "{instance["name"]}" — {instance["_root"]}')
             if not loader_key:
                 message = f'Created "{instance["name"]}".'
@@ -1043,6 +1045,8 @@ class CreateApi:
                     icon_file = download_profile_icon(created["_root"], icon_url)
                     log("Profile icon saved." if icon_file
                         else "WARNING: the pack icon could not be downloaded.")
+
+                self._default_banner(created, base, log)
 
                 version = base
                 if pack_loader:

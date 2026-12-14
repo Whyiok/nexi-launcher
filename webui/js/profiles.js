@@ -10,7 +10,14 @@ function hideProfileTip() {
 function showProfileTip(card, name) {
   const tip = $("#profile-tip");
   if (!tip) return;
+  // Any pending hide belongs to the icon the pointer just left; cancel it so
+  // the tip cannot vanish while a new row is already hovered.
+  if (typeof railTipHideTimer !== "undefined") clearTimeout(railTipHideTimer);
+  // A tip that is already visible slides to the new row; a fresh one is
+  // placed instantly so it never flies in from the previous position.
+  const wasShown = tip.classList.contains("show");
   tip.textContent = name;
+  if (!wasShown) tip.classList.add("jump");
   tip.classList.add("show");
   const rect = card.getBoundingClientRect();
   const half = tip.offsetHeight / 2;
@@ -20,6 +27,10 @@ function showProfileTip(card, name) {
                        window.innerHeight - half - 8);
   tip.style.left = `${Math.max(8, left)}px`;
   tip.style.top = `${top}px`;
+  if (!wasShown) {
+    void tip.offsetWidth;
+    tip.classList.remove("jump");
+  }
 }
 
 let menuSlug = "";
@@ -28,15 +39,17 @@ let menuSlug = "";
    the profile contents load. `signature` avoids rechecking the catalogue when
    the installed files did not change. */
 const paneUpdates = { slug: "", signature: "", map: {}, checked: false,
-                      busy: false };
+                      busy: false, pending: false, allBusy: false };
 /* Latest conflict report for the Mods pane, plus the profile it belongs to.
    `signature` lets an automatic check skip work when the jars did not change,
    `visible` keeps the report hidden while the button still shows its state,
    `pending` remembers a check requested while another one was running. */
 const conflictCheck = { slug: "", result: null, busy: false, signature: "",
-                        visible: false, timer: 0, pending: false,
+                        visible: false, timer: 0, hideTimer: 0, pending: false,
                         ignoredOpen: false };
 const modPicker = { mod: null, open: false, busy: false };
+/* Auto-fix review: the fetched plan is only applied after confirmation. */
+const modFix = { open: false, slug: "", actions: [], busy: false };
 
 /* Switching builds is optimistic: the rail highlights the clicked card right
    away and the backend catches up in the background. Only the newest click
@@ -328,14 +341,14 @@ function renderProfiles() {
           showProfileTip(card, inst.name);
         }
       });
-      card.addEventListener("mouseleave", hideProfileTip);
+      card.addEventListener("mouseleave", hideRailTipSoon);
       card.addEventListener("focus", () => {
         if (!card.closest(".rail-wide")
             && !document.body.classList.contains("side-expanded")) {
           showProfileTip(card, inst.name);
         }
       });
-      card.addEventListener("blur", hideProfileTip);
+      card.addEventListener("blur", hideRailTipSoon);
       list.appendChild(card);
     }
   }
@@ -418,6 +431,7 @@ function fillDetail(inst, options = {}) {
     conflictCheck.visible = false;
     conflictCheck.pending = false;
     conflictCheck.ignoredOpen = false;
+    clearConflictHide();
     if (conflictCheck.timer) {
       window.clearTimeout(conflictCheck.timer);
       conflictCheck.timer = 0;
@@ -491,6 +505,18 @@ function renderPaneJavaArgs(inst) {
   }
   const backup = $("#pane-auto-backup");
   if (backup) backup.checked = !!inst.auto_backup;
+  const optimize = inst.optimize || {};
+  const apply = $("#btn-pane-optimize");
+  if (apply) apply.classList.toggle("hidden", !!optimize.applied);
+  const off = $("#btn-pane-optimize-off");
+  if (off) off.classList.toggle("hidden", !optimize.applied);
+  const state = $("#pane-optimize-state");
+  if (state) {
+    state.textContent = optimize.applied
+      ? `Optimization is on${optimize.mods
+        ? ` · ${optimize.mods} mods` : ""}.`
+      : "Optimization is off.";
+  }
 }
 
 async function setPaneJvmPreset(value) {
@@ -507,6 +533,242 @@ async function setPaneJvmPreset(value) {
   else await refreshState();
 }
 
+/* Full optimization review. The backend only plans the work; the launcher
+   touches the build after the player confirms in the modal. The same modal
+   also reviews turning the optimization off again. */
+const optimizeReview = {
+  open: false, busy: false, plan: null, slug: "", mode: "apply",
+};
+
+function optimizeStatus(text, error = false) {
+  const node = $("#optimize-status");
+  if (!node) return;
+  node.textContent = text || "";
+  node.classList.toggle("hidden", !text);
+  node.classList.toggle("error", !!error);
+}
+
+function optimizeSelectedIds() {
+  const actions = (optimizeReview.plan && optimizeReview.plan.actions) || [];
+  return actions.filter((action) => action.enabled !== false)
+    .map((action) => action.id);
+}
+
+function updateOptimizeApply() {
+  const apply = $("#btn-optimize-apply");
+  if (!apply) return;
+  const disable = optimizeReview.mode === "disable";
+  const ready = optimizeReview.plan && optimizeReview.plan.ok;
+  let reason = "";
+  if (optimizeReview.busy) {
+    reason = "Wait for the current task to finish.";
+  } else if (disable && !ready) {
+    reason = "There is nothing to restore.";
+  } else if (!disable && !optimizeSelectedIds().length) {
+    reason = "Select at least one change.";
+  }
+  gateControl(apply, reason);
+  const label = $("#optimize-apply-label");
+  if (label) label.textContent = disable ? "Turn off" : "Optimize";
+  const icon = $("#optimize-apply-icon");
+  if (icon) setIconHref(icon, disable ? "i-x" : "i-spark");
+}
+
+function optimizeSize(bytes) {
+  const size = Number(bytes) || 0;
+  if (!size) return "";
+  return size >= 1048576
+    ? `${(size / 1048576).toFixed(1)} MB`
+    : `${Math.max(1, Math.round(size / 1024))} KB`;
+}
+
+function optimizeIcon(kind) {
+  return kind === "mod" ? "i-mods"
+    : kind === "setting" ? "i-gear"
+    : kind === "jvm" ? "i-spark"
+    : kind === "installed" ? "i-check" : "i-x";
+}
+
+function optimizeRow(action) {
+  const row = elem("div", "mod-fix-row optimize-row"
+    + (action.enabled === false ? " off" : ""));
+  const check = elem("input", "mod-fix-check");
+  check.type = "checkbox";
+  check.checked = action.enabled !== false;
+  check.disabled = !!optimizeReview.busy;
+  check.setAttribute("aria-label", action.title || "Change");
+  check.addEventListener("change", () => {
+    action.enabled = check.checked;
+    row.classList.toggle("off", !action.enabled);
+    updateOptimizeApply();
+  });
+  row.appendChild(check);
+  const holder = elem("span", "mod-fix-icon");
+  holder.appendChild(iconNode(optimizeIcon(action.kind)));
+  row.appendChild(holder);
+  const text = elem("div", "mod-fix-row-main");
+  text.appendChild(elem("span", "mod-fix-label", action.title || ""));
+  if (action.detail) {
+    text.appendChild(elem("span", "mod-fix-detail", action.detail));
+  }
+  if (action.kind === "mod") {
+    const meta = [action.version, optimizeSize(action.size)]
+      .filter(Boolean).join(" · ");
+    if (meta) text.appendChild(elem("span", "optimize-meta", meta));
+  }
+  row.appendChild(text);
+  return row;
+}
+
+function optimizeStaticRow(title, detail, icon = "i-check", muted = true) {
+  const row = elem("div", "optimize-static-row" + (muted ? " muted" : ""));
+  const holder = elem("span", "mod-fix-icon" + (muted ? " muted" : ""));
+  holder.appendChild(iconNode(icon));
+  row.appendChild(holder);
+  const text = elem("div", "mod-fix-row-main");
+  text.appendChild(elem("span", "mod-fix-label", title || ""));
+  if (detail) text.appendChild(elem("span", "mod-fix-detail", detail));
+  row.appendChild(text);
+  return row;
+}
+
+/* Collapsible block: long mod lists start closed so the dialog stays short. */
+function optimizeSection(title, rows, collapsed = false) {
+  const section = elem("div", "optimize-section"
+    + (collapsed ? " collapsed" : ""));
+  const head = elem("button", "optimize-section-head");
+  head.type = "button";
+  head.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  head.appendChild(elem("span", "optimize-section-title", title));
+  const meta = elem("span", "optimize-section-meta");
+  meta.appendChild(elem("span", "optimize-section-count", String(rows.length)));
+  const toggle = iconNode(collapsed ? "i-plus" : "i-minus");
+  toggle.classList.add("optimize-section-chev");
+  meta.appendChild(toggle);
+  head.appendChild(meta);
+  head.addEventListener("click", () => {
+    const closed = section.classList.toggle("collapsed");
+    head.setAttribute("aria-expanded", closed ? "false" : "true");
+    setIconHref(toggle.querySelector("use"), closed ? "i-plus" : "i-minus");
+  });
+  section.appendChild(head);
+  const body = elem("div", "optimize-section-body");
+  for (const row of rows) body.appendChild(row);
+  section.appendChild(body);
+  return section;
+}
+
+function renderOptimize() {
+  const plan = optimizeReview.plan;
+  if (!plan) return;
+  if (optimizeReview.mode === "disable") renderOptimizeDisable(plan);
+  else renderOptimizeApply(plan);
+}
+
+function renderOptimizeApply(plan) {
+  const list = $("#optimize-list");
+  if (!list) return;
+  list.replaceChildren();
+  const context = optimizeStaticRow(
+    `Minecraft ${plan.game} · ${plan.loader_label || plan.loader}`
+    + ` · ${plan.mods_count || 0} mods`, "", "i-builds");
+  context.classList.add("optimize-context");
+  list.appendChild(context);
+  const byKind = { mod: [], setting: [], jvm: [] };
+  for (const action of plan.actions || []) {
+    if (byKind[action.kind]) byKind[action.kind].push(action);
+  }
+  if (byKind.mod.length) {
+    // The mod list is long by nature: show the count first and let the
+    // player expand it when they want to read the details.
+    list.appendChild(optimizeSection("Performance mods",
+                                     byKind.mod.map(optimizeRow), true));
+  }
+  if (byKind.setting.length) {
+    list.appendChild(optimizeSection("Game settings",
+                                     byKind.setting.map(optimizeRow)));
+  }
+  if (byKind.jvm.length) {
+    list.appendChild(optimizeSection("Java & memory",
+                                     byKind.jvm.map(optimizeRow)));
+  }
+  if ((plan.installed || []).length) {
+    list.appendChild(optimizeSection("Already installed",
+      plan.installed.map((mod) => optimizeStaticRow(
+        mod.title, mod.version || mod.filename || "", "i-check")), true));
+  }
+  if ((plan.skipped || []).length) {
+    list.appendChild(optimizeSection("Skipped",
+      plan.skipped.map((mod) => optimizeStaticRow(
+        mod.title, mod.reason || "", "i-x")), true));
+  }
+  const notes = plan.notes || [];
+  for (const note of notes) {
+    list.appendChild(optimizeStaticRow(note, "", "i-alert", false));
+  }
+  if (!(plan.actions || []).length) {
+    list.appendChild(paneEmpty((plan.skipped || []).length
+      ? "Nothing can be added right now — see what was skipped above."
+      : "This build is already optimized."));
+  }
+  updateOptimizeApply();
+}
+
+function renderOptimizeDisable(plan) {
+  const list = $("#optimize-list");
+  if (!list) return;
+  list.replaceChildren();
+  if ((plan.mods || []).length) {
+    list.appendChild(optimizeSection("Performance mods to remove",
+      plan.mods.map((mod) => optimizeStaticRow(
+        mod.title, mod.detail || "", "i-trash", false)), true));
+  }
+  if ((plan.settings || []).length) {
+    list.appendChild(optimizeSection("Game settings to restore",
+      plan.settings.map((item) => optimizeStaticRow(
+        item.title, item.detail || "", "i-restore", false))));
+  }
+  if (plan.jvm) {
+    list.appendChild(optimizeSection("Java & memory to restore",
+      [optimizeStaticRow(plan.jvm.title, plan.jvm.detail || "",
+                         "i-spark", false)]));
+  }
+  if (!(plan.mods || []).length && !(plan.settings || []).length
+      && !plan.jvm) {
+    list.appendChild(paneEmpty("There is nothing to restore."));
+  }
+  updateOptimizeApply();
+}
+
+function openOptimizeModal() {
+  $("#optimize-modal").classList.remove("hidden");
+  document.body.classList.add("optimize-open");
+}
+
+function closeOptimizeModal() {
+  optimizeReview.open = false;
+  const modal = $("#optimize-modal");
+  if (modal) modal.classList.add("hidden");
+  document.body.classList.remove("optimize-open");
+}
+
+function setOptimizeMode(mode) {
+  optimizeReview.mode = mode;
+  const disable = mode === "disable";
+  const card = $("#optimize-modal .optimize-dialog-card");
+  if (card) card.dataset.mode = mode;
+  const badge = $("#optimize-badge-icon");
+  if (badge) setIconHref(badge, disable ? "i-x" : "i-spark");
+  $("#optimize-title").textContent = disable
+    ? "Turn off optimization" : "Optimize this build";
+  $("#optimize-text").textContent = disable
+    ? "These changes will be undone. Worlds, screenshots and everything "
+      + "you tuned yourself stay as they are."
+    : "The launcher will make the changes below. Untick anything you do "
+      + "not want; Cancel changes nothing.";
+  updateOptimizeApply();
+}
+
 async function optimizeProfile() {
   if (!S.instance) {
     setStatus("Select a profile first.", true);
@@ -516,17 +778,121 @@ async function optimizeProfile() {
     setStatus("Wait for the current task to finish.", true);
     return;
   }
-  setStatus("Choosing memory and JVM flags…");
-  const result = await call("instance_optimize");
+  const slug = S.instance.slug;
+  optimizeReview.open = true;
+  optimizeReview.busy = true;
+  optimizeReview.plan = null;
+  optimizeReview.slug = slug;
+  openOptimizeModal();
+  setOptimizeMode("apply");
+  $("#optimize-list").replaceChildren(
+    paneEmpty("Checking what fits this Minecraft version and loader…"));
+  optimizeStatus("");
+  const result = await call("optimize_plan");
+  optimizeReview.busy = false;
+  if (!optimizeReview.open || optimizeReview.slug !== slug) return;
   if (!result || !result.ok) {
-    setStatus((result && result.error) || "Could not optimize this profile.",
-              true);
+    optimizeStatus((result && result.error) || "Could not build a plan.",
+                   true);
+    $("#optimize-list").replaceChildren();
+    updateOptimizeApply();
     return;
   }
-  setStatus(result.message || "Profile optimized.");
-  if (result.state) applyState(result.state);
-  else await refreshState();
+  optimizeReview.plan = result;
+  renderOptimize();
 }
+
+async function openOptimizeDisable() {
+  if (!S.instance) {
+    setStatus("Select a profile first.", true);
+    return;
+  }
+  if (S.busy) {
+    setStatus("Wait for the current task to finish.", true);
+    return;
+  }
+  const slug = S.instance.slug;
+  optimizeReview.open = true;
+  optimizeReview.busy = true;
+  optimizeReview.plan = null;
+  optimizeReview.slug = slug;
+  openOptimizeModal();
+  setOptimizeMode("disable");
+  $("#optimize-list").replaceChildren(
+    paneEmpty("Reading what the launcher changed…"));
+  optimizeStatus("");
+  const result = await call("optimize_disable_plan");
+  optimizeReview.busy = false;
+  if (!optimizeReview.open || optimizeReview.slug !== slug) return;
+  if (!result || !result.ok) {
+    optimizeStatus((result && result.error)
+      || "Could not build a restore plan.", true);
+    $("#optimize-list").replaceChildren();
+    updateOptimizeApply();
+    return;
+  }
+  optimizeReview.plan = result;
+  renderOptimize();
+}
+
+async function applyOptimizePlan() {
+  if (!S.instance || optimizeReview.busy) return;
+  const disable = optimizeReview.mode === "disable";
+  const ids = disable ? [] : optimizeSelectedIds();
+  if (!disable && !ids.length) return;
+  if (disable && !(optimizeReview.plan && optimizeReview.plan.ok)) return;
+  optimizeReview.busy = true;
+  updateOptimizeApply();
+  // Close the review first: installs can take a while and are reported by the
+  // status bar and the mods pane instead of a frozen dialog.
+  closeOptimizeModal();
+  const busyText = disable ? "Turning off optimization…"
+    : "Optimizing the build…";
+  setStatus(busyText);
+  const working = typeof showNotice === "function"
+    ? showNotice(busyText, {
+      title: busyText, icon: disable ? "i-x" : "i-spark",
+      duration: 600000,
+    })
+    : null;
+  if (working) working.classList.add("notice-busy");
+  let result;
+  try {
+    result = await call(disable ? "optimize_disable" : "optimize_apply",
+                        ...(disable ? [] : [ids]));
+  } finally {
+    optimizeReview.busy = false;
+    if (working && working.isConnected) working.remove();
+  }
+  if (!result) return;
+  setStatus(result.message || result.error || "Done.", !result.ok);
+  if (result.ok) {
+    showNotice(result.message || (disable
+      ? "Optimization turned off." : "Build optimized."), {
+      title: disable ? "Optimization turned off" : "Build optimized",
+    });
+  }
+  await refreshState();
+  await loadProfileContents(true, true);
+}
+
+function initOptimizeModal() {
+  if (!$("#optimize-modal")) return;
+  $("#btn-optimize-close").addEventListener("click", closeOptimizeModal);
+  $("#btn-optimize-cancel").addEventListener("click", closeOptimizeModal);
+  $("#btn-optimize-apply").addEventListener("click", applyOptimizePlan);
+  $("#btn-pane-optimize-off").addEventListener("click", openOptimizeDisable);
+  const quick = $("#btn-quick-optimize");
+  if (quick) quick.addEventListener("click", optimizeProfile);
+  $("#optimize-modal").addEventListener("click", (event) => {
+    if (event.target.hasAttribute("data-optimize-close")) closeOptimizeModal();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && optimizeReview.open) closeOptimizeModal();
+  });
+}
+
+initOptimizeModal();
 
 async function exportProfile() {
   if (!S.instance) {
@@ -658,7 +1024,7 @@ function setDetailPane(name) {
   if (!detail.contents) setTimeout(() => loadProfileContents(), 200);
 }
 
-async function loadProfileContents(force = false) {
+async function loadProfileContents(force = false, keep = false) {
   if (!S.instance) {
     detail.slug = "";
     detail.contents = null;
@@ -672,6 +1038,7 @@ async function loadProfileContents(force = false) {
     paneUpdates.signature = "";
     paneUpdates.map = {};
     paneUpdates.checked = false;
+    paneUpdates.pending = false;
   }
   
   // Show cached contents immediately if available
@@ -693,7 +1060,7 @@ async function loadProfileContents(force = false) {
   
   detail.slug = slug;
   detail.loading = true;
-  if (force) detail.contents = null;
+  if (force && !keep) detail.contents = null;
   const seq = ++detail.request;
   renderDetailPanes();
   const result = await call("profile_contents", slug);
@@ -728,23 +1095,32 @@ function renderShots() {
   const data = detail.contents;
   const loading = detail.loading && !data;
   const items = (data && data.screenshots) || [];
+  if (!loading) shots.list = items;
   const key = `${detail.slug}|${loading}|${shotsSignature(items)}`;
   if (key === shots.key) return;
   shots.key = key;
+  syncShotViewer();
   const list = $("#pane-shots-list");
   $("#pane-shots-sub").textContent = data
     ? paneSub(items.length, "screenshot") : (loading ? "Loading…" : "—");
-  list.replaceChildren();
+  const rows = [];
   if (loading) {
-    list.appendChild(paneEmpty("Reading the profile folder…"));
-    return;
+    rows.push({ key: "__status", signature: "reading",
+                build: () => paneEmpty("Reading the profile folder…") });
+  } else if (!items.length) {
+    rows.push({ key: "__status", signature: "empty",
+                build: () => paneEmpty(
+                  "No screenshots yet. Press F2 in game to take one.") });
+  } else {
+    for (const shot of items) {
+      rows.push({
+        key: "shot:" + shot.name,
+        signature: [shot.name, shot.size, shot.modified, shot.url].join("|"),
+        build: () => shotCard(shot),
+      });
+    }
   }
-  if (!items.length) {
-    list.appendChild(paneEmpty(
-      "No screenshots yet. Press F2 in game to take one."));
-    return;
-  }
-  for (const shot of items) list.appendChild(shotCard(shot));
+  reconcileRows(list, rows);
 }
 
 function shotCard(shot) {
@@ -777,36 +1153,257 @@ function shotCard(shot) {
   copy.appendChild(iconNode("i-copy"));
   copy.addEventListener("click", (event) => {
     event.stopPropagation();
-    copyShot(shot);
+    copyShot(shot, copy);
   });
   card.appendChild(copy);
   return card;
 }
 
 function showShotViewer(shot) {
-  shots.open = shot;
-  const img = $("#shot-viewer-img");
-  img.src = shot.url || "";
-  img.alt = shot.name;
-  $("#shot-viewer-name").textContent =
-    `${shot.name} · ${fmtSize(shot.size)} · ${shot.modified}`;
-  $("#btn-shot-open").disabled = !shot.url;
+  if (!shot) return;
+  const data = detail.contents;
+  const list = (data && data.screenshots) || shots.list || [];
+  shots.list = list.length ? list : [shot];
+  const at = shots.list.findIndex((item) => item.name === shot.name);
+  shots.index = at >= 0 ? at : 0;
+  shots.open = null;
+  shots.slug = detail.slug;
+  bindShotViewer();
+  renderShotViewer(true);
   $("#shot-viewer").classList.remove("hidden");
 }
 
 function hideShotViewer() {
   shots.open = null;
+  shots.slug = "";
+  shots.zoom = 1;
+  shots.panX = 0;
+  shots.panY = 0;
   $("#shot-viewer").classList.add("hidden");
   $("#shot-viewer-img").removeAttribute("src");
+  $("#shot-viewer-img").style.transform = "";
 }
 
-async function copyShot(shot) {
-  if (!shot) return;
-  const result = await call("screenshot_copy", shot.name);
+/* Keep the open viewer in step with a refreshed list: follow the same file
+   when it moved, and close when it disappeared or the profile changed. */
+function syncShotViewer() {
+  if (!shots.open) return;
+  if (shots.slug !== detail.slug || !shots.list.length) {
+    hideShotViewer();
+    return;
+  }
+  const at = shots.list.findIndex((item) => item.name === shots.open.name);
+  if (at < 0) {
+    hideShotViewer();
+    return;
+  }
+  shots.index = at;
+  renderShotViewer(false);
+}
+
+function renderShotViewer(reset) {
+  const shot = shots.list[shots.index] || null;
+  if (!shot) {
+    hideShotViewer();
+    return false;
+  }
+  const changed = !shots.open || shots.open.name !== shot.name;
+  shots.open = shot;
+  if (reset || changed) {
+    shots.zoom = 1;
+    shots.panX = 0;
+    shots.panY = 0;
+  }
+  const img = $("#shot-viewer-img");
+  if (img) {
+    const src = shot.url || "";
+    if (img.getAttribute("src") !== src) img.setAttribute("src", src);
+    img.alt = shot.name;
+  }
+  $("#shot-viewer-name").textContent =
+    `${shot.name} · ${fmtSize(shot.size)} · ${shot.modified}`;
+  const counter = $("#shot-viewer-counter");
+  if (counter) counter.textContent = `${shots.index + 1} / ${shots.list.length}`;
+  const prev = $("#btn-shot-prev");
+  if (prev) prev.disabled = shots.index <= 0;
+  const next = $("#btn-shot-next");
+  if (next) next.disabled = shots.index >= shots.list.length - 1;
+  const open = $("#btn-shot-open");
+  if (open) open.disabled = !shot.url;
+  applyShotZoom();
+  return true;
+}
+
+function stepShot(delta) {
+  const next = shots.index + delta;
+  if (next < 0 || next >= shots.list.length) return;
+  shots.index = next;
+  renderShotViewer(true);
+}
+
+function applyShotZoom() {
+  const img = $("#shot-viewer-img");
+  if (img) {
+    img.style.transform =
+      `translate(${shots.panX}px, ${shots.panY}px) scale(${shots.zoom})`;
+  }
+  const stage = $("#shot-viewer-stage");
+  if (stage) stage.classList.toggle("zoomed", shots.zoom > 1.001);
+  const zoomOut = $("#btn-shot-zoom-out");
+  if (zoomOut) zoomOut.disabled = shots.zoom <= 1.001;
+  const zoomIn = $("#btn-shot-zoom-in");
+  if (zoomIn) zoomIn.disabled = shots.zoom >= 3.999;
+  const reset = $("#btn-shot-zoom-reset");
+  if (reset) reset.textContent = `${Math.round(shots.zoom * 100)}%`;
+}
+
+function clampShotPan() {
+  const stage = $("#shot-viewer-stage");
+  if (!stage) return;
+  const rect = stage.getBoundingClientRect();
+  const limitX = rect.width * Math.max(0, shots.zoom - 1) / 2 + 48;
+  const limitY = rect.height * Math.max(0, shots.zoom - 1) / 2 + 48;
+  shots.panX = Math.min(limitX, Math.max(-limitX, shots.panX));
+  shots.panY = Math.min(limitY, Math.max(-limitY, shots.panY));
+}
+
+/* Zoom toward the pointer (or the middle for the buttons), so the spot the
+   user is looking at stays under the cursor. */
+function zoomShot(factor, event) {
+  const next = Math.min(4, Math.max(1, shots.zoom * factor));
+  if (Math.abs(next - shots.zoom) < 0.001) return;
+  const stage = $("#shot-viewer-stage");
+  if (stage) {
+    const rect = stage.getBoundingClientRect();
+    const cx = event ? event.clientX : rect.left + rect.width / 2;
+    const cy = event ? event.clientY : rect.top + rect.height / 2;
+    const px = cx - rect.left - rect.width / 2;
+    const py = cy - rect.top - rect.height / 2;
+    const ratio = next / shots.zoom;
+    shots.panX = px - (px - shots.panX) * ratio;
+    shots.panY = py - (py - shots.panY) * ratio;
+  }
+  shots.zoom = next;
+  if (next <= 1.001) {
+    shots.zoom = 1;
+    shots.panX = 0;
+    shots.panY = 0;
+  }
+  clampShotPan();
+  applyShotZoom();
+}
+
+function resetShotZoom() {
+  shots.zoom = 1;
+  shots.panX = 0;
+  shots.panY = 0;
+  applyShotZoom();
+}
+
+/* Wire the viewer once: buttons, wheel zoom and drag-to-pan. */
+function bindShotViewer() {
+  if (shots.bound) return;
+  shots.bound = true;
+  const copy = $("#btn-shot-copy");
+  if (copy) copy.addEventListener("click", () => {
+    copyShot(shots.open, copy);
+  });
+  const open = $("#btn-shot-open");
+  if (open) open.addEventListener("click", () => {
+    if (shots.open) call("open_instance", "screenshots", shots.open.name);
+  });
+  const close = $("#btn-shot-close");
+  if (close) close.addEventListener("click", hideShotViewer);
+  const prev = $("#btn-shot-prev");
+  if (prev) prev.addEventListener("click", () => stepShot(-1));
+  const next = $("#btn-shot-next");
+  if (next) next.addEventListener("click", () => stepShot(1));
+  const zoomIn = $("#btn-shot-zoom-in");
+  if (zoomIn) zoomIn.addEventListener("click", () => zoomShot(1.25));
+  const zoomOut = $("#btn-shot-zoom-out");
+  if (zoomOut) zoomOut.addEventListener("click", () => zoomShot(1 / 1.25));
+  const zoomReset = $("#btn-shot-zoom-reset");
+  if (zoomReset) zoomReset.addEventListener("click", resetShotZoom);
+  const stage = $("#shot-viewer-stage");
+  if (!stage) return;
+  // The page behind the modal must not scroll while the viewer is open.
+  const viewer = $("#shot-viewer");
+  if (viewer) viewer.addEventListener("wheel", (event) => {
+    if (shots.open) event.preventDefault();
+  }, { passive: false });
+  stage.addEventListener("wheel", (event) => {
+    if (!shots.open) return;
+    event.preventDefault();
+    zoomShot(event.deltaY < 0 ? 1.15 : 1 / 1.15, event);
+  }, { passive: false });
+  stage.addEventListener("dblclick", (event) => {
+    if (event.target.closest(".shot-nav")) return;
+    if (shots.zoom > 1.001) resetShotZoom();
+    else zoomShot(2, event);
+  });
+  let drag = null;
+  stage.addEventListener("pointerdown", (event) => {
+    if (!shots.open || shots.zoom <= 1.001) return;
+    if (event.button !== 0 || event.target.closest(".shot-nav")) return;
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY,
+             panX: shots.panX, panY: shots.panY };
+    stage.classList.add("dragging");
+    stage.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  stage.addEventListener("pointermove", (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    shots.panX = drag.panX + event.clientX - drag.x;
+    shots.panY = drag.panY + event.clientY - drag.y;
+    clampShotPan();
+    applyShotZoom();
+  });
+  const endDrag = (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    drag = null;
+    stage.classList.remove("dragging");
+    if (stage.hasPointerCapture(event.pointerId)) {
+      stage.releasePointerCapture(event.pointerId);
+    }
+  };
+  stage.addEventListener("pointerup", endDrag);
+  stage.addEventListener("pointercancel", endDrag);
+}
+
+async function copyShot(shot, button) {
+  if (!shot) return false;
+  let result = await callQuiet("screenshot_copy", shot.name);
+  if (!result || !result.ok) {
+    // The clipboard is occasionally held by another app for a moment.
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    result = await call("screenshot_copy", shot.name);
+  }
+  const ok = !!(result && result.ok);
   setStatus(result && result.ok
     ? (result.message || "Screenshot copied to the clipboard.")
     : ((result && result.error) || "Could not copy the screenshot."),
-  !(result && result.ok));
+  !ok);
+  flashShotCopy(button, ok);
+  return ok;
+}
+
+/* Both copy buttons say what happened: the viewer's status bar is covered by
+   the modal, and the grid button is tiny enough to miss a text message. */
+function flashShotCopy(button, ok) {
+  if (!button) return;
+  const use = button.querySelector("use");
+  const label = button.querySelector(".shot-copy-label");
+  if (use) setIconHref(use, ok ? "i-check" : "i-x");
+  if (label) label.textContent = ok ? "Copied" : "Copy failed";
+  button.classList.toggle("copied", ok);
+  button.classList.toggle("failed", !ok);
+  button.classList.add("flash");
+  clearTimeout(shots.copyTimer);
+  shots.copyTimer = setTimeout(() => {
+    if (use) setIconHref(use, "i-copy");
+    if (label) label.textContent = "Copy";
+    button.classList.remove("copied", "failed", "flash");
+  }, 1600);
 }
 
 /* New screenshots must appear right away, so the pane rechecks the folder
@@ -915,6 +1512,33 @@ function syncModsSub() {
     + (offCount ? ` · ${offCount} off` : "");
 }
 
+/* Update info for a row. Disabled mods are stored as x.jar.disabled while the
+   backend keys updates by the enabled name, so both spellings are checked. */
+function modUpdateFor(mod) {
+  if (!mod) return null;
+  const map = paneUpdates.map || {};
+  const name = String(mod.filename || "");
+  return map[name] || map[name.replace(/\.disabled$/i, "")] || null;
+}
+
+/* Count of installed mods with a newer compatible version, shown on the
+   “Update all” button so an available update is never hidden in a row. */
+function syncUpdateBadge() {
+  const badge = $("#btn-pane-update-count");
+  if (!badge) return;
+  const list = (detail.contents && detail.contents.mods) || [];
+  const present = new Set(list.map((mod) =>
+    String(mod.filename || "").replace(/\.disabled$/i, "")));
+  let count = 0;
+  for (const [filename, row] of Object.entries(paneUpdates.map || {})) {
+    if (!row || !row.update_available) continue;
+    if (present.has(String(filename).replace(/\.disabled$/i, ""))) count += 1;
+  }
+  badge.textContent = count ? String(count) : "";
+  badge.classList.toggle("hidden", !count);
+}
+
+
 /* Repaint a single mod row in place: the switch knob slides, the title and
    icon fade, and the pane keeps its scroll position. */
 function paintModRow(mod) {
@@ -928,10 +1552,11 @@ function paintModRow(mod) {
     toggle.disabled = !!mods.busy;
   }
   if (mod._meta) {
-    const text = modMetaText(mod, paneUpdates.map[mod.filename]);
+    const text = modMetaText(mod, modUpdateFor(mod));
     if (mod._meta.textContent !== text) mod._meta.textContent = text;
   }
   syncModsSub();
+  syncUpdateBadge();
 }
 
 /* Compact icon action for a pane row: the icon alone, with its name shown
@@ -948,11 +1573,120 @@ function rowActionButton(icon, title, onClick, danger = false) {
   return button;
 }
 
+/* Reuse pane rows across refreshes. Background scans and update checks used
+   to wipe the whole list, which reloaded icons, flashed the pane and snapped
+   the scroll back to the top. Rows whose key and signature are unchanged are
+   left in the DOM exactly where they were. */
+function reconcileRows(list, rows) {
+  const reusable = new Map();
+  for (const node of [...list.children]) {
+    const key = node.dataset.rowKey;
+    if (key !== undefined && node.dataset.rowSig !== undefined) {
+      reusable.set(key, node);
+    }
+  }
+  const nodes = rows.map(({ key, signature, build, bind }) => {
+    const sig = String(signature);
+    const existing = reusable.get(key);
+    reusable.delete(key);
+    if (existing && existing.dataset.rowSig === sig) {
+      if (bind) bind(existing);
+      return existing;
+    }
+    const node = build();
+    node.dataset.rowKey = key;
+    node.dataset.rowSig = sig;
+    if (bind) bind(node);
+    return node;
+  });
+  let cursor = list.firstElementChild;
+  for (const node of nodes) {
+    if (node === cursor) {
+      cursor = cursor.nextElementSibling;
+      continue;
+    }
+    list.insertBefore(node, cursor);
+  }
+  while (cursor) {
+    const next = cursor.nextElementSibling;
+    cursor.remove();
+    cursor = next;
+  }
+  for (const node of reusable.values()) node.remove();
+}
+
+function modRowSignature(mod, update) {
+  return [mod.filename, mod.title, mod.version, mod.size]
+    .concat([
+      mod.enabled === false ? 0 : 1,
+      mods.busy ? 1 : 0,
+      mod.icon_url ? 1 : 0,
+      mod.icon ? 1 : 0,
+      mod.tracked ? 1 : 0,
+      update && update.update_available ? 1 : 0,
+      (update && update.latest_version) || "",
+    ]).join("|");
+}
+
+function buildModRow(mod) {
+  const row = elem("div", "pane-row");
+  row.dataset.modFile = mod.filename;
+  if (mod.enabled === false) row.classList.add("off");
+  row.appendChild(modAvatar(mod));
+  const update = modUpdateFor(mod);
+  const text = elem("div", "pane-row-text");
+  text.appendChild(elem("span", "pane-row-title", mod.title));
+  const metaLine = elem("span", "pane-row-meta",
+                        modMetaText(mod, update));
+  text.appendChild(metaLine);
+  row.appendChild(text);
+  const actions = elem("div", "pane-row-actions");
+  if (update && update.update_available) {
+    const updateTitle = update.latest_version
+      ? `Update to ${update.latest_version}` : "Update this mod";
+    const updateButton = rowActionButton("i-refresh", updateTitle,
+      () => updatePaneMod(mod));
+    updateButton.classList.add("pane-row-update");
+    actions.appendChild(updateButton);
+  }
+  const change = rowActionButton("i-edit", "Choose version",
+    () => openModVersions(mod));
+  change.disabled = !!mods.busy;
+  actions.appendChild(change);
+  const button = rowActionButton("i-trash", "Uninstall",
+    () => uninstallPaneMod(mod), true);
+  button.disabled = !!mods.busy;
+  actions.appendChild(button);
+  const toggle = elem("button",
+    "mod-switch" + (mod.enabled === false ? "" : " on"));
+  toggle.type = "button";
+  toggle.setAttribute("role", "switch");
+  toggle.setAttribute("aria-checked",
+                      mod.enabled === false ? "false" : "true");
+  toggle.title = mod.enabled === false
+    ? "Enable this mod" : "Disable this mod";
+  toggle.disabled = !!mods.busy;
+  toggle.addEventListener("click", () => togglePaneMod(mod));
+  actions.appendChild(toggle);
+  row.appendChild(actions);
+  return row;
+}
+
 function renderDetailPanes() {
   const data = detail.contents;
   const counts = (data && data.counts) || {};
-  for (const key of ["mods", "resourcepacks", "shaderpacks", "worlds",
-                     "screenshots"]) {
+  // Keep every pane list at the scroll position the user left it at. Row
+  // reconciliation already reuses unchanged nodes; this covers the case where
+  // rows really changed (an update finished, a mod was added) and the list
+  // would otherwise jump back to the top.
+  const sameSlug = detail.scrollSlug === detail.slug;
+  const scrollState = sameSlug
+    ? [...document.querySelectorAll(".pane-scroll")]
+        .map((node) => [node, node.scrollTop, node.scrollLeft])
+    : [];
+  detail.scrollSlug = detail.slug;
+  for (const key of ["mods", "resourcepacks", "shaderpacks", "datapacks",
+                     "worlds", "screenshots"]) {
     const node = $("#count-" + key);
     if (node) node.textContent = data ? String(counts[key] || 0) : "–";
   }
@@ -960,66 +1694,36 @@ function renderDetailPanes() {
   const loading = detail.loading && !data;
 
   const modsList = $("#pane-mods-list");
-  modsList.replaceChildren();
   syncModsSub();
+  syncUpdateBadge();
   renderConflictReport();
   syncConflictButton();
+  const rows = [];
   if (loading) {
-    modsList.appendChild(paneEmpty("Reading the profile folder…"));
+    rows.push({ key: "__status", signature: "reading",
+                build: () => paneEmpty("Reading the profile folder…") });
   } else if (!counts.mods) {
-    modsList.appendChild(paneEmpty(
-      "No mods yet. Use Browse mods to install one."));
+    rows.push({ key: "__status", signature: "empty",
+                build: () => paneEmpty(
+                  "No mods yet. Use Browse mods to install one.") });
   } else {
     for (const mod of data.mods) {
-      const row = elem("div", "pane-row");
-      row.dataset.modFile = mod.filename;
-      if (mod.enabled === false) row.classList.add("off");
-      row.appendChild(modAvatar(mod));
-      const update = paneUpdates.map[mod.filename];
-      const text = elem("div", "pane-row-text");
-      text.appendChild(elem("span", "pane-row-title", mod.title));
-      const metaLine = elem("span", "pane-row-meta",
-                            modMetaText(mod, update));
-      text.appendChild(metaLine);
-      row.appendChild(text);
-      const actions = elem("div", "pane-row-actions");
-      if (update && update.update_available && mod.enabled !== false) {
-        const updateTitle = update.latest_version
-          ? `Update to ${update.latest_version}` : "Update this mod";
-        const updateButton = rowActionButton("i-refresh", updateTitle,
-          () => updatePaneMod(mod));
-        updateButton.classList.add("pane-row-update");
-        updateButton.disabled = !!mods.busy;
-        actions.appendChild(updateButton);
-      }
-      const change = rowActionButton("i-edit", "Choose version",
-        () => openModVersions(mod));
-      change.disabled = !!mods.busy;
-      actions.appendChild(change);
-      const button = rowActionButton("i-trash", "Uninstall",
-        () => uninstallPaneMod(mod), true);
-      button.disabled = !!mods.busy;
-      actions.appendChild(button);
-      const toggle = elem("button",
-        "mod-switch" + (mod.enabled === false ? "" : " on"));
-      toggle.type = "button";
-      toggle.setAttribute("role", "switch");
-      toggle.setAttribute("aria-checked",
-                          mod.enabled === false ? "false" : "true");
-      toggle.title = mod.enabled === false
-        ? "Enable this mod" : "Disable this mod";
-      toggle.disabled = !!mods.busy;
-      toggle.addEventListener("click", () => togglePaneMod(mod));
-      actions.appendChild(toggle);
-      row.appendChild(actions);
-      // Keep live references so switching a mod off can repaint just this
-      // row — rebuilding the list would skip the switch animation entirely.
-      mod._row = row;
-      mod._switch = toggle;
-      mod._meta = metaLine;
-      modsList.appendChild(row);
+      const update = modUpdateFor(mod);
+      rows.push({
+        key: "mod:" + mod.filename,
+        signature: modRowSignature(mod, update),
+        build: () => buildModRow(mod),
+        // Keep live references on the current data object: a reused row must
+        // still answer paintModRow(), which drives the switch animation.
+        bind: (node) => {
+          mod._row = node;
+          mod._switch = node.querySelector(".mod-switch");
+          mod._meta = node.querySelector(".pane-row-meta");
+        },
+      });
     }
   }
+  reconcileRows(modsList, rows);
 
   renderPackPane("resourcepacks", "pane-rp-list", "pane-rp-sub",
                  data, loading, "No resource packs installed.");
@@ -1029,30 +1733,23 @@ function renderDetailPanes() {
                  data, loading, "No datapacks installed.");
 
   const worldsList = $("#pane-worlds-list");
-  worldsList.replaceChildren();
   $("#pane-worlds-sub").textContent = data
     ? paneSub(counts.worlds || 0, "world") : (loading ? "Loading…" : "—");
-  if (loading) {
-    worldsList.appendChild(paneEmpty("Reading the profile folder…"));
-  } else if (!counts.worlds) {
-    worldsList.appendChild(paneEmpty(
-      "No worlds yet. Start the game to create one."));
-  } else if (typeof renderWorldRows === "function") {
+  if (!loading && counts.worlds && typeof renderWorldRows === "function") {
     renderWorldRows(worldsList, data.worlds);
   } else {
-    for (const world of data.worlds) {
-      const row = elem("button", "pane-row");
-      row.type = "button";
-      row.title = "Open the world folder";
-      const text = elem("div", "pane-row-text");
-      text.appendChild(elem("span", "pane-row-title", world.name));
-      text.appendChild(elem("span", "pane-row-meta",
-        [fmtSize(world.size), world.modified].filter(Boolean).join(" · ")));
-      row.appendChild(text);
-      row.addEventListener("click", () =>
-        call("open_instance", "worlds", world.name));
-      worldsList.appendChild(row);
+    const worldRows = [];
+    if (loading) {
+      worldRows.push({ key: "__status", signature: "reading",
+                       build: () => paneEmpty(
+                         "Reading the profile folder…") });
+    } else if (!counts.worlds) {
+      worldRows.push({ key: "__status", signature: "empty",
+                       build: () => paneEmpty(
+                         "No worlds yet. Drop a world above or start the " +
+                         "game to create one.") });
     }
+    reconcileRows(worldsList, worldRows);
   }
 
   renderShots();
@@ -1065,42 +1762,56 @@ function renderDetailPanes() {
     browseMods.disabled = false;
     browseMods.title = "";
   }
+  for (const [node, top, left] of scrollState) {
+    if (node.scrollTop !== top) node.scrollTop = top;
+    if (node.scrollLeft !== left) node.scrollLeft = left;
+  }
   syncBusy();
 }
 
 function renderPackPane(kind, listId, subId, data, loading, emptyText) {
   const list = $("#" + listId);
   const entries = (data && data[kind]) || [];
-  list.replaceChildren();
+  const noun = kind === "resourcepacks" ? "resource pack"
+    : kind === "shaderpacks" ? "shader pack" : "datapack";
   $(`#${subId}`).textContent = data
-    ? paneSub(entries.length, kind === "resourcepacks"
-              ? "resource pack" : "shader pack")
+    ? paneSub(entries.length, noun)
     : (loading ? "Loading…" : "—");
-  if (loading) {
-    list.appendChild(paneEmpty("Reading the profile folder…"));
-    return;
-  }
-  if (!entries.length) {
-    list.appendChild(paneEmpty(emptyText));
-    return;
-  }
-  if ((kind === "resourcepacks" || kind === "shaderpacks")
-      && typeof renderPackManager === "function") {
+  if (!loading && entries.length && typeof renderPackManager === "function") {
     renderPackManager(kind, list, entries, data);
     return;
   }
-  for (const entry of entries) {
-    const row = elem("div", "pane-row");
-    const title = entry.title || entry.name || "Pack";
-    row.appendChild(avatarNode(entry.icon_url || "", title, "pane-icon"));
-    const text = elem("div", "pane-row-text");
-    text.appendChild(elem("span", "pane-row-title", title));
-    text.appendChild(elem("span", "pane-row-meta",
-      [entry.kind === "folder" ? "folder" : "pack",
-       fmtSize(entry.size), entry.modified].filter(Boolean).join(" · ")));
-    row.appendChild(text);
-    list.appendChild(row);
+  const rows = [];
+  if (loading) {
+    rows.push({ key: "__status", signature: "reading",
+                build: () => paneEmpty("Reading the profile folder…") });
+  } else if (!entries.length) {
+    rows.push({ key: "__status", signature: "empty:" + emptyText,
+                build: () => paneEmpty(emptyText) });
+  } else {
+    for (const entry of entries) {
+      const title = entry.title || entry.name || "Pack";
+      const signature = [entry.filename, title, entry.icon_url,
+                         entry.size, entry.modified,
+                         entry.kind === "folder" ? 1 : 0].join("|");
+      rows.push({
+        key: "pack:" + (entry.filename || title),
+        signature,
+        build: () => {
+          const row = elem("div", "pane-row");
+          row.appendChild(avatarNode(entry.icon_url || "", title, "pane-icon"));
+          const text = elem("div", "pane-row-text");
+          text.appendChild(elem("span", "pane-row-title", title));
+          text.appendChild(elem("span", "pane-row-meta",
+            [entry.kind === "folder" ? "folder" : "pack",
+             fmtSize(entry.size), entry.modified].filter(Boolean).join(" · ")));
+          row.appendChild(text);
+          return row;
+        },
+      });
+    }
   }
+  reconcileRows(list, rows);
 }
 
 /* Drop one installed file from the cached profile contents and redraw only the
@@ -1141,7 +1852,7 @@ async function uninstallPaneMod(mod) {
   // empty "reading the profile folder" placeholders).
   const removed = dropProfileContent("mod", mod.filename);
   await refreshState();
-  if (!removed) await loadProfileContents(true);
+  if (!removed) await loadProfileContents(true, true);
 }
 
 /* ------------------------------------------------- mod on/off & conflicts */
@@ -1209,8 +1920,6 @@ function syncConflictButton() {
   if (!button) return;
   const problems = conflictProblems();
   const count = problems.length;
-  const errors = problems.filter((problem) =>
-    problem.severity === "error").length;
   const clean = !conflictCheck.busy && !!conflictCheck.result
     && conflictCheck.slug === conflictSlug() && count === 0;
   button.classList.toggle("danger", count > 0);
@@ -1223,8 +1932,9 @@ function syncConflictButton() {
   if (badge) {
     badge.textContent = String(count);
     badge.classList.toggle("hidden", count === 0);
-    badge.classList.toggle("error", errors > 0);
-    badge.classList.toggle("warn", count > 0 && errors === 0);
+    // The counter is always red: a warning-only conflict still breaks the
+    // profile often enough that a yellow badge reads as "safe".
+    badge.classList.remove("warn", "error");
   }
 }
 
@@ -1235,6 +1945,34 @@ function syncConflictButton() {
 function refreshConflictView() {
   syncConflictButton();
   renderConflictReport();
+}
+
+/* A clean result is only a confirmation, not something to keep on screen.
+   It disappears on its own after a few seconds; hovering pauses the timer so
+   the text can be read. */
+const CONFLICT_HIDE_DELAY = 5000;
+
+function clearConflictHide() {
+  if (conflictCheck.hideTimer) {
+    window.clearTimeout(conflictCheck.hideTimer);
+    conflictCheck.hideTimer = 0;
+  }
+}
+
+function armConflictHide() {
+  clearConflictHide();
+  const ignored = (conflictCheck.result && conflictCheck.result.ignored) || [];
+  if (!conflictCheck.visible || conflictCheck.busy
+      || conflictProblems().length || ignored.length) {
+    return;
+  }
+  conflictCheck.hideTimer = window.setTimeout(() => {
+    conflictCheck.hideTimer = 0;
+    if (!conflictCheck.visible || conflictCheck.busy) return;
+    if (conflictProblems().length) return;
+    conflictCheck.visible = false;
+    renderConflictReport();
+  }, CONFLICT_HIDE_DELAY);
 }
 
 function scheduleConflictCheck(delay = 180) {
@@ -1255,41 +1993,51 @@ function scheduleConflictCheck(delay = 180) {
 function renderConflictReport() {
   const box = $("#pane-conflicts");
   if (!box) return;
+  const busy = !!conflictCheck.busy;
   const result = conflictCheck.result;
-  if (!result || conflictCheck.slug !== conflictSlug()
-      || !conflictCheck.visible) {
+  const stale = !result || conflictCheck.slug !== conflictSlug();
+  if (!conflictCheck.visible || (!busy && stale)) {
     box.classList.add("hidden");
     box.replaceChildren();
     return;
   }
   box.classList.remove("hidden");
   box.replaceChildren();
-  const problems = result.problems || [];
-  const ignored = result.ignored || [];
-  const checked = Number(result.checked) || 0;
-  const head = elem("div", "conflict-head " + (problems.length ? "bad" : "ok"));
-  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  icon.setAttribute("class", "icon");
-  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
-  use.setAttribute("href", problems.length ? "#i-alert" : "#i-check");
-  icon.appendChild(use);
-  head.appendChild(icon);
-  head.appendChild(elem("span", "", problems.length
-    ? `${problems.length} conflict${problems.length === 1 ? "" : "s"} `
-      + `among ${checked} enabled mod${checked === 1 ? "" : "s"}`
-    : `No conflicts in ${checked} enabled mod${checked === 1 ? "" : "s"}`));
+  box.onmouseenter = null;
+  box.onmouseleave = null;
+  const problems = (result && result.problems) || [];
+  const ignored = (result && result.ignored) || [];
+  const checked = Number(result && result.checked) || 0;
+  const head = elem("div", "conflict-head "
+                    + (busy ? "busy" : problems.length ? "bad" : "ok"));
+  if (busy) {
+    // A running scan is shown in place of the result, with a real spinner:
+    // the green check belongs only to a finished, clean scan.
+    head.appendChild(elem("span", "conflict-spin"));
+    head.appendChild(elem("span", "",
+      "Checking installed mods for conflicts…"));
+  } else {
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("class", "icon");
+    const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    use.setAttribute("href", problems.length ? "#i-alert" : "#i-check");
+    icon.appendChild(use);
+    head.appendChild(icon);
+    head.appendChild(elem("span", "", problems.length
+      ? `${problems.length} conflict${problems.length === 1 ? "" : "s"} `
+        + `among ${checked} enabled mod${checked === 1 ? "" : "s"}`
+      : `No conflicts in ${checked} enabled mod${checked === 1 ? "" : "s"}`));
+  }
   const headActions = elem("div", "pane-row-actions");
-  const fixable = problems.some((problem) =>
-    problem.disable && problem.disable.length
-    && ["duplicate", "loader"].includes(problem.kind));
-  if (fixable) {
-    const fix = elem("button", "btn primary sm", "Fix duplicates & loaders");
+  if (!busy && problems.length) {
+    const fix = elem("button", "btn primary sm", "Fix");
     fix.type = "button";
-    fix.disabled = conflictCheck.busy || !!mods.busy;
-    fix.addEventListener("click", () => fixAllConflicts());
+    fix.title = "Review the changes before applying them";
+    fix.disabled = !!mods.busy || modFix.busy;
+    fix.addEventListener("click", () => openModFixPlan());
     headActions.appendChild(fix);
   }
-  if (ignored.length) {
+  if (!busy && ignored.length) {
     const toggle = elem("button",
       "btn ghost sm conflict-ignored-toggle"
       + (conflictCheck.ignoredOpen ? " on" : ""),
@@ -1304,20 +2052,22 @@ function renderConflictReport() {
     });
     headActions.appendChild(toggle);
   }
-  const close = elem("button",
-    "btn ghost pane-icon-btn quick files-tool conflict-collapse");
+  const close = elem("button", "btn ghost sm conflict-collapse", "−");
   close.type = "button";
   close.title = "Hide";
   close.setAttribute("aria-label", "Hide");
-  close.appendChild(iconNode("i-chev"));
-  close.appendChild(elem("span", "files-tool-label", "Hide"));
   close.addEventListener("click", () => {
     conflictCheck.visible = false;
+    clearConflictHide();
     renderConflictReport();
   });
   headActions.appendChild(close);
   head.appendChild(headActions);
   box.appendChild(head);
+  if (!busy && !problems.length && !ignored.length) {
+    box.onmouseenter = clearConflictHide;
+    box.onmouseleave = armConflictHide;
+  }
 
   const paintCard = (problem, muted) => {
     const card = elem("div", "conflict-card"
@@ -1334,17 +2084,22 @@ function renderConflictReport() {
       restore.addEventListener("click", () => ignoreProblem(problem, false));
       cardActions.appendChild(restore);
     } else {
-      if (problem.kind === "dependency") {
-        const deps = elem("button", "btn primary sm", "Install dependencies");
+      if (problem.kind === "dependency" || problem.kind === "dependency_off") {
+        const deps = elem("button", "btn primary sm",
+          problem.kind === "dependency"
+            ? "Install dependencies" : "Switch on dependency");
         deps.type = "button";
         deps.disabled = locked;
-        deps.addEventListener("click", () => installProblemDeps(problem));
+        deps.addEventListener("click",
+          () => openModFixPlan([problem.kind], [problem.id]));
         cardActions.appendChild(deps);
-      } else if (problem.kind === "loader" || problem.kind === "version") {
+      } else if (["loader", "loader_version", "version",
+                  "dependency_version"].includes(problem.kind)) {
         const change = elem("button", "btn primary sm", "Change version");
         change.type = "button";
         change.disabled = locked;
-        change.addEventListener("click", () => changeProblemVersion(problem));
+        change.addEventListener("click",
+          () => openModFixPlan([problem.kind], [problem.id]));
         cardActions.appendChild(change);
       }
       if (problem.disable && problem.disable.length) {
@@ -1354,7 +2109,8 @@ function renderConflictReport() {
         const button = elem("button", "btn ghost sm", label);
         button.type = "button";
         button.disabled = locked;
-        button.addEventListener("click", () => fixConflictProblem(problem));
+        button.addEventListener("click",
+          () => openModFixPlan(null, [problem.id]));
         cardActions.appendChild(button);
       }
       const ignore = elem("button", "btn ghost sm", "Ignore");
@@ -1394,6 +2150,7 @@ async function checkModConflicts(options = {}) {
   }
   const slug = conflictSlug();
   const signature = conflictSignature();
+  if (manual) clearConflictHide();
   if (!manual && !force && conflictCheck.result
       && conflictCheck.slug === slug
       && conflictCheck.signature === signature) {
@@ -1426,10 +2183,11 @@ async function checkModConflicts(options = {}) {
     conflictCheck.result = result;
     conflictCheck.signature = signature;
     // Background scans never open the report on their own: the toolbar icon
-    // shows the state (red with a count, or green when clean). Only an
-    // explicit click on that icon opens the list.
+    // shows the state (red with a count, or green when clean). An explicit
+    // click opens the report even when everything is clean, so the result is
+    // visible in the pane instead of only in the status bar.
     if (manual) {
-      conflictCheck.visible = problems.length > 0 || ignored.length > 0;
+      conflictCheck.visible = true;
     }
     if (manual) {
       const count = problems.length;
@@ -1440,54 +2198,184 @@ async function checkModConflicts(options = {}) {
   } finally {
     conflictCheck.busy = false;
     if (S.instance && conflictSlug() === slug) refreshConflictView();
+    if (manual && conflictCheck.result && conflictCheck.slug === slug) {
+      const ignored = conflictCheck.result.ignored || [];
+      if (!conflictProblems().length && !ignored.length) armConflictHide();
+    }
     const again = conflictCheck.pending;
     conflictCheck.pending = false;
     if (again) scheduleConflictCheck(0);
   }
 }
 
-async function fixAllConflicts() {
-  if (!S.instance || conflictCheck.busy) return;
-  const slug = conflictSlug();
-  conflictCheck.busy = true;
-  refreshConflictView();
-  try {
-    const result = await call("mods_fix_conflicts",
-                              ["duplicate", "loader"], slug);
-    if (!S.instance || conflictSlug() !== slug) return;
-    setStatus(result.message || result.error || "Done.", !result.ok);
-  } finally {
-    conflictCheck.busy = false;
-  }
-  await loadProfileContents(true);
-  await checkModConflicts();
+/* Auto-fix is a proposal: fetch the plan first, show every change in a
+   compact review card, and only touch the profile after “Apply changes”. */
+function modFixStatus(text, error = false) {
+  const node = $("#mod-fix-status");
+  if (!node) return;
+  node.textContent = text || "";
+  node.classList.toggle("hidden", !text);
+  node.classList.toggle("error", !!error);
 }
 
-async function fixConflictProblem(problem) {
-  if (!S.instance || conflictCheck.busy) return;
-  const slug = conflictSlug();
-  const names = (problem.disable || []).slice();
-  if (!names.length) return;
-  conflictCheck.busy = true;
-  refreshConflictView();
-  try {
-    let message = "";
-    for (const name of names) {
-      const result = await call("mods_toggle", name, false, slug);
-      if (!S.instance || conflictSlug() !== slug) return;
-      if (!result.ok) {
-        setStatus(result.error || "Could not switch the mod off.", true);
-        return;
-      }
-      message = result.message || message;
-    }
-    setStatus(message || "Done.");
-  } finally {
-    conflictCheck.busy = false;
-  }
-  await loadProfileContents(true);
-  await checkModConflicts();
+function selectedModFixActions() {
+  return (modFix.actions || []).filter((action) => action.enabled !== false);
 }
+
+/* The Apply button stays disabled until at least one change is ticked, so a
+   fully unchecked plan can never be applied by accident. */
+function updateModFixApply() {
+  const apply = $("#btn-mod-fix-apply");
+  if (!apply) return;
+  apply.disabled = modFix.busy || !selectedModFixActions().length;
+  apply.classList.toggle("hidden", !(modFix.actions || []).length);
+}
+
+function modFixRow(action) {
+  const row = elem("div", "mod-fix-row"
+    + (action.enabled === false ? " off" : ""));
+  const check = elem("input", "mod-fix-check");
+  check.type = "checkbox";
+  check.checked = action.enabled !== false;
+  check.disabled = !!modFix.busy;
+  check.setAttribute("aria-label", action.label || "Change");
+  check.addEventListener("change", () => {
+    action.enabled = check.checked;
+    row.classList.toggle("off", !action.enabled);
+    updateModFixApply();
+  });
+  row.appendChild(check);
+  const icon = iconNode(action.kind === "disable" ? "i-trash"
+    : action.kind === "enable" ? "i-check"
+    : action.kind === "install" ? "i-plus" : "i-refresh");
+  const holder = elem("span", "mod-fix-icon"
+    + (action.severity === "error" ? " bad"
+       : action.severity === "warning" ? " warn" : ""));
+  holder.appendChild(icon);
+  row.appendChild(holder);
+  const text = elem("div", "mod-fix-row-main");
+  text.appendChild(elem("span", "mod-fix-label", action.label || ""));
+  if (action.detail) {
+    text.appendChild(elem("span", "mod-fix-detail", action.detail));
+  }
+  row.appendChild(text);
+  return row;
+}
+
+function renderModFix() {
+  const list = $("#mod-fix-list");
+  if (!list) return;
+  list.replaceChildren();
+  const actions = modFix.actions || [];
+  for (const action of actions) list.appendChild(modFixRow(action));
+  if (!actions.length) {
+    list.appendChild(paneEmpty("Nothing to fix automatically."));
+  }
+  updateModFixApply();
+}
+
+function openModFixModal() {
+  $("#mod-fix-modal").classList.remove("hidden");
+  document.body.classList.add("mod-fix-open");
+}
+
+function closeModFix() {
+  modFix.open = false;
+  $("#mod-fix-modal").classList.add("hidden");
+  document.body.classList.remove("mod-fix-open");
+}
+
+async function openModFixPlan(kinds = null, problemIds = null) {
+  if (!S.instance) return;
+  const slug = conflictSlug();
+  modFix.slug = slug;
+  modFix.actions = [];
+  modFix.busy = true;
+  modFix.open = true;
+  openModFixModal();
+  $("#mod-fix-title").textContent = "Review changes";
+  $("#mod-fix-text").textContent = "The launcher will not change anything "
+    + "until you press Apply changes.";
+  $("#mod-fix-list").replaceChildren(paneEmpty("Building a fix plan…"));
+  $("#btn-mod-fix-apply").classList.add("hidden");
+  modFixStatus("");
+  try {
+    const result = await call("mods_fix_plan", kinds, slug, problemIds);
+    if (!modFix.open || modFix.slug !== slug) return;
+    if (!result || !result.ok) {
+      modFixStatus((result && result.error) || "Could not build a fix plan.",
+                   true);
+      $("#mod-fix-list").replaceChildren();
+      return;
+    }
+    modFix.actions = result.actions || [];
+    renderModFix();
+    const count = modFix.actions.length;
+    $("#mod-fix-text").textContent = count
+      ? `${count} change${count === 1 ? "" : "s"} will be applied to `
+        + `“${S.instance.name || slug}”. You can cancel and nothing changes.`
+      : "Nothing to change automatically.";
+    if (result.manual && result.manual.length) {
+      modFixStatus(`${result.manual.length} issue`
+        + `${result.manual.length === 1 ? "" : "s"} need manual attention: `
+        + result.manual.join(" "), true);
+    }
+  } finally {
+    modFix.busy = false;
+    renderModFix();
+  }
+}
+
+async function applyModFix() {
+  if (!S.instance || modFix.busy) return;
+  const chosen = selectedModFixActions();
+  if (!chosen.length) return;
+  const slug = modFix.slug || conflictSlug();
+  modFix.busy = true;
+  // Close the review card immediately and report progress in the status bar:
+  // installing a dependency or switching a version can take a while.
+  closeModFix();
+  setStatus("Applying changes…");
+  const working = typeof showNotice === "function"
+    ? showNotice("Applying changes…", {
+      title: "Applying changes…", icon: "i-refresh", duration: 600000,
+    })
+    : null;
+  if (working) working.classList.add("notice-busy");
+  let result;
+  try {
+    // Only the ticked rows are sent: unticked proposals are skipped.
+    result = await call("mods_fix_apply", chosen, slug);
+  } finally {
+    modFix.busy = false;
+    if (working && working.isConnected) working.remove();
+  }
+  if (!result) return;
+  setStatus(result.message || result.error || "Done.", !result.ok);
+  if (result.ok) {
+    showNotice(result.message || "Changes applied.", {
+      title: "Changes applied",
+    });
+  }
+  await refreshState();
+  await loadProfileContents(true, true);
+  await checkModConflicts({ force: true });
+}
+
+function initModFixModal() {
+  if (!$("#mod-fix-modal")) return;
+  $("#btn-mod-fix-close").addEventListener("click", closeModFix);
+  $("#btn-mod-fix-cancel").addEventListener("click", closeModFix);
+  $("#btn-mod-fix-apply").addEventListener("click", applyModFix);
+  $("#mod-fix-modal").addEventListener("click", (event) => {
+    if (event.target.hasAttribute("data-mod-fix-close")) closeModFix();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && modFix.open) closeModFix();
+  });
+}
+
+initModFixModal();
 
 async function ignoreProblem(problem, ignored) {
   if (!S.instance || conflictCheck.busy) return;
@@ -1505,110 +2393,77 @@ async function ignoreProblem(problem, ignored) {
   await checkModConflicts({ force: true });
 }
 
-function findModByFilename(filename) {
-  const list = (detail.contents && detail.contents.mods) || [];
-  return list.find((mod) => mod.filename === filename) || null;
-}
-
-async function installProblemDeps(problem) {
-  if (!S.instance || conflictCheck.busy) return;
-  const slug = conflictSlug();
-  const filename = (problem.files || [])[0];
-  if (!filename) return;
-  const mod = findModByFilename(filename);
-  conflictCheck.busy = true;
-  refreshConflictView();
-  setStatus(`Installing dependencies for `
-            + `${(mod && mod.title) || filename}…`);
-  try {
-    const result = await call("mods_install_missing", filename,
-                              S.instance.loader || "any", slug);
-    if (!S.instance || conflictSlug() !== slug) return;
-    setStatus(result.message || result.error || "Done.", !result.ok);
-    if (result.ok) {
-      showNotice((mod && mod.title) || filename,
-        { title: "Dependencies installed" });
-    }
-  } finally {
-    conflictCheck.busy = false;
-  }
-  await refreshState();
-  await loadProfileContents(true);
-  await checkModConflicts();
-}
-
-async function changeProblemVersion(problem) {
-  if (!S.instance || conflictCheck.busy) return;
-  const mod = findModByFilename((problem.files || [])[0]);
-  if (!mod) {
-    setStatus("This mod is no longer installed.", true);
-    return;
-  }
-  if (mod.project_id && mod.tracked) {
-    openModVersions(mod);
-    return;
-  }
-  setStatus("Looking this mod up in the catalogue…");
-  const result = await call("mods_find_source", mod.filename,
-                            S.instance.slug || "");
-  if (!result || !result.ok) {
-    setStatus((result && result.error)
-      || "Could not find this mod in the catalogue.", true);
-    return;
-  }
-  openModVersions({
-    ...mod,
-    project_id: result.project_id,
-    slug: result.slug || mod.slug || "",
-    source: result.source || "modrinth",
-    tracked: true,
-  });
-}
-
 async function updatePaneMods() {
-  if (!S.instance || mods.busy) return;
+  if (!S.instance || mods.busy || paneUpdates.allBusy) return;
+  const button = $("#btn-pane-update-all");
+  paneUpdates.allBusy = true;
+  if (button) button.classList.add("downloading");
+  const downloading = showNotice(S.instance.name || "this profile", {
+    title: "Downloading mods…", icon: "i-refresh", duration: 600000,
+  });
+  if (downloading) downloading.classList.add("notice-busy");
   setStatus("Checking installed mods…");
-  const result = await call("mods_update_all", S.instance.loader,
-                            S.instance.slug || "");
+  let result;
+  try {
+    result = await call("mods_update_all", S.instance.loader,
+                        S.instance.slug || "");
+  } finally {
+    paneUpdates.allBusy = false;
+    if (button) button.classList.remove("downloading");
+    if (downloading && downloading.isConnected) downloading.remove();
+  }
   setStatus(result.message || result.error || "Done.", !result.ok);
   if (result.ok && !result.failed) {
     showNotice(result.message || "Done.", { title: "Mods updated" });
   }
   await refreshState();
-  if (result.ok) await loadProfileContents(true);
+  if (result.ok) await loadProfileContents(true, true);
 }
 
 /* ------------------------------------------------- per-mod update / version */
 
 function modsSignature(list) {
   return (list || [])
-    .map((mod) => `${mod.filename}|${mod.version_id || ""}`)
+    .map((mod) => `${mod.filename}|${mod.version_id || ""}|`
+                  + `${mod.mod_id || ""}|${mod.enabled === false ? 0 : 1}`)
     .join("\n");
 }
 
 /* Ask the catalogue once per installed-file signature whether newer versions
-   exist. Tracked mods only: a hand-copied jar has no project to compare. */
+   exist. Untracked jars are included too: the backend links them to their
+   Modrinth project first, so a mod copied in by hand still gets updates. */
 async function refreshModUpdates(slug) {
   if (!S.instance || S.instance.slug !== slug || detail.slug !== slug) return;
   if (!detail.contents) return;
-  const tracked = (detail.contents.mods || [])
-    .filter((mod) => mod.tracked && mod.project_id);
-  const signature = modsSignature(tracked);
+  const mods = detail.contents.mods || [];
+  const known = mods.filter((mod) => mod.project_id || mod.mod_id);
+  const signature = modsSignature(mods);
   if (paneUpdates.slug === slug && paneUpdates.signature === signature
-      && paneUpdates.checked) return;
-  if (paneUpdates.busy) return;
-  if (!tracked.length) {
+      && paneUpdates.checked) {
+    syncUpdateBadge();
+    return;
+  }
+  if (paneUpdates.busy) {
+    // A check is already running. If it was started for an older set of
+    // files, ask for one more pass so a just-updated mod is not left behind.
+    if (paneUpdates.signature !== signature) paneUpdates.pending = true;
+    return;
+  }
+  if (!known.length) {
     paneUpdates.slug = slug;
     paneUpdates.signature = signature;
     paneUpdates.map = {};
     paneUpdates.checked = true;
+    syncUpdateBadge();
     return;
   }
   paneUpdates.busy = true;
   paneUpdates.slug = slug;
   paneUpdates.signature = signature;
-  paneUpdates.map = {};
   paneUpdates.checked = false;
+  // Keep the previous badge map on screen while the catalogue answers: it is
+  // replaced in one go below, so updating one mod never hides the update
+  // indicators of the other mods for a few seconds.
   renderDetailPanes();
   try {
     const result = await call("mods_check_updates",
@@ -1619,25 +2474,56 @@ async function refreshModUpdates(slug) {
     for (const row of result.mods || []) map[row.filename] = row;
     paneUpdates.map = map;
     paneUpdates.checked = true;
+    // Linking hand-copied jars rewrites the profile state, so reload once to
+    // show them as tracked and let the version picker use the new project.
+    if (result.linked) setTimeout(() => {
+      if (detail.slug === slug) loadProfileContents(true, true);
+    }, 30);
   } finally {
     paneUpdates.busy = false;
     if (detail.slug === slug) renderDetailPanes();
+    if (paneUpdates.pending) {
+      paneUpdates.pending = false;
+      refreshModUpdates(slug);
+    }
   }
 }
 
 async function updatePaneMod(mod) {
-  if (!S.instance || mods.busy) return;
-  setStatus(`Updating ${mod.title || mod.filename}…`);
-  const result = await call("mods_update", mod.project_id || "",
-                            S.instance.loader || "any", mod.slug || "",
-                            S.instance.version || "",
-                            mod.source || "modrinth",
-                            S.instance.slug || "");
+  if (!S.instance || mods.busy || mod._updating) return;
+  const row = modUpdateFor(mod) || {};
+  const project = mod.project_id || row.project_id || "";
+  const label = mod.title || mod.filename;
+  mod._updating = true;
+  const rowNode = mod._row || null;
+  if (rowNode) rowNode.classList.add("updating");
+  // A sticky notice stays up for the whole download (the default card would
+  // disappear after four seconds), so a slow update never looks like a no-op.
+  const downloading = showNotice(label, {
+    title: "Downloading mod…", icon: "i-refresh", duration: 600000,
+  });
+  if (downloading) downloading.classList.add("notice-busy");
+  setStatus(`Downloading ${label}…`);
+  let result;
+  try {
+    // The server derives the Minecraft version from the profile; passing the
+    // profile id here used to make every update report "no compatible versions".
+    result = await call("mods_update", project,
+                        S.instance.loader || "any",
+                        mod.slug || row.slug || "",
+                        "",
+                        mod.source || row.source || "modrinth",
+                        S.instance.slug || "");
+  } finally {
+    mod._updating = false;
+    if (rowNode) rowNode.classList.remove("updating");
+    if (downloading && downloading.isConnected) downloading.remove();
+  }
   setStatus(result.message || result.error || "Done.", !result.ok);
   if (!result.ok) return;
-  showNotice(mod.title || mod.filename, { title: "Mod updated" });
+  showNotice(label, { title: "Mod updated" });
   await refreshState();
-  await loadProfileContents(true);
+  await loadProfileContents(true, true);
   await refreshModUpdates(S.instance.slug || "");
 }
 
@@ -1675,21 +2561,39 @@ async function openModVersions(mod) {
   list.replaceChildren();
   modVersionStatus("");
   openModVersionModal();
-  if (!mod.project_id || !mod.tracked) {
-    text.textContent = "This file is not linked to Modrinth or CurseForge, "
-      + "so the launcher cannot list its versions. Install the mod from "
-      + "Browse mods first, then its versions can be switched here.";
-    list.appendChild(paneEmpty("No versions to show."));
-    return;
+  let project = mod.project_id || "";
+  if (!project) {
+    text.textContent = "Looking this mod up in the catalogue…";
+    list.appendChild(paneEmpty("Loading versions…"));
+    const found = await call("mods_find_source", String(mod.filename || "")
+                             .replace(/\.disabled$/i, ""),
+                             S.instance.slug || "");
+    if (!modPicker.open || modPicker.mod !== mod) return;
+    if (!found || !found.ok) {
+      list.replaceChildren();
+      modVersionStatus((found && found.error)
+        || "This file is not linked to Modrinth or CurseForge, so the "
+           + "launcher cannot list its versions.", true);
+      list.appendChild(paneEmpty("No versions to show."));
+      return;
+    }
+    project = found.project_id || "";
+    mod.project_id = project;
+    mod.slug = found.slug || mod.slug || "";
+    mod.source = found.source || mod.source || "modrinth";
+    mod.tracked = true;
   }
   text.textContent = "Pick another version. Only versions compatible with "
     + `${S.instance.version || "this Minecraft version"} and the profile's `
     + "mod loader are listed.";
+  list.replaceChildren();
   list.appendChild(paneEmpty("Loading versions…"));
-  const result = await call("mods_versions_available", mod.project_id,
+  const result = await call("mods_versions_available", project,
                             S.instance.loader || "any",
                             mod.source || "modrinth",
-                            S.instance.slug || "");
+                            S.instance.slug || "",
+                            String(mod.filename || "")
+                              .replace(/\.disabled$/i, ""));
   if (!modPicker.open || modPicker.mod !== mod) return;
   if (!result || !result.ok) {
     list.replaceChildren();
@@ -1750,7 +2654,7 @@ async function applyModVersion(mod, version) {
       { title: "Mod updated" });
     closeModVersions();
     await refreshState();
-    await loadProfileContents(true);
+    await loadProfileContents(true, true);
     if (conflictCheck.result && conflictCheck.slug === conflictSlug()) {
       await checkModConflicts();
     }

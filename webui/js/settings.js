@@ -32,16 +32,8 @@ function setSettingsTab(name, instant = false) {
     pane.classList.toggle("active", pane.dataset.settingsPane === target);
   });
   updateSegFill(bar, instant);
-  // The skin editor has its own pane: it only animates and loads while that
-  // pane is on screen.
-  if (typeof stopSkinView === "function"
-      && (screen !== "settings" || target !== "skin")) {
-    stopSkinView();
-  }
   if (screen === "settings" && target === "account"
       && typeof fillAccount === "function") fillAccount();
-  if (screen === "settings" && target === "skin"
-      && typeof loadSkin === "function") loadSkin();
   // Fills inside the pane could not be measured while it was hidden, so
   // re-measure every segmented control once the new pane is on screen. The
   // settings rail is skipped: it was measured above and must keep sliding.
@@ -158,6 +150,7 @@ function fillSettings() {
   fillBackground();
   fillGameDefaults();
   if (typeof fillUpdate === "function") fillUpdate();
+  if (typeof renderPluginsCard === "function") renderPluginsCard();
   if (typeof renderNetworkSettings === "function") renderNetworkSettings();
 }
 
@@ -346,6 +339,13 @@ function renderPetOptions() {
   updateSegFill(seg);
 }
 
+function accountTypeLabel(account) {
+  const label = String((account && account.label) || "");
+  if (label) return /account$/i.test(label) ? label : `${label} account`;
+  return { microsoft: "Microsoft account", nexi: "Nexi account" }[
+    account && account.type] || "Account";
+}
+
 function accountAvatar(account) {
   const avatar = document.createElement("span");
   avatar.className = "account-avatar";
@@ -375,7 +375,8 @@ function renderSkinTab(account) {
   const name = account ? account.name : "Account";
   let meta = "Not signed in";
   if (account) {
-    meta = account.type === "microsoft" ? "Microsoft" : "Account";
+    meta = String(account.label
+      || { microsoft: "Microsoft", nexi: "Nexi" }[account.type] || "Account");
   }
   if (nameNode && nameNode.textContent !== name) nameNode.textContent = name;
   if (metaNode && metaNode.textContent !== meta) metaNode.textContent = meta;
@@ -399,9 +400,12 @@ function renderAccountList(accounts) {
   list.replaceChildren();
   const gameAccounts = accounts.filter((account) => account.type !== "nexi");
   if (!gameAccounts.length) {
-    const empty = document.createElement("p");
-    empty.className = "hint";
-    empty.textContent = "No accounts yet — add one below.";
+    const empty = document.createElement("div");
+    empty.className = "account-empty";
+    empty.innerHTML = `<span class="account-empty-icon">
+        <svg class="icon"><use href="#i-users"/></svg></span>
+      <span class="account-empty-title">No accounts yet</span>
+      <span class="hint">Add a Microsoft account below to start playing.</span>`;
     list.appendChild(empty);
     return;
   }
@@ -427,30 +431,34 @@ function renderAccountList(accounts) {
         + (account.handle ? ` · ${account.handle}` : "")
         + (mcName ? ` · MC: ${mcName}` : "");
     } else {
-      hint.textContent = "Microsoft account";
+      hint.textContent = accountTypeLabel(account);
     }
     text.append(name, hint);
     row.appendChild(text);
+    const actions = document.createElement("div");
+    actions.className = "account-actions";
     if (account.active) {
       const badge = document.createElement("span");
       badge.className = "account-badge";
       badge.textContent = "Active";
-      row.appendChild(badge);
+      actions.appendChild(badge);
     } else {
       const use = document.createElement("button");
       use.type = "button";
       use.className = "btn sm ghost";
       use.dataset.accountUse = account.id;
       use.textContent = "Use";
-      row.appendChild(use);
+      actions.appendChild(use);
     }
     const remove = document.createElement("button");
     remove.type = "button";
-    remove.className = "btn sm ghost";
+    remove.className = "account-remove";
     remove.dataset.accountRemove = account.id;
     remove.title = `Remove ${account.name}`;
-    remove.textContent = "Remove";
-    row.appendChild(remove);
+    remove.setAttribute("aria-label", `Remove ${account.name}`);
+    remove.innerHTML = '<svg class="icon"><use href="#i-x"/></svg>';
+    actions.appendChild(remove);
+    row.appendChild(actions);
     list.appendChild(row);
   }
 }
@@ -477,12 +485,117 @@ function syncSideAccount() {
   renderSkinTab(null);
 }
 
+/* The head at the bottom of the rail opens this small popover: pick the
+   account the launcher plays with, sign in a new one, or jump to the full
+   account settings. */
+function renderAccountPopover() {
+  const list = $("#account-popover-list");
+  if (!list) return;
+  list.replaceChildren();
+  const accounts = (S.accounts || []).filter(
+    (account) => account.type !== "nexi");
+  if (!accounts.length) {
+    const empty = document.createElement("div");
+    empty.className = "account-popover-empty";
+    empty.innerHTML = `<span class="account-popover-empty-icon">
+        <svg class="icon"><use href="#i-users"/></svg></span>
+      <span class="account-popover-empty-title">No accounts yet.</span>
+      <span class="hint">Sign in to play with a Microsoft account.</span>`;
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "account-popover-empty-action";
+    add.textContent = "Sign in with Microsoft";
+    add.addEventListener("click", () => {
+      closeAccountPopover();
+      openMsLoginModal();
+    });
+    empty.appendChild(add);
+    list.appendChild(empty);
+    return;
+  }
+  for (const account of accounts) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "account-popover-row" + (account.active ? " on" : "");
+    row.dataset.popoverAccount = account.id;
+    row.setAttribute("aria-pressed", account.active ? "true" : "false");
+    row.title = account.name;
+    row.appendChild(accountAvatar(account));
+    const text = document.createElement("span");
+    text.className = "setting-text";
+    const name = document.createElement("span");
+    name.className = "account-name";
+    name.textContent = account.name;
+    const hint = document.createElement("span");
+    hint.className = "hint";
+    hint.textContent = accountTypeLabel(account);
+    text.append(name, hint);
+    row.appendChild(text);
+    if (account.active) {
+      const check = document.createElement("span");
+      check.className = "account-popover-check";
+      check.title = "Active account";
+      check.setAttribute("aria-label", "Active account");
+      check.innerHTML = '<svg class="icon"><use href="#i-check"/></svg>';
+      row.appendChild(check);
+    }
+    row.addEventListener("click", async () => {
+      if (!account.active) await selectAccount(account.id);
+      closeAccountPopover();
+    });
+    list.appendChild(row);
+  }
+}
+
+function openAccountPopover(anchor) {
+  const pop = $("#account-popover");
+  if (!pop || !anchor) return;
+  renderAccountPopover();
+  pop.classList.remove("hidden");
+  const rect = anchor.getBoundingClientRect();
+  const width = pop.offsetWidth;
+  const height = pop.offsetHeight;
+  // Prefer the right side of the rail, flip to the left when it would leave
+  // the window, then clamp both axes.
+  let left = rect.right + 10;
+  if (left + width > window.innerWidth - 8) {
+    left = rect.left - width - 10;
+  }
+  left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
+  const top = Math.max(8, Math.min(
+    rect.top + rect.height / 2 - height / 2,
+    window.innerHeight - height - 8));
+  pop.style.left = `${left}px`;
+  pop.style.top = `${top}px`;
+  anchor.setAttribute("aria-expanded", "true");
+  const first = pop.querySelector(
+    ".account-popover-row, .account-popover-empty-action");
+  if (first) first.focus({ preventScroll: true });
+}
+
+function closeAccountPopover() {
+  const pop = $("#account-popover");
+  if (pop) pop.classList.add("hidden");
+  const anchor = $(".skin-tab");
+  if (anchor) anchor.setAttribute("aria-expanded", "false");
+}
+
+function toggleAccountPopover(anchor) {
+  const pop = $("#account-popover");
+  if (!pop) return;
+  if (pop.classList.contains("hidden")) openAccountPopover(anchor);
+  else closeAccountPopover();
+}
+
 function fillAccount() {
   const accounts = S.accounts || [];
   const activeAccount = activeGameAccount();
 
-  $("#account-status").textContent =
-    activeAccount ? "microsoft" : "signed out";
+  const status = $("#account-status");
+  if (status) {
+    status.textContent = activeAccount ? "signed in" : "signed out";
+    status.classList.toggle("on", Boolean(activeAccount));
+  }
 
   renderAccountList(accounts);
   renderSkinTab(activeAccount);
@@ -490,9 +603,14 @@ function fillAccount() {
   // The Nexi card and the site profile button belong to the site module.
   if (typeof fillNexiAccount === "function") fillNexiAccount(accounts);
 
-  $("#account-signed-out").classList.toggle("hidden", msFlow.active);
+  const requesting = $("#ms-requesting");
+  if (requesting) {
+    requesting.classList.toggle("hidden", msFlow.active || !msFlow.pending);
+  }
   const wait = $("#ms-wait");
   if (wait) wait.classList.toggle("hidden", !msFlow.active);
+  const pop = $("#account-popover");
+  if (pop && !pop.classList.contains("hidden")) renderAccountPopover();
 }
 
 
@@ -666,8 +784,7 @@ async function applyCustomColor() {
   }
   setStatus(`Custom colour applied: ${hex}`);
   
-  // Refresh orb and panorama
-  if (typeof startOrb === "function") startOrb();
+  // Refresh the home panorama for the new accent.
   if (typeof refreshHomePanorama === "function") refreshHomePanorama();
 }
 
@@ -874,39 +991,82 @@ async function removeAccount(accountId) {
   setStatus(account ? `Removed ${account.name}.` : "Account removed.");
 }
 
-/* The browser flow has no code to type: the launcher opens the Microsoft page
-   itself and waits for the loopback redirect. */
-function showMsBrowser(uri) {
-  msFlow.active = true;
-  const hint = $("#ms-wait-hint");
-  if (hint) {
-    hint.textContent = "Finish signing in in the browser window that just " +
-      "opened. If it did not open, visit ";
-    const link = document.createElement("a");
-    link.href = uri || "https://login.live.com/";
-    link.textContent = "this page";
-    link.target = "_blank";
-    link.rel = "noopener";
-    hint.append(link, ".");
+/* The account card keeps a small "Sign in with Microsoft" entry button; the
+   explanation and the browser-flow state open in a dialog. */
+function openMsLoginModal() {
+  const modal = $("#ms-login-modal");
+  if (!modal) return;
+  modal.classList.remove("hidden");
+  if (!msFlow.active && !msFlow.pending) {
+    msLogin();
+    return;
   }
+  const target = msFlow.active ? $("#btn-ms-cancel") : null;
+  if (target) target.focus();
+}
+
+function closeMsLoginModal() {
+  const modal = $("#ms-login-modal");
+  if (!modal || modal.classList.contains("hidden")) return;
+  modal.classList.add("hidden");
+  const button = $("#btn-ms-open");
+  if (button) button.focus();
+}
+
+/* The device-code flow shows a short code; the Microsoft page is opened for
+   the player, but the code can also be copied and typed on any device. */
+function showMsDevice(code, uri) {
+  msFlow.active = true;
+  msFlow.pending = false;
+  msFlow.code = String(code || "");
+  msFlow.uri = uri || "https://microsoft.com/devicelogin";
+  const box = $("#ms-device-code");
+  if (box) box.textContent = msFlow.code;
+  const link = $("#ms-device-link");
+  if (link) link.href = msFlow.uri;
+  // The plain page is opened on purpose: the ?otc= shortcut makes Microsoft
+  // answer "The application is a first party application..." So the code is
+  // copied instead, ready to paste with Ctrl+V.
+  if (msFlow.code) copyStatusText(msFlow.code);
+  fillAccount();
+}
+
+async function copyMsCode() {
+  if (!msFlow.code) return;
+  const ok = await copyStatusText(msFlow.code);
+  setStatus(ok ? "Code copied." : "Could not copy the code.", !ok);
+}
+
+function msLoginLoading(on) {
+  msFlow.pending = on;
   fillAccount();
 }
 
 async function msLogin() {
-  const result = await call("ms_login");
+  if (msFlow.active || msFlow.pending) return;
+  msLoginLoading(true);
+  let result = null;
+  try {
+    result = await call("ms_login");
+  } finally {
+    msLoginLoading(false);
+  }
   if (!result || !result.ok) {
     setStatus((result && result.error)
       || "Could not start Microsoft sign-in.", true);
+    closeMsLoginModal();
     return;
   }
-  showMsBrowser(result.verification_uri);
+  showMsDevice(result.user_code, result.verification_uri);
   setStatus("Waiting for Microsoft sign-in…");
 }
 
 async function msCancel() {
   await call("ms_cancel_login");
   msFlow.active = false;
+  msFlow.pending = false;
   fillAccount();
+  closeMsLoginModal();
   setStatus("Microsoft sign-in cancelled.");
 }
 
@@ -1146,6 +1306,14 @@ function syncPlay() {
   $("#play-label").textContent = starting ? "Starting…" : "Play";
   $("#btn-stop").disabled = playBusy || !showRunning;
   $("#btn-restart").disabled = playBusy || !showRunning;
+  const quick = $("#btn-quick-optimize");
+  if (quick) {
+    const optimized = Boolean(S.instance && S.instance.optimize
+      && S.instance.optimize.applied);
+    quick.classList.toggle("hidden", optimized);
+    gateControl(quick, showRunning
+      ? "Stop the game before optimizing." : "");
+  }
   if (typeof syncHome === "function") syncHome();
 }
 

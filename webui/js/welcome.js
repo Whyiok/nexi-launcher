@@ -426,6 +426,10 @@ function welcomeRenderPackSource() {
       ? "…"
       : String(welcomeInstances.filter((item) => item.source === source).length);
   });
+  if (typeof updateSegFill === "function") {
+    updateSegFill($("#welcome-pack-sources"));
+    updateSegHover($("#welcome-pack-sources"));
+  }
 }
 
 function welcomeEmptyState(text, rescan = false) {

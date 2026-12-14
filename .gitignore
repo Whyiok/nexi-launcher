@@ -15,6 +15,10 @@ build/*
 # Downloaded third-party binaries
 authlib-injector-*.jar
 
+# Rust accelerators: cargo output and the copied extension module
+native/target/
+nexi/*.pyd
+
 # Runtime data (may contain account tokens!)
 settings.json
 accounts.json

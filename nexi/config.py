@@ -58,6 +58,11 @@ SKINS_DIR = DATA_DIR / "skins"
 BACKGROUNDS_DIR = DATA_DIR / "backgrounds"
 
 
+# Artwork of Minecraft versions, downloaded when a profile is created and
+# reused by later profiles of the same version.
+BANNERS_DIR = DATA_DIR / "banners"
+
+
 PETS_DIR = DATA_DIR / "pets"
 
 
