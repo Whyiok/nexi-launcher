@@ -91,7 +91,7 @@ def default_optional_dir() -> Path:
         base = Path(sys.executable).resolve().parent
     else:
         base = Path(__file__).resolve().parent.parent
-    return base / "optional_plugins"
+    return base / "assets" / "optional_plugins"
 
 
 def _inside(folder: Path, value) -> Path | None:
@@ -378,6 +378,18 @@ class PluginManager:
         installed = {str(item) for item in state.get("optional_installed") or []
                      if isinstance(item, str)}
         disabled = self._disabled_ids()
+        # A renamed folder must not create a second copy of a plugin the user
+        # already has: match by manifest id, not by folder name.
+        existing = set()
+        try:
+            for entry in self.root.iterdir():
+                if not entry.is_dir():
+                    continue
+                current = self._read_manifest(entry)
+                if current and current.get("valid"):
+                    existing.add(current["id"])
+        except OSError:
+            pass
         changed = False
         for folder in sorted(self.optional_root.iterdir()):
             if not folder.is_dir():
@@ -386,7 +398,10 @@ class PluginManager:
             if not manifest or not manifest.get("valid"):
                 continue
             ident = manifest["id"]
-            if ident in installed:
+            if ident in installed or ident in existing:
+                if ident not in installed:
+                    installed.add(ident)
+                    changed = True
                 continue
             target = self.root / folder.name
             if not target.exists():

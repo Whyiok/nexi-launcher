@@ -24,7 +24,7 @@ a = Analysis(
     pathex=['..'],
     binaries=binaries,
     datas=[('../webui', 'webui'), ('../builtin_plugins', 'builtin_plugins'),
-           ('../optional_plugins', 'optional_plugins')],
+           ('../assets/optional_plugins', 'assets/optional_plugins')],
     hiddenimports=ddgs_modules,
     hookspath=[],
     hooksconfig={},

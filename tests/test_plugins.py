@@ -298,6 +298,20 @@ class PluginManagerTests(unittest.TestCase):
         self.assertEqual(data["count"], 0)
         self.assertFalse((self.root / "extra").exists())
 
+    def test_renamed_optional_skips_an_already_installed_plugin(self):
+        write_plugin(self.root / "old-folder",
+                     {"id": "extra.one", "ui": "ui.js"},
+                     ui="NexiPlugins.register({});")
+        write_plugin(self.optional / "new-folder",
+                     {"id": "extra.one", "ui": "ui.js"},
+                     ui="NexiPlugins.register({});")
+        data = self.manager.refresh()
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["enabled"], 1)
+        self.assertFalse((self.root / "new-folder").exists())
+        saved = json.loads(self.state.read_text(encoding="utf-8"))
+        self.assertEqual(saved.get("disabled"), [])
+
     def test_manifest_i18n_is_exposed_and_validated(self):
         write_plugin(
             self.root / "hello",
