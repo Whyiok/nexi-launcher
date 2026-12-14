@@ -1,0 +1,41 @@
+{
+  "id": "nexi.offline-ely",
+  "name": "Offline & Ely.by accounts",
+  "version": "1.0.1",
+  "description": "Offline accounts and Ely.by sign-in, launch and skins.",
+  "author": "Nexi",
+  "api": 1,
+  "python": "plugin.py",
+  "ui": "ui.js",
+  "panel": {
+    "title": "Offline & Ely.by accounts",
+    "subtitle": "Play with a nickname or sign in through Ely.by"
+  },
+  "i18n": {
+    "ru": {
+      "Offline & Ely.by accounts": "Оффлайн- и Ely.by-аккаунты",
+      "Offline accounts and Ely.by sign-in, launch and skins.": "Оффлайн-аккаунты и вход через Ely.by, запуск и скины.",
+      "Play with a nickname or sign in through Ely.by": "Играйте по никнейму или войдите через Ely.by",
+      "Offline": "Оффлайн",
+      "Offline account": "Оффлайн-аккаунт",
+      "Ely.by account": "Аккаунт Ely.by",
+      "Offline and Ely.by sessions": "Сессии оффлайн- и Ely.by-аккаунтов",
+      "Add or select an offline account": "Добавить или выбрать оффлайн-аккаунт",
+      "Sign in to Ely.by in the browser": "Войти в Ely.by через браузер",
+      "Cancel the Ely.by browser sign-in": "Отменить вход в Ely.by через браузер",
+      "Remove the signed-in Ely.by account": "Удалить аккаунт Ely.by"
+    }
+  },
+  "account_types": [
+    {
+      "id": "offline",
+      "label": "Offline",
+      "secret_fields": []
+    },
+    {
+      "id": "ely",
+      "label": "Ely.by",
+      "secret_fields": ["access_token", "client_token", "refresh_token"]
+    }
+  ]
+}

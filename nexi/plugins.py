@@ -74,6 +74,26 @@ def default_builtin_dir() -> Path:
     return base / "builtin_plugins"
 
 
+def default_optional_dir() -> Path:
+    """Folder with plugins the launcher ships but leaves off by default.
+
+    The launcher copies them into the user's plugin folder on first start and
+    records them as disabled, so they can be enabled or removed like any other
+    plugin. The files stay outside ``builtin_plugins`` because bundled plugins
+    cannot be turned off.
+    """
+    override = os.environ.get("NEXI_OPTIONAL_PLUGINS_DIR", "").strip()
+    if override:
+        return Path(override).expanduser()
+    if getattr(sys, "_MEIPASS", None):
+        base = Path(sys._MEIPASS)
+    elif getattr(sys, "frozen", False):
+        base = Path(sys.executable).resolve().parent
+    else:
+        base = Path(__file__).resolve().parent.parent
+    return base / "optional_plugins"
+
+
 def _inside(folder: Path, value) -> Path | None:
     """Resolve a manifest-relative path and keep it inside *folder*."""
     if not isinstance(value, str) or not value.strip():
@@ -290,11 +310,13 @@ class PluginManager:
     """Discovers, loads, unloads and calls plugins."""
 
     def __init__(self, host, root=None, state_path=None, builtin_root=None,
-                 avatars_root=None):
+                 avatars_root=None, optional_root=None):
         self.host = host
         self.root = Path(root) if root else default_plugins_dir()
         self.builtin_root = (Path(builtin_root) if builtin_root
                              else default_builtin_dir())
+        self.optional_root = (Path(optional_root) if optional_root
+                              else default_optional_dir())
         self.state_path = (Path(state_path) if state_path
                            else DEFAULT_STATE)
         self.avatars_root = (Path(avatars_root) if avatars_root
@@ -328,13 +350,62 @@ class PluginManager:
 
     def _write_disabled(self, disabled):
         self._disabled = set(disabled)
+        data = self._state()
+        data["disabled"] = sorted(self._disabled)
+        self._write_state(data)
+
+    def _state(self) -> dict:
+        data = _read_json(self.state_path)
+        return data if isinstance(data, dict) else {}
+
+    def _write_state(self, data: dict):
         try:
-            atomic_write_text(
-                self.state_path,
-                json.dumps({"disabled": sorted(self._disabled)}, indent=2))
+            atomic_write_text(self.state_path, json.dumps(data, indent=2))
         except OSError as exc:
             log.warning("plugins: could not save %s: %s",
                         self.state_path, exc)
+
+    def _install_optional(self):
+        """Copy optional plugins into the user's folder, switched off once.
+
+        A plugin is installed only the first time it is seen: the state file
+        remembers ids, so a plugin the user deleted or replaced is not put back
+        on every start.
+        """
+        if not self.optional_root.is_dir():
+            return
+        state = self._state()
+        installed = {str(item) for item in state.get("optional_installed") or []
+                     if isinstance(item, str)}
+        disabled = self._disabled_ids()
+        changed = False
+        for folder in sorted(self.optional_root.iterdir()):
+            if not folder.is_dir():
+                continue
+            manifest = self._read_manifest(folder)
+            if not manifest or not manifest.get("valid"):
+                continue
+            ident = manifest["id"]
+            if ident in installed:
+                continue
+            target = self.root / folder.name
+            if not target.exists():
+                try:
+                    shutil.copytree(folder, target)
+                except OSError:
+                    log.exception("plugins: could not install optional %s",
+                                  ident)
+                    continue
+                disabled.add(ident)
+                log.info("plugins: installed optional plugin %s (disabled)",
+                         ident)
+            installed.add(ident)
+            changed = True
+        if changed:
+            self._disabled = disabled
+            state["disabled"] = sorted(disabled)
+            state["optional_installed"] = sorted(installed)
+            self._write_state(state)
 
     # ------------------------------------------------------------ discovery
     def _scan(self, folder: Path) -> list:
@@ -364,6 +435,7 @@ class PluginManager:
         """
         found = {}
         self.ensure_dir()
+        self._install_optional()
         for root, builtin in ((self.builtin_root, True), (self.root, False)):
             for manifest in self._scan(root):
                 manifest["builtin"] = builtin

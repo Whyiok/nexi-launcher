@@ -47,7 +47,7 @@ APP_NAME = "Nexi Launcher"
 # File name (and therefore the label) of the shortcuts. The launcher's
 # wordmark is uppercase, and the setup keeps the shortcut in the same case.
 SHORTCUT_NAME = "NEXI Launcher"
-VERSION = "1.0.0-beta"
+VERSION = "1.1.0-beta"
 EXE_NAME = "NexiLauncher.exe"
 # The setup used to install a single-file build under this name; it is removed
 # on upgrade so a folder does not end up with two launchers in it.

@@ -43,12 +43,14 @@ class PluginManagerTests(unittest.TestCase):
         self.base = Path(tempfile.mkdtemp(prefix="nexi-plugins-"))
         self.root = self.base / "plugins"
         self.builtin = self.base / "builtin_plugins"
+        self.optional = self.base / "optional_plugins"
         self.state = self.base / "plugins.json"
         self.avatars = self.base / "avatars"
         self.host = FakeHost()
         self.manager = PluginManager(
             self.host, root=self.root, state_path=self.state,
-            builtin_root=self.builtin, avatars_root=self.avatars)
+            builtin_root=self.builtin, avatars_root=self.avatars,
+            optional_root=self.optional)
 
     def tearDown(self):
         self.manager.unload_all()
@@ -266,6 +268,35 @@ class PluginManagerTests(unittest.TestCase):
 
         missing = self.manager.delete_plugin("nope.plugin")
         self.assertFalse(missing["ok"])
+
+    def test_optional_plugin_installs_disabled_and_stays_removed(self):
+        write_plugin(
+            self.optional / "extra",
+            {"id": "extra.one", "name": "Extra", "version": "1.0",
+             "ui": "ui.js"},
+            ui="NexiPlugins.register({});")
+        data = self.manager.refresh()
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["enabled"], 0)
+        item = data["plugins"][0]
+        self.assertEqual(item["id"], "extra.one")
+        self.assertFalse(item["enabled"])
+        self.assertFalse(item["builtin"])
+        self.assertTrue((self.root / "extra" / "plugin.json").is_file())
+        saved = json.loads(self.state.read_text(encoding="utf-8"))
+        self.assertEqual(saved["disabled"], ["extra.one"])
+
+        data = self.manager.set_enabled("extra.one", True)
+        self.assertEqual(data["enabled"], 1)
+        saved = json.loads(self.state.read_text(encoding="utf-8"))
+        self.assertEqual(saved["disabled"], [])
+        self.assertEqual(saved["optional_installed"], ["extra.one"])
+
+        self.manager.delete_plugin("extra.one")
+        self.assertFalse((self.root / "extra").exists())
+        data = self.manager.refresh()
+        self.assertEqual(data["count"], 0)
+        self.assertFalse((self.root / "extra").exists())
 
     def test_manifest_i18n_is_exposed_and_validated(self):
         write_plugin(
