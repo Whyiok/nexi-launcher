@@ -874,7 +874,7 @@ async function commandUpdateAllBuilds(builds) {
 function updateSubcommandItem(sub) {
   const info = {
     mods: ["/update mods [build]", "Update every mod in the selected build or a named build", "/update mods "],
-    mod: ["/update mod <mod> [--build <name>]", "Update one installed mod by name, file or slug", "/update mod "],
+    mod: ["/update mod [build] <mod>", "Update one installed mod: build first, then the mod name", "/update mod "],
     all: ["/update all [filter]", "Update mods across every build (optionally matching build filter)", "/update all "],
   }[sub];
   return commandFillItem(info[0], info[1], "i-refresh", info[2]);
@@ -945,6 +945,47 @@ function updateModsItems(args, trailing) {
   return items;
 }
 
+/* `/update mod <build> <mod>` — the build goes first, like the mod name in
+   `/update mods <build>`. A leading token that exactly matches a build name
+   or slug (or is an unambiguous prefix of one) is consumed as the build;
+   everything after it is the mod query. Without a build token the selected
+   build is used. */
+function findLeadingBuild(tokens) {
+  const builds = commandBuilds();
+  const lower = tokens.map((token) => String(token).toLowerCase());
+  for (let len = lower.length; len >= 1; len -= 1) {
+    const candidate = lower.slice(0, len).join(" ");
+    const exact = builds.find((build) =>
+      String(build.name || "").toLowerCase() === candidate
+      || String(build.slug || "").toLowerCase() === candidate);
+    if (exact) return { build: exact, used: len };
+  }
+  if (lower.length >= 2) {
+    const found = findBuildMatches(tokens[0]);
+    if (found.exact) return { build: found.exact, used: 1 };
+  }
+  return null;
+}
+
+function updateModBuildPickItems(excludeSlug) {
+  return commandBuilds()
+    .filter((build) => build.slug !== excludeSlug)
+    .map((build) => {
+      const value = build.name || build.slug;
+      const fill = commandText(["update", "mod", value], true);
+      return {
+        kind: "Builds",
+        title: value,
+        sub: `Pick a build to update a mod in · ${buildMeta(build)}`,
+        icon: "i-world",
+        images: build.icon ? [build.icon] : [],
+        keepOpen: true,
+        complete: fill,
+        run: () => completeSearchCommand(fill),
+      };
+    });
+}
+
 function updateModItems(args, trailing) {
   const tokens = args.slice(1);
   const parsed = parseCommandFlags(tokens, UPDATE_FLAG_DEFS, trailing);
@@ -955,6 +996,7 @@ function updateModItems(args, trailing) {
     return buildFillItems(args, UPDATE_FLAG_DEFS, "build", "update");
   }
   let target = null;
+  let query = "";
   if (parsed.values.build !== undefined) {
     const raw = String(parsed.values.build || "").trim();
     if (!raw) {
@@ -982,32 +1024,48 @@ function updateModItems(args, trailing) {
       });
     }
     target = found.exact;
+    query = parsed.rest.join(" ").trim();
   } else {
-    target = selectedBuild();
-    if (!target) {
-      return [commandNoteItem("No build selected",
-        "Select a build first or pass --build <name>.")];
+    const lead = findLeadingBuild(parsed.rest);
+    if (lead) {
+      target = lead.build;
+      query = parsed.rest.slice(lead.used).join(" ").trim();
+    } else {
+      target = selectedBuild();
+      query = parsed.rest.join(" ").trim();
+      if (!target) {
+        if (!parsed.rest.length) {
+          return [commandNoteItem("No build selected",
+            "Pick a build first: /update mod <build> <mod>."),
+            ...updateModBuildPickItems("")];
+        }
+        return [commandNoteItem("No build selected",
+          "Pick a build: /update mod <build> <mod>. Type /update mod to list builds.")];
+      }
     }
   }
   const targetName = target.name || target.slug;
+  const selected = selectedBuild();
+  const sameAsSelected = !!selected && selected.slug === target.slug;
+  const pickItems = !parsed.values.build && !parsed.rest.length
+    ? updateModBuildPickItems(target.slug) : [];
   if (!target.loader || target.loader === "any") {
     return [commandNoteItem(`“${targetName}” has no mod loader`,
       "Only Fabric, Quilt, Forge or NeoForge builds have mods.")];
   }
   const mods = commandModsFor(target.slug);
-  const query = parsed.rest.join(" ").trim();
   if (mods.loading) {
     requestCommandBuildMods(target.slug);
     return [commandNoteItem(`Loading mods in ${targetName}…`,
-      query ? `Looking for “${query}”` : "One moment")];
+      query ? `Looking for “${query}”` : "One moment"), ...pickItems];
   }
   if (mods.error) {
-    return [commandNoteItem(`Could not load mods in ${targetName}`, mods.error)];
+    return [commandNoteItem(`Could not load mods in ${targetName}`, mods.error), ...pickItems];
   }
   const updatable = mods.list.filter((mod) => mod.project_id || mod.slug);
   if (!updatable.length) {
     return [commandNoteItem(`No updatable mods in ${targetName}`,
-      "Only mods linked to Modrinth can be updated.")];
+      "Only mods linked to Modrinth can be updated."), ...pickItems];
   }
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
   const matches = updatable.filter((mod) => modMatchesTerms(mod, terms));
@@ -1016,13 +1074,12 @@ function updateModItems(args, trailing) {
       .localeCompare(String(b.title || b.filename || "")));
   if (!matches.length) {
     return [commandNoteItem(`No installed mod matches “${query}” in ${targetName}`,
-      `Try fewer words, or /update mods ${targetName}`)];
+      `Try fewer words, or /update mods ${targetName}`), ...pickItems];
   }
-  return matches.slice(0, 40).map((mod) => {
-    const selected = selectedBuild();
-    const sameAsSelected = selected && selected.slug === target.slug;
-    const parts = ["update", "mod", mod.title || mod.filename];
-    if (!sameAsSelected) parts.push("--build", targetName);
+  const modItems = matches.slice(0, 40).map((mod) => {
+    const parts = ["update", "mod"];
+    if (!sameAsSelected) parts.push(targetName);
+    parts.push(mod.title || mod.filename);
     return {
       kind: "Installed mods",
       title: mod.title || mod.filename,
@@ -1034,6 +1091,7 @@ function updateModItems(args, trailing) {
       run: () => commandUpdateMods(target, mod),
     };
   });
+  return [...pickItems, ...modItems];
 }
 
 function updateAllItems(args) {
@@ -1588,10 +1646,11 @@ const SEARCH_COMMANDS = [
     help: [
       ["/update", "Update every mod in the selected build"],
       ["/update mods [build]", "Update every mod in the selected build or a named build"],
-      ["/update mod <mod> [--build <name>]", "Update one installed mod by name, file or slug"],
+      ["/update mod <build> <mod>", "Update one installed mod in a named build (build goes first)"],
+      ["/update mod <mod>", "Update one installed mod in the selected build"],
       ["/update all [filter]", "Update mods in every build (optionally only builds matching filter)"],
       ["/update <mod>", "Shortcut for /update mod <mod> in the selected build"],
-      ["Flags", "--build <name> / -b targets a specific build"],
+      ["Flags", "--build <name> / -b also targets a specific build"],
     ],
   },
   {
