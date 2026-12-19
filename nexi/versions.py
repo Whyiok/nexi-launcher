@@ -15,9 +15,30 @@ from .java_runtime import java_executable
 # Yggdrasil provider (Ely.by); the value is the provider's API root.
 ELY_JAVA_AGENT = "ely.by"
 
+try:  # Rust ports live in nexi_native.pyd; the Python code below is the fallback.
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
 
 def list_versions():
     """Return playable versions: (id, json path), newest first."""
+    result = _native_call("versions_list_versions", str(MC))
+    if result is not None:
+        return [(vid, Path(meta)) for vid, meta in result]
     root = MC / "versions"
     found = []
     if not root.is_dir():
@@ -43,6 +64,9 @@ def list_versions():
 
 def version_meta(version_id: str) -> Path:
     """Path of a version's JSON, tolerating a differently named file."""
+    result = _native_call("versions_version_meta", str(MC), str(version_id))
+    if result is not None:
+        return Path(result)
     folder = MC / "versions" / version_id
     meta = folder / f"{version_id}.json"
     if meta.is_file():
@@ -56,6 +80,10 @@ def version_meta(version_id: str) -> Path:
 
 def neoforge_loader_version(version_id: str) -> str:
     """The loader build in a ``neoforge-21.1.264`` profile id."""
+    result = _native_call(
+        "versions_neoforge_loader_version", str(version_id or "").strip())
+    if result is not None:
+        return result
     match = re.match(r"^neoforge-(.+)$", str(version_id or "").strip(),
                      re.IGNORECASE)
     return match.group(1) if match else ""
@@ -63,6 +91,10 @@ def neoforge_loader_version(version_id: str) -> str:
 
 def fml_argument(version: dict, name: str) -> str:
     """Value of a ``--fml.*`` game argument, e.g. ``--fml.mcVersion``."""
+    result = _native_call(
+        "versions_fml_argument", json.dumps(version), str(name))
+    if result is not None:
+        return result
     game = (version.get("arguments") or {}).get("game", [])
     for index, item in enumerate(game):
         if isinstance(item, str) and item == name and index + 1 < len(game):
@@ -83,6 +115,10 @@ def neoforge_runtime_paths(version: dict) -> list:
     with "Modules minecraft and neoforge export package ... to module
     mixin_synthetic".
     """
+    result = _native_call(
+        "versions_neoforge_runtime_paths", json.dumps(version), str(MC))
+    if result is not None:
+        return [Path(path) for path in result]
     loader = neoforge_loader_version(version.get("id"))
     mc_version = fml_argument(version, "--fml.mcVersion")
     neoform = fml_argument(version, "--fml.neoFormVersion")
@@ -100,6 +136,10 @@ def neoforge_runtime_paths(version: dict) -> list:
 
 def load_version(meta: Path) -> dict:
     """Load a version JSON, merging a parent version if it inherits one."""
+    result = _native_call(
+        "versions_load_version", str(meta), str(MC))
+    if result is not None:
+        return json.loads(result)
     data = json.loads(Path(meta).read_text(encoding="utf-8"))
     parent_id = data.get("inheritsFrom")
     if not parent_id:
@@ -133,6 +173,11 @@ def _arg_list(data: dict, side: str):
 def rule_allows(rules, features=None) -> bool:
     if not rules:
         return True
+    result = _native_call(
+        "versions_rule_allows", json.dumps(rules), json.dumps(features or {}),
+        OS_NAME, ARCH)
+    if result is not None:
+        return bool(result)
     allowed = False
     for rule in rules:
         os_req = rule.get("os")
@@ -153,6 +198,9 @@ def rule_allows(rules, features=None) -> bool:
 
 
 def library_path(name: str) -> Path:
+    result = _native_call("versions_library_path", str(name), str(MC))
+    if result is not None:
+        return Path(result)
     parts = name.split(":")
     group, artifact, version = parts[0], parts[1], parts[2]
     classifier = parts[3] if len(parts) > 3 else None
@@ -192,6 +240,12 @@ def _artifact_path(lib: dict):
 
 
 def collect_classpath(version: dict):
+    result = _native_call(
+        "versions_collect_classpath", json.dumps(version), str(MC),
+        OS_NAME, ARCH)
+    if result is not None:
+        jars, missing = result
+        return [Path(jar) for jar in jars], list(missing)
     jars = []
     missing = []
     seen = set()
@@ -215,6 +269,10 @@ def collect_classpath(version: dict):
 
 
 def client_jar(version: dict, meta: Path) -> Path:
+    result = _native_call(
+        "versions_client_jar", json.dumps(version), str(meta), str(MC))
+    if result is not None:
+        return Path(result)
     jar_id = version.get("jar") or version.get("id")
     candidate = MC / "versions" / jar_id / f"{jar_id}.jar"
     if candidate.is_file():
@@ -297,6 +355,11 @@ def extract_natives(version: dict, version_id: str):
 
 
 def expand_arg(value, variables: dict):
+    result = _native_call(
+        "versions_expand_arg", str(value),
+        json.dumps([[str(k), str(v)] for k, v in variables.items()]))
+    if result is not None:
+        return result
     text = value
     for key, replacement in variables.items():
         text = text.replace("${" + key + "}", replacement)
@@ -366,24 +429,57 @@ def build_command(version: dict, meta: Path, player: str, ram_gb: int,
         raise RuntimeError(
             "A signed-in account session is required to launch Minecraft.")
     version_id = version.get("id", Path(meta).stem)
-    jars, missing = collect_classpath(version)
-    client = client_jar(version, meta)
-    if not client.is_file():
-        missing.append(client.name)
     natives = extract_natives(version, version_id)
     game_directory = Path(game_dir) if game_dir else MC
     assets_root = prepare_legacy_assets(version, game_directory)
 
-    classpath = os.pathsep.join(str(jar) for jar in jars + [client])
     token = str(auth.get("token") or "0")
     player_uuid = str(auth.get("uuid") or uuid.uuid3(
         uuid.NAMESPACE_DNS, "OfflinePlayer:" + str(player)))
+    auth_name = str(auth.get("name") or player)
+    xuid = str(auth.get("xuid") or "0")
+    authlib = str(auth.get("authlib") or "")
+    extra = [str(arg) for arg in (extra_args or [])]
+    java = [str(arg) for arg in (java_args or [])]
+    java_exe = java_executable(version)
+
+    context = {
+        "java_exe": java_exe,
+        "ram_gb": int(ram_gb),
+        "natives": str(natives),
+        "assets_root": str(assets_root),
+        "game_dir": str(game_directory),
+        "kind": kind,
+        "token": token,
+        "player_uuid": player_uuid,
+        "auth_name": auth_name,
+        "xuid": xuid,
+        "authlib": authlib,
+        "extra_args": extra,
+        "java_args": java,
+        "app_name": APP_NAME,
+        "mc_root": str(MC),
+        "os_name": OS_NAME,
+        "arch": ARCH,
+    }
+    result = _native_call("versions_build_command",
+                          json.dumps(version), str(meta), json.dumps(context))
+    if result is not None:
+        command, missing = result
+        return list(command), list(missing)
+
+    jars, missing = collect_classpath(version)
+    client = client_jar(version, meta)
+    if not client.is_file():
+        missing.append(client.name)
+
+    classpath = os.pathsep.join(str(jar) for jar in jars + [client])
     variables = {
         "natives_directory": str(natives),
         "launcher_name": APP_NAME,
         "launcher_version": "1",
         "classpath": classpath,
-        "auth_player_name": str(auth.get("name") or player),
+        "auth_player_name": auth_name,
         "version_name": version_id,
         "game_directory": str(game_directory),
         "assets_root": str(assets_root),
@@ -400,18 +496,18 @@ def build_command(version: dict, meta: Path, player: str, ram_gb: int,
         "version_type": version.get("type", "release"),
         "user_properties": "{}",
         "clientid": "0",
-        "auth_xuid": str(auth.get("xuid") or "0"),
+        "auth_xuid": xuid,
         "classpath_separator": os.pathsep,
         "library_directory": str(MC / "libraries"),
     }
 
-    command = [java_executable(version), f"-Xmx{ram_gb}G", f"-Xms{ram_gb}G"]
+    command = [java_exe, f"-Xmx{ram_gb}G", f"-Xms{ram_gb}G"]
     # Per-profile JVM arguments sit after the memory flags and before the
     # arguments the version JSON itself requires.
-    command += [str(arg) for arg in (java_args or [])]
-    if auth.get("authlib") and kind == "ely":
+    command += java
+    if authlib and kind == "ely":
         # Redirects the game's session and skin servers to the provider.
-        command.append(f"-javaagent:{auth['authlib']}={ELY_JAVA_AGENT}")
+        command.append(f"-javaagent:{authlib}={ELY_JAVA_AGENT}")
 
     if "arguments" in version:
         for entry in version["arguments"].get("jvm", []):
@@ -442,11 +538,11 @@ def build_command(version: dict, meta: Path, player: str, ram_gb: int,
         for entry in version["arguments"].get("game", []):
             command += _resolved(entry, variables)
     else:
-        for token in version.get("minecraftArguments", "").split():
-            command.append(expand_arg(token, variables))
+        for item in version.get("minecraftArguments", "").split():
+            command.append(expand_arg(item, variables))
 
     # Extras such as --quickPlaySingleplayer go after the game arguments.
-    command += [str(arg) for arg in (extra_args or [])]
+    command += extra
 
     return command, missing
 
@@ -463,6 +559,9 @@ def _resolved(entry, variables):
 
 def game_version_of(meta: Path) -> str:
     """The vanilla version a profile is based on (inheritsFrom for modpacks)."""
+    result = _native_call("versions_game_version_of", str(meta))
+    if result is not None:
+        return result
     try:
         data = json.loads(Path(meta).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -471,6 +570,9 @@ def game_version_of(meta: Path) -> str:
 
 
 def detect_loader(version: dict) -> str:
+    result = _native_call("versions_detect_loader", json.dumps(version))
+    if result is not None:
+        return result
     blob = " ".join(
         [str(version.get("id", "")), str(version.get("inheritsFrom", "")),
          str(version.get("jar", ""))]

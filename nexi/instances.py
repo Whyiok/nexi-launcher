@@ -19,6 +19,24 @@ from .net import open_url
 from .util import atomic_write_text, safe_filename
 from .versions import game_version_of, version_meta
 
+try:  # Rust ports live in nexi_native.pyd; the Python code below is the fallback.
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
 
 # A profile's own JVM arguments, stored as a list in instance.json. Anything
 # that could break the command line or smuggle a shell metacharacter is
@@ -38,6 +56,9 @@ def parse_java_args(text) -> list:
     else:
         raw = str(text or "")
     raw = raw.replace("\r", " ").replace("\n", " ")
+    result = _native_call("instances_parse_java_args", raw)
+    if result is not None:
+        return list(result)
     tokens = raw.split()
     if len(tokens) > JAVA_ARG_MAX:
         raise ValueError(
@@ -69,6 +90,10 @@ def parse_java_args(text) -> list:
 
 
 def _instance_slug(name: str, taken) -> str:
+    result = _native_call("instances_instance_slug", str(name),
+                          [str(item) for item in taken])
+    if result is not None:
+        return result
     base = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-._") or "instance"
     slug = base
     index = 2
@@ -94,6 +119,10 @@ def mods_folder_signature(root: Path):
     their name, size and modification time change when a file is copied in,
     renamed or removed, which is exactly what the Mods pane has to notice.
     """
+    result = _native_call("instances_mods_folder_signature", str(root))
+    if result is not None:
+        return tuple((str(name), int(size), int(mtime))
+                     for name, size, mtime in result)
     folder = instance_mods_dir(Path(root))
     try:
         entries = list(folder.iterdir())
@@ -119,6 +148,10 @@ def resolve_mod_file(mods_dir: Path, filename: str):
     Disabled mods are stored as ``<name>.jar.disabled``; callers pass the
     filename they know from the pane or the install state.
     """
+    result = _native_call("instances_resolve_mod_file", str(mods_dir),
+                          str(filename or ""))
+    if result is not None:
+        return Path(result) if result else None
     name = safe_filename(str(filename or ""))
     if not name:
         return None
@@ -257,6 +290,9 @@ def jar_mod_meta(path: Path) -> dict:
     Everything is read from the archive itself, so the conflict check works
     offline.
     """
+    result = _native_call("instances_jar_mod_meta", str(path))
+    if result is not None:
+        return json.loads(result)
     info = {"id": "", "name": "", "version": "", "icon": "",
             "loader": "", "minecraft": [], "depends": [], "provides": [],
             "depends_versions": {}, "loader_range": [], "library": False,
@@ -1119,6 +1155,10 @@ def profile_loader_version(version_id: str, loader_key: str,
                            base: str = "") -> str:
     """The loader build encoded in a profile id ("fabric-loader-0.16-1.21")."""
     vid = str(version_id or "")
+    result = _native_call("instances_profile_loader_version", vid,
+                          str(loader_key or ""), str(base or ""))
+    if result is not None:
+        return result
     if not vid:
         return ""
     if loader_key in ("fabric", "quilt"):
