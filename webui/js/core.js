@@ -568,9 +568,24 @@ function showNotice(message, options = {}) {
   if (!stack || !text) return null;
   const title = String(options.title || "Done");
   const duration = Math.max(1800, Number(options.duration) || 4200);
+  const iconName = options.icon || "i-check";
+  // Quiet, desaturated semantic tones (not the accent colour): green for
+  // successes, blue-grey for progress/refresh, amber for issues. Callers can
+  // force one with options.tone.
+  let tone = String(options.tone || "");
+  if (!tone) {
+    if (iconName === "i-alert" || /fail|could not|unable|error/i.test(title)) {
+      tone = "warn";
+    } else if (iconName === "i-refresh") {
+      tone = "info";
+    } else {
+      tone = "success";
+    }
+  }
 
   const node = document.createElement("div");
   node.className = "notice";
+  node.dataset.tone = tone;
   node.setAttribute("role", "status");
   node.style.setProperty("--notice-life", `${duration}ms`);
 
@@ -580,7 +595,7 @@ function showNotice(message, options = {}) {
 
   const icon = document.createElement("span");
   icon.className = "notice-icon";
-  icon.appendChild(toastIcon(options.icon || "i-check"));
+  icon.appendChild(toastIcon(iconName));
 
   const body = document.createElement("div");
   body.className = "notice-body";

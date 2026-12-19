@@ -8379,13 +8379,34 @@ body.snowfall .festive-snow { display: block; }
   align-items: center;
   gap: 11px;
   padding: 11px 12px 12px 13px;
-  border: 1px solid var(--line-strong);
+  --notice-tone: #8fbf9f;
+  --notice-tone-soft: rgba(143, 191, 159, .14);
+  --notice-tone-line: rgba(143, 191, 159, .30);
+  border: 1px solid var(--notice-tone-line);
   border-radius: var(--radius-card);
-  background: var(--surface-2);
+  background:
+    linear-gradient(135deg, var(--notice-tone-soft), transparent 62%),
+    var(--surface-2);
   color: var(--fg);
   box-shadow: 0 22px 54px -30px rgba(0, 0, 0, .85);
   pointer-events: auto;
   animation: notice-in .24s cubic-bezier(.2, .7, .25, 1) both;
+}
+/* Muted semantic tones, independent of the accent colour. */
+.notice[data-tone="info"] {
+  --notice-tone: #8faec9;
+  --notice-tone-soft: rgba(143, 174, 201, .14);
+  --notice-tone-line: rgba(143, 174, 201, .30);
+}
+.notice[data-tone="warn"] {
+  --notice-tone: #d2ab76;
+  --notice-tone-soft: rgba(210, 171, 118, .14);
+  --notice-tone-line: rgba(210, 171, 118, .34);
+}
+.notice[data-tone="error"] {
+  --notice-tone: #d48f88;
+  --notice-tone-soft: rgba(212, 143, 136, .15);
+  --notice-tone-line: rgba(212, 143, 136, .36);
 }
 .notice.leaving { animation: notice-out .18s var(--ease) both; }
 @keyframes notice-in {
@@ -8401,8 +8422,9 @@ body.snowfall .festive-snow { display: block; }
   width: 34px;
   height: 34px;
   border-radius: 11px;
-  background: var(--surface-3);
-  color: var(--fg);
+  background: var(--notice-tone-soft);
+  color: var(--notice-tone);
+  box-shadow: inset 0 0 0 1px var(--notice-tone-line);
 }
 .notice-icon .icon { width: 17px; height: 17px; }
 .notice-body { min-width: 0; }
@@ -8411,7 +8433,7 @@ body.snowfall .festive-snow { display: block; }
   font-weight: 700;
   letter-spacing: .11em;
   text-transform: uppercase;
-  color: var(--dim);
+  color: var(--notice-tone);
 }
 .notice-text {
   margin-top: 3px;
@@ -8440,7 +8462,7 @@ body.snowfall .festive-snow { display: block; }
   left: 0;
   width: 100%;
   height: 3px;
-  background: linear-gradient(90deg, var(--fg), var(--dim));
+  background: linear-gradient(90deg, var(--notice-tone), transparent);
   transform-origin: left center;
   animation: notice-drain var(--notice-life, 4200ms) linear forwards;
 }
