@@ -297,8 +297,6 @@ function bind() {
   $("#btn-win-min").addEventListener("click", () => call("window_minimize"));
   $("#btn-win-max").addEventListener("click", toggleWindowMaximize);
   $("#btn-win-close").addEventListener("click", () => call("window_close"));
-  $("#btn-reload-ui").addEventListener("click", reloadInterface);
-  $("#btn-restart-launcher").addEventListener("click", restartLauncher);
   const navBack = $("#btn-nav-back");
   const navForward = $("#btn-nav-forward");
   if (navBack) navBack.addEventListener("click", goBack);

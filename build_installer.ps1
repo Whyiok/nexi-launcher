@@ -2,7 +2,7 @@
 # Usage:  .\build_installer.ps1
 #
 # Builds both launcher variants first (see build.ps1), then packs the folder
-# build into a single NexiLauncher-Setup.exe. The setup installs per user, so
+# build into a single NEXILauncher-Setup.exe. The setup installs per user, so
 # it never needs administrator rights.
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
@@ -15,19 +15,19 @@ if ($LASTEXITCODE -ne 0) { throw "Launcher build failed with exit code $LASTEXIT
 $root = $PSScriptRoot
 
 python -m PyInstaller "installer/installer.py" `
-    --name "NexiLauncher-Setup" `
+    --name "NEXILauncher-Setup" `
     --onefile --windowed --noconfirm --clean `
     --icon "$root\assets\nexi.ico" `
     --version-file "$root\installer\version_info_setup.txt" `
     --specpath _installer_tmp `
-    --add-data "$root\_dist\NexiLauncher;app" `
+    --add-data "$root\_dist\NEXILauncher;app" `
     --add-data "$root\assets\nexi.ico;." `
     --add-data "$root\webui\star_icon_rounded.png;." `
     --add-data "$root\installer\web;web" `
     --distpath _dist --workpath _installer_tmp
 if ($LASTEXITCODE -ne 0) { throw "Installer build failed with exit code $LASTEXITCODE" }
 
-& "$PSScriptRoot\sign.ps1" -Path @("$PSScriptRoot\_dist\NexiLauncher-Setup.exe")
+& "$PSScriptRoot\sign.ps1" -Path @("$PSScriptRoot\_dist\NEXILauncher-Setup.exe")
 
-Copy-Item "_dist/NexiLauncher-Setup.exe" "NexiLauncher-Setup.exe" -Force
-Write-Host "Built: $PSScriptRoot\NexiLauncher-Setup.exe"
+Copy-Item "_dist/NEXILauncher-Setup.exe" "NEXILauncher-Setup.exe" -Force
+Write-Host "Built: $PSScriptRoot\NEXILauncher-Setup.exe"

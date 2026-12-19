@@ -6,9 +6,10 @@
 //! executes window commands (minimize / maximize / close / resize / drag /
 //! activate) natively through Tauri. See ``tauri/README.md``.
 
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![windows_subsystem = "windows"]
 
 mod bridge;
+mod webui_server;
 mod win32;
 
 use std::sync::Arc;
@@ -53,14 +54,25 @@ fn main() {
     }
 
     let bridge = Bridge::new();
+    // Serve the static interface from Rust so the window can open at once;
+    // the Python process only has to provide the API and finishes loading in
+    // the background. If the files are missing, fall back to the Python server.
+    let webui_url = match webui_server::start() {
+        Ok(url) => Some(url),
+        Err(error) => {
+            eprintln!("nexi-launcher: {error}");
+            None
+        }
+    };
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Option<String>>();
-    if let Err(error) = bridge::spawn_backend(&bridge, ready_tx) {
+    if let Err(error) = bridge::spawn_backend(&bridge, ready_tx, webui_url.as_deref()) {
         eprintln!("nexi-launcher: {error}");
         win32::message_box("Nexi Launcher", &error);
         return;
     }
 
     let setup_bridge = bridge.clone();
+    let setup_webui = webui_url.clone();
     let app = tauri::Builder::default()
         .manage(bridge.clone())
         .invoke_handler(tauri::generate_handler![
@@ -75,6 +87,16 @@ fn main() {
                 // The tray is a convenience; the launcher still works without it.
                 eprintln!("nexi-launcher: tray icon failed: {error}");
             }
+            let mut shown_url = None;
+            if let Some(url) = setup_webui {
+                if let Ok(parsed) = url.parse::<tauri::Url>() {
+                    if window.navigate(parsed).is_ok() {
+                        shown_url = Some(url);
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                }
+            }
             let handle = app.handle().clone();
             let target = window.clone();
             thread::spawn(move || {
@@ -88,6 +110,9 @@ fn main() {
                     handle.exit(0);
                     return;
                 };
+                if shown_url.as_deref() == Some(url.as_str()) {
+                    return;
+                }
                 let parsed = match url.parse::<tauri::Url>() {
                     Ok(parsed) => parsed,
                     Err(_) => {
@@ -129,9 +154,8 @@ fn main() {
 }
 
 fn build_window(app: &mut tauri::App) -> tauri::Result<WebviewWindow> {
-    // The real page is served by Python on a loopback port that is only known
-    // at runtime; the window first loads the bundled placeholder hidden, then
-    // navigates to the backend URL once it is ready.
+    // The window starts hidden with the bundled placeholder, then navigates
+    // to the loopback server (preferably the Rust one) once its port is known.
     WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("index.html".into()))
         .title("Nexi Launcher")
         .inner_size(1180.0, 780.0)

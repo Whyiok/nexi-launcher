@@ -152,6 +152,9 @@ function handleEvent(ev) {
           markRunning(slug);
         }
         setStatus(ev.message || "Game started.");
+      } else if (ev.cancelled) {
+        clearStarting(slug);
+        setStatus(ev.message || "Launch cancelled.");
       } else {
         clearRunning(slug);
         setStatus(ev.message || "Could not start the game.", true);

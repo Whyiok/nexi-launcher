@@ -1250,9 +1250,12 @@ function syncPlay() {
   play.classList.toggle("hidden", showRunning);
   row.classList.toggle("hidden", !showRunning);
   play.classList.toggle("starting", starting);
-  play.disabled = starting || playBusy || showRunning;
-  play.title = showRunning ? "This profile is already running." : "";
-  $("#play-label").textContent = starting ? "Starting…" : "Play";
+  // While the game is still being prepared the same button cancels the
+  // launch instead of sitting disabled.
+  play.disabled = playBusy || showRunning;
+  play.title = showRunning ? "This profile is already running."
+    : (starting ? "Cancel launch" : "");
+  $("#play-label").textContent = starting ? "Cancel launch" : "Play";
   $("#btn-stop").disabled = playBusy || !showRunning;
   $("#btn-restart").disabled = playBusy || !showRunning;
   const quick = $("#btn-quick-optimize");
@@ -1266,18 +1269,57 @@ function syncPlay() {
   if (typeof syncHome === "function") syncHome();
 }
 
+async function cancelLaunch(slug) {
+  const target = slug || (S.instance ? S.instance.slug : "");
+  if (playBusy || !target) return;
+  playBusy = true;
+  syncPlay();
+  if (typeof renderHome === "function") renderHome();
+  setStatus("Cancelling launch…");
+  let result;
+  try {
+    result = await call("game_stop");
+  } catch (error) {
+    result = { ok: false, error: String((error && error.message) || error) };
+  }
+  playBusy = false;
+  if (!result || !result.ok) {
+    syncPlay();
+    if (typeof renderHome === "function") renderHome();
+    setStatus((result && result.error) || "Could not cancel the launch.", true);
+    return;
+  }
+  clearStarting(target);
+  syncPlay();
+  if (typeof renderHome === "function") renderHome();
+  setStatus(result.message || "Launch cancelled.");
+}
+
 async function play() {
   const slug = S.instance ? S.instance.slug : "";
-  if (!slug || playBusy || isInstanceRunning(slug)
-      || isInstanceStarting(slug)) return;
+  if (!slug || playBusy) return;
+  if (isInstanceStarting(slug)) {
+    await cancelLaunch(slug);
+    return;
+  }
+  if (isInstanceRunning(slug)) return;
   markStarting(slug);
   syncPlay();
   setStatus(`Starting "${S.instance.name}"…`);
-  const result = await call("play");
-  if (!result.ok) {
+  let result;
+  try {
+    result = await call("play");
+  } catch (error) {
+    result = { ok: false, error: String((error && error.message) || error) };
+  }
+  if (!result || !result.ok) {
     clearStarting(slug);
     syncPlay();
-    setStatus(result.error || "Could not start the game.", true);
+    if (result && result.cancelled) {
+      setStatus(result.error || "Launch cancelled.");
+    } else {
+      setStatus((result && result.error) || "Could not start the game.", true);
+    }
   } else {
     // Pick up the launch time so Home can list this build first.
     refreshState();

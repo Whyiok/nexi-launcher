@@ -14,6 +14,7 @@ pyo3 = { version = "0.30", features = ["abi3-py310", "extension-module"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 sha1 = "0.11"
 rayon = "1.10"
+regex = "1"
 
 [profile.release]
 opt-level = 3

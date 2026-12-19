@@ -92,24 +92,27 @@ function renderHomePlay() {
   const running = !!last && isInstanceRunning(last.slug);
   const starting = !!last && isInstanceStarting(last.slug);
   // With no build yet the same button opens the create screen, so it never
-  // needs to be greyed out.
-  button.disabled = starting;
+  // needs to be greyed out. While the game is being prepared the button turns
+  // into Cancel so the launch can be aborted.
+  button.disabled = false;
   button.classList.toggle("running", running);
+  button.classList.toggle("starting", starting);
   $("#home-play-label").textContent = running
-    ? "Stop" : (starting ? "Starting…" : "Play");
+    ? "Stop" : (starting ? "Cancel launch" : "Play");
   const sub = $("#home-play-sub");
   if (sub) {
     sub.textContent = !last
       ? ""
       : (running ? "Game is running"
-        : (starting ? "Preparing the game…"
+        : (starting ? "Preparing the game… Click to cancel"
           : `Minecraft ${last.base} · ${homeLoaderLabel(last)}`));
   }
   const glyph = $("#home-play-icon");
-  if (glyph) setIconHref(glyph, running ? "i-stop" : "i-play");
+  if (glyph) setIconHref(glyph, running || starting ? "i-stop" : "i-play");
   button.title = !last
     ? "Create a profile to get started."
-    : (running ? "Stop the game" : `Play "${last.name}"`);
+    : (running ? "Stop the game"
+      : (starting ? "Cancel launch" : `Play "${last.name}"`));
   button.setAttribute("aria-label", button.title);
 }
 
@@ -355,7 +358,12 @@ async function homeStart(slug, world = "", server = "") {
     renderHome();
     return;
   }
-  if (isInstanceStarting(slug)) return;
+  if (isInstanceStarting(slug)) {
+    if (world || server) return;
+    await cancelLaunch(slug);
+    renderHome();
+    return;
+  }
   await selectProfileSilently(slug);
   markStarting(slug);
   renderHome();
@@ -368,10 +376,19 @@ async function homeStart(slug, world = "", server = "") {
     : world
       ? `Starting "${inst.name}" in "${world}"…`
       : `Starting "${inst.name}"…`);
-  const result = await call("play", server ? "" : world, server);
+  let result;
+  try {
+    result = await call("play", server ? "" : world, server);
+  } catch (error) {
+    result = { ok: false, error: String((error && error.message) || error) };
+  }
   if (!result || !result.ok) {
     clearStarting(slug);
-    setStatus((result && result.error) || "Could not start the game.", true);
+    if (result && result.cancelled) {
+      setStatus(result.error || "Launch cancelled.");
+    } else {
+      setStatus((result && result.error) || "Could not start the game.", true);
+    }
     renderHome();
     return;
   }

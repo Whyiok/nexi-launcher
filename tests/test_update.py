@@ -11,7 +11,7 @@ from nexi import update
 
 def _make_build(folder: Path, marker: str) -> None:
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "NexiLauncher.exe").write_bytes(f"exe-{marker}".encode())
+    (folder / "NEXILauncher.exe").write_bytes(f"exe-{marker}".encode())
     internal = folder / "_internal"
     internal.mkdir(exist_ok=True)
     (internal / "build.txt").write_text(marker, encoding="utf-8")
@@ -34,7 +34,7 @@ class ReplaceDirTests(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _run(self):
-        fake = self.source / "NexiLauncher.exe"
+        fake = self.source / "NEXILauncher.exe"
         with mock.patch.object(sys, "executable", str(fake)):
             update._replace_dir(self.target)
 
@@ -42,11 +42,11 @@ class ReplaceDirTests(unittest.TestCase):
         self._run()
         self.assertEqual((self.target / "_internal" / "build.txt")
                          .read_text(encoding="utf-8"), "new")
-        self.assertEqual((self.target / "NexiLauncher.exe").read_bytes(),
+        self.assertEqual((self.target / "NEXILauncher.exe").read_bytes(),
                          b"exe-new")
         self.assertTrue((self.data / "settings.json").is_file())
         self.assertFalse((self.target / update.UPDATE_BACKUP_NAME).exists())
-        self.assertFalse((self.target / "NexiLauncher.exe.new").exists())
+        self.assertFalse((self.target / "NEXILauncher.exe.new").exists())
 
     def test_failed_copy_rolls_back(self):
         with mock.patch.object(update, "_copy_tree_retry",
@@ -55,10 +55,10 @@ class ReplaceDirTests(unittest.TestCase):
                 self._run()
         self.assertEqual((self.target / "_internal" / "build.txt")
                          .read_text(encoding="utf-8"), "old")
-        self.assertEqual((self.target / "NexiLauncher.exe").read_bytes(),
+        self.assertEqual((self.target / "NEXILauncher.exe").read_bytes(),
                          b"exe-old")
         self.assertTrue((self.data / "settings.json").is_file())
-        self.assertFalse((self.target / "NexiLauncher.exe.new").exists())
+        self.assertFalse((self.target / "NEXILauncher.exe.new").exists())
         self.assertFalse((self.target / update.UPDATE_BACKUP_NAME).exists())
 
     def test_interrupted_update_is_rolled_back_on_retry(self):

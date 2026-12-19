@@ -6,7 +6,7 @@ that asset. The swap itself is done by the *downloaded* build: it is started
 with ``--nexi-finish-update`` (or ``--nexi-apply-dir`` for the installed
 folder build), waits for this process to exit and only then replaces the
 files, so no batch file or shell is involved. User data in
-``%APPDATA%\\NexiLauncher`` is never touched.
+``%APPDATA%\\nexi-launcher`` is never touched.
 """
 
 from __future__ import annotations
@@ -34,12 +34,13 @@ from .version import VERSION
 RELEASE_REPO = "Whyiok/nexi-launcher"
 LATEST_RELEASE_API = (
     f"https://api.github.com/repos/{RELEASE_REPO}/releases/latest")
-ASSET_NAME = "Nexi-Portable.exe"
+ASSET_NAME = "NEXI-Portable.exe"
 ASSET_NAMES = (ASSET_NAME,)
 # Installed builds run from a folder (exe plus ``_internal``) and update from
 # the zipped folder asset instead of the single-file executable.
-DIR_ASSET_NAME = "NexiLauncher.zip"
+DIR_ASSET_NAME = "NEXILauncher.zip"
 DIR_ASSET_NAMES = (DIR_ASSET_NAME,)
+EXE_NAME = "NEXILauncher.exe"
 USER_AGENT = f"NexiLauncher/{VERSION}"
 
 CREATE_NO_WINDOW = 0x08000000
@@ -285,7 +286,7 @@ def _extract_update(archive: Path) -> Path:
         shutil.rmtree(folder, ignore_errors=True)
         raise UpdateError(f"The downloaded update is not a valid archive: "
                           f"{exc}") from exc
-    exe = root / "NexiLauncher.exe"
+    exe = root / EXE_NAME
     if not exe.is_file() or not (root / "_internal").is_dir():
         shutil.rmtree(folder, ignore_errors=True)
         raise UpdateError("The downloaded archive does not contain the "
@@ -305,7 +306,7 @@ def apply_update(downloaded: Path) -> None:
     if downloaded.suffix.lower() == ".zip":
         # The new folder build lives in a temp directory of its own; it copies
         # itself over the installation after the old process is gone.
-        exe = _extract_update(downloaded) / "NexiLauncher.exe"
+        exe = _extract_update(downloaded) / EXE_NAME
         argv = [str(exe), DIR_HELPER_FLAG, str(target.parent),
                 str(os.getpid())]
     else:
@@ -432,7 +433,7 @@ def _copy_tree_retry(source: Path, destination: Path,
 def _rollback_dir(target: Path, backup: Path) -> bool:
     """Put the program files saved in ``backup`` back into the install.
 
-    Only ``NexiLauncher.exe`` and ``_internal`` are touched, so portable data
+    Only ``NEXILauncher.exe`` and ``_internal`` are touched, so portable data
     (``target/data``) is never lost when an update fails halfway.
     """
     ok = True
@@ -448,10 +449,10 @@ def _rollback_dir(target: Path, backup: Path) -> bool:
             except Exception:
                 ok = False
                 log.exception("update helper: could not restore _internal")
-    saved_exe = backup / "NexiLauncher.exe"
+    saved_exe = backup / EXE_NAME
     if saved_exe.is_file():
         try:
-            shutil.copyfile(saved_exe, target / "NexiLauncher.exe")
+            shutil.copyfile(saved_exe, target / EXE_NAME)
         except OSError:
             ok = False
             log.exception("update helper: could not restore the executable")
@@ -463,7 +464,7 @@ def _rollback_dir(target: Path, backup: Path) -> bool:
 def _replace_dir(target: Path) -> None:
     source = Path(sys.executable).resolve().parent
     if not (source / "_internal").is_dir() or not (
-            source / "NexiLauncher.exe").is_file():
+            source / EXE_NAME).is_file():
         raise UpdateError("The downloaded update is incomplete.")
     if source == target.resolve():
         raise UpdateError("The update source and target are the same folder.")
@@ -477,9 +478,9 @@ def _replace_dir(target: Path) -> None:
             _rollback_dir(target, backup)
         shutil.rmtree(backup, ignore_errors=True)
 
-    staged_exe = target / "NexiLauncher.exe.new"
+    staged_exe = target / (EXE_NAME + ".new")
     try:
-        shutil.copyfile(source / "NexiLauncher.exe", staged_exe)
+        shutil.copyfile(source / EXE_NAME, staged_exe)
     except OSError as exc:
         staged_exe.unlink(missing_ok=True)
         raise UpdateError(f"Could not stage the new launcher: {exc}") from exc
@@ -503,14 +504,14 @@ def _replace_dir(target: Path) -> None:
                 shutil.rmtree(backup, ignore_errors=True)
                 raise UpdateError("Could not back up the current build.")
         try:
-            os.replace(target / "NexiLauncher.exe",
-                       backup / "NexiLauncher.exe")
+            os.replace(target / EXE_NAME,
+                       backup / EXE_NAME)
         except OSError:
             pass
 
     try:
         _copy_tree_retry(source / "_internal", target / "_internal", 180)
-        os.replace(staged_exe, target / "NexiLauncher.exe")
+        os.replace(staged_exe, target / EXE_NAME)
     except Exception:
         staged_exe.unlink(missing_ok=True)
         if saved and _rollback_dir(target, backup):
@@ -583,7 +584,7 @@ def _restart_helper(pid: int) -> None:
 
 
 def _start_installed(mode: str, target: Path) -> None:
-    exe = target if mode == HELPER_FLAG else target / "NexiLauncher.exe"
+    exe = target if mode == HELPER_FLAG else target / EXE_NAME
     for attempt in range(3):
         try:
             subprocess.Popen([str(exe)], cwd=str(exe.parent),

@@ -123,6 +123,7 @@ pub fn close_app(app: &AppHandle, bridge: &Arc<Bridge>) {
 pub fn spawn_backend(
     bridge: &Arc<Bridge>,
     ready_tx: mpsc::Sender<Option<String>>,
+    webui_url: Option<&str>,
 ) -> Result<(), String> {
     let mut command = backend_command();
     // Anything after the executable (for example a nexi:// link Windows
@@ -133,6 +134,10 @@ pub fn spawn_backend(
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
     command.env("NEXI_TAURI", "1");
+    if let Some(url) = webui_url {
+        // The Rust shell already serves webui/ on this address.
+        command.env("NEXI_WEBUI_URL", url);
+    }
     command.env("PYTHONUNBUFFERED", "1");
     command.env("PYTHONIOENCODING", "utf-8");
     if let Ok(exe) = std::env::current_exe() {

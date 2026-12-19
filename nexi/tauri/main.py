@@ -66,11 +66,16 @@ def main():
     set_window_provider(lambda: window)
 
     link_uri = link_uri_from_args(sys.argv[1:])
-    try:
-        url, server = start_static_server(_webui_dir())
-    except OSError:
-        log.exception("tauri: could not start the web interface server")
-        return 1
+    # The Rust shell normally serves webui/ itself and tells us its address,
+    # so the interface opens before this process finishes starting.
+    url = os.environ.get("NEXI_WEBUI_URL", "").strip()
+    server = None
+    if not url:
+        try:
+            url, server = start_static_server(_webui_dir())
+        except OSError:
+            log.exception("tauri: could not start the web interface server")
+            return 1
 
     bridge.serve(api, closing=window.close_once)
 
@@ -91,7 +96,8 @@ def main():
         # Another launcher is already running — hand it the link and leave.
         if forward_link(link_uri):
             log.info("tauri: nexi link forwarded to the running launcher")
-            server.shutdown()
+            if server is not None:
+                server.shutdown()
             return 0
         log.warning("tauri: link port is busy but nobody answered")
     if link_uri:
@@ -105,10 +111,11 @@ def main():
     finally:
         log.info("tauri: shell went away, saving state")
         window.close_once()
-        try:
-            server.shutdown()
-        except Exception:
-            pass
+        if server is not None:
+            try:
+                server.shutdown()
+            except Exception:
+                pass
     return 0
 
 

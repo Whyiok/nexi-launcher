@@ -10,12 +10,22 @@ import threading
 from ctypes import wintypes
 from pathlib import Path
 
+try:  # Rust ports live in nexi_native.pyd; the Python code is the fallback.
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
 
 class InstallCancelled(Exception):
     pass
 
 
 def safe_filename(name: str) -> str:
+    if _native is not None and hasattr(_native, "util_safe_filename"):
+        try:
+            return _native.util_safe_filename(str(name))
+        except Exception:  # noqa: BLE001 - fall back to Python
+            pass
     base = Path(str(name)).name
     return base if base else "mod.jar"
 
@@ -25,6 +35,11 @@ def format_count(value) -> str:
         count = int(value)
     except (TypeError, ValueError):
         return str(value)
+    if _native is not None and hasattr(_native, "util_format_count"):
+        try:
+            return _native.util_format_count(count)
+        except Exception:  # noqa: BLE001 - fall back to Python
+            pass
     if count >= 1_000_000:
         return f"{count / 1_000_000:.1f}M"
     if count >= 1_000:
@@ -59,6 +74,12 @@ def atomic_write_text(path, text: str, encoding: str = "utf-8") -> bool:
     Returns True when the file was replaced.
     """
     target = Path(path)
+    if (encoding or "utf-8").lower().replace("_", "-") in ("utf-8", "utf8"):
+        if _native is not None and hasattr(_native, "util_atomic_write_text"):
+            try:
+                return bool(_native.util_atomic_write_text(str(target), text))
+            except Exception:  # noqa: BLE001 - fall back to Python
+                pass
     temp = target.with_name(target.name + ".tmp")
     try:
         target.parent.mkdir(parents=True, exist_ok=True)

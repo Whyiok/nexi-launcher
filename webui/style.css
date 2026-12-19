@@ -676,9 +676,6 @@ svg.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
   gap: 2px;
   flex: none;
   order: 10;
-  margin-left: 6px;
-  padding-left: 8px;
-  border-left: 1px solid var(--line);
 }
 .titlebar-btn {
   display: grid;
@@ -693,13 +690,6 @@ svg.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
   cursor: pointer;
 }
 .titlebar-btn:hover { background: var(--surface-2); color: var(--fg); }
-.titlebar-btn.restart:hover {
-  background: var(--surface-2);
-  color: var(--fg);
-}
-.titlebar-btn.restart:active .icon { transform: rotate(60deg); }
-.titlebar-btn.reload:hover { background: var(--surface-2); color: var(--fg); }
-.titlebar-btn.reload:active .icon { transform: rotate(-70deg); }
 .titlebar-btn .icon { transition: transform .2s var(--ease); }
 .titlebar-btn.close:hover { background: #c42b1c; color: #fff; }
 .titlebar-btn .icon { width: 14px; height: 14px; }
@@ -1746,13 +1736,20 @@ body.pet-holding * { cursor: grabbing !important; }
 .btn.play .icon { width: 15px; height: 15px; }
 .btn.sm { height: 28px; padding: 0 10px; border-radius: var(--radius-sm); font-size: 11.5px; gap: 6px; }
 .btn.sm .icon { width: 13px; height: 13px; }
+/* While a launch is being prepared the Play button becomes a clickable
+   Cancel control, so it keeps the danger tint instead of looking disabled. */
 .btn.play.starting,
 .btn.play.starting:disabled {
-  background-color: var(--disabled-bg);
-  border-color: var(--disabled-bg);
-  color: var(--disabled-fg);
+  background-color: rgba(210, 171, 118, .14);
+  border-color: rgba(210, 171, 118, .45);
+  color: #d2ab76;
   opacity: 1;
-  cursor: default;
+  cursor: pointer;
+}
+.btn.play.starting:hover:not(:disabled) {
+  border-color: rgba(210, 171, 118, .7);
+  background-color: rgba(210, 171, 118, .22);
+  color: #e0bd8b;
 }
 .play-row { display: flex; gap: 8px; }
 .play-row .btn { height: 38px; font-size: 13px; }
@@ -8184,6 +8181,25 @@ body.snowfall .festive-snow { display: block; }
   color: var(--danger-hover);
 }
 .home-play.running .home-play-sub { color: rgba(255, 255, 255, .68); }
+/* Preparing a launch is a cancel action, not "stop the running game": it uses
+   the muted amber tone so it never reads as the red Stop control. */
+.home-play.starting { border-color: rgba(210, 171, 118, .45); }
+.home-play.starting:hover:not(:disabled) {
+  border-color: rgba(210, 171, 118, .7);
+  background:
+    linear-gradient(0deg, rgba(210, 171, 118, .10),
+                    rgba(210, 171, 118, .10)),
+    var(--glass-card-hover);
+}
+.home-play.starting .home-play-glyph {
+  background: rgba(210, 171, 118, .16);
+  color: #d2ab76;
+}
+.home-play.starting:hover:not(:disabled) .home-play-glyph {
+  background: rgba(210, 171, 118, .24);
+  color: #e0bd8b;
+}
+.home-play.starting .home-play-sub { color: rgba(255, 255, 255, .68); }
 
 .home-scroll {
   display: flex;
@@ -10639,6 +10655,19 @@ body.crash-open .app { filter: blur(10px); }
 :root[data-design="material"] .home-play.running .home-play-sub {
   color: color-mix(in srgb,
     var(--m3-on-container) 74%, transparent);
+}
+:root[data-design="material"] .home-play.starting {
+  border-color: transparent;
+  background: var(--m3-tonal);
+  color: #d2ab76;
+  box-shadow: none;
+}
+:root[data-design="material"] .home-play.starting:hover {
+  background: var(--m3-tonal);
+  box-shadow: var(--m3-elev-1);
+}
+:root[data-design="material"] .home-play.starting .home-play-sub {
+  color: rgba(255, 255, 255, .68);
 }
 :root[data-design="material"] .home-build,
 :root[data-design="material"] .home-world {

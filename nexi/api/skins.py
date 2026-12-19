@@ -86,7 +86,7 @@ class SkinsApi:
     # ------------------------------------------------------- skin history
     #
     # Every skin the launcher saves is also copied into
-    # ``%APPDATA%\NexiLauncher\skins\history`` with a small JSON index, so a
+    # ``%APPDATA%\nexi-launcher\skins\history`` with a small JSON index, so a
     # previous skin can be restored with one click. The files are plain PNGs
     # of the account's own skins; nothing here ever leaves the computer.
 

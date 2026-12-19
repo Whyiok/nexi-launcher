@@ -1496,7 +1496,8 @@ function renderStopCommand(args) {
     return [commandNoteItem("/stop takes no arguments", "Usage: /stop")];
   }
   const running = S.game_running
-    || (Array.isArray(S.running) && S.running.length > 0);
+    || (Array.isArray(S.running) && S.running.length > 0)
+    || (Array.isArray(S.launching_slugs) && S.launching_slugs.length > 0);
   if (!running) {
     return [commandNoteItem("No game is running", "Launch a build with /play.")];
   }

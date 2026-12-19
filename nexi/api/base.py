@@ -226,6 +226,7 @@ class BaseApi:
         self._exclusive_task_name = ""
         self._exclusive_task_owner = None
         self._launching = set()
+        self._launch_cancel = {}
         self._game_processes = {}
         self._game_stop_requested = set()
         self._game_lock = threading.RLock()

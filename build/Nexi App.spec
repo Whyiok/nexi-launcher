@@ -1,6 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 #
-# Folder build used by the installer and published as NexiLauncher.zip. The
+# Folder build used by the installer and published as NEXILauncher.zip. The
 # executable is a plain PyInstaller onedir bootloader and loads its runtime
 # files from _internal next to it, so it is never unpacked into %TEMP% and
 # behaves like an ordinary installed program for antivirus products.
@@ -40,7 +40,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='NexiLauncher',
+    name='NEXILauncher',
     icon='../assets/nexi.ico',
     version='../assets/version_info_app.txt',
     debug=False,
@@ -62,5 +62,5 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name='NexiLauncher',
+    name='NEXILauncher',
 )

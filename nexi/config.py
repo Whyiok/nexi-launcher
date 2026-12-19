@@ -7,7 +7,9 @@ import sys
 from pathlib import Path
 
 
-APP_NAME = "Nexi Launcher"
+APP_NAME = "NEXI Launcher"
+LEGACY_DATA_DIR_NAME = "NexiLauncher"
+DATA_DIR_NAME = "nexi-launcher"
 
 
 def app_dir() -> Path:
@@ -30,7 +32,7 @@ def portable_mode() -> bool:
 def data_dir() -> Path:
     """Folder for everything the launcher itself writes.
 
-    ``%APPDATA%\\NexiLauncher`` keeps the folder with the exe clean and still
+    ``%APPDATA%\\nexi-launcher`` keeps the folder with the exe clean and still
     works when the exe is stored in a read-only location. Portable builds
     (a ``portable.txt`` next to the exe, or ``NEXI_PORTABLE=1``) keep their
     data in a ``data`` folder beside the executable instead.
@@ -39,8 +41,8 @@ def data_dir() -> Path:
         return app_dir() / "data"
     base = os.environ.get("APPDATA")
     if base:
-        return Path(base) / "NexiLauncher"
-    return Path.home() / ".nexi-launcher"
+        return Path(base) / DATA_DIR_NAME
+    return Path.home() / f".{DATA_DIR_NAME}"
 
 
 DATA_DIR = data_dir()
@@ -76,6 +78,17 @@ UI_CACHE_MAX_BYTES = 6 * 1024 * 1024
 
 def migrate_legacy_files():
     """Move data older versions kept next to the exe into ``DATA_DIR``."""
+    # The roaming data folder used to be called ``NexiLauncher``; rename it
+    # once so existing accounts, settings and builds are kept.
+    if not portable_mode():
+        base = os.environ.get("APPDATA")
+        if base:
+            old_data = Path(base) / LEGACY_DATA_DIR_NAME
+            try:
+                if old_data.is_dir() and not DATA_DIR.exists():
+                    old_data.rename(DATA_DIR)
+            except OSError:
+                pass
     legacy = app_dir()
     try:
         if legacy.resolve() == DATA_DIR.resolve():

@@ -8,6 +8,11 @@ parse as compatible, so a broken range never turns into a false conflict.
 
 import re
 
+try:  # Rust port (native/src/version_range.rs); the Python code is the fallback.
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
 _OPERATORS = (">=", "<=", "!=", "==", ">", "<", "=", "^", "~")
 _PLAIN = re.compile(r"^[0-9][0-9a-zA-Z.\-_+]*$")
 # A stable release such as 1.21.1 or 26.3. Snapshots (25w14a) and previews
@@ -25,7 +30,10 @@ def _nums(text):
 
 def is_release_version(value):
     """True for a plain release number, false for snapshots and previews."""
-    return bool(_RELEASE.match(str(value or "").strip()))
+    text = str(value or "").strip()
+    if _native is not None and hasattr(_native, "version_range_is_release"):
+        return bool(_native.version_range_is_release(text))
+    return bool(_RELEASE.match(text))
 
 
 
@@ -133,6 +141,8 @@ def matches_range(game, expr):
     expr = str(expr or "").strip()
     if not expr:
         return True
+    if _native is not None and hasattr(_native, "version_range_matches"):
+        return bool(_native.version_range_matches(str(game or ""), expr))
     if expr[0] in "[(" and expr[-1] in ")]":
         return _bracket(game, expr)
     tokens = re.findall(r"[\[(][^\])]*[\])]|[^\s]+", expr)
@@ -150,6 +160,8 @@ def matches_any(game, ranges):
     wanted = [str(item).strip() for item in (ranges or []) if str(item).strip()]
     if not wanted:
         return True
+    if _native is not None and hasattr(_native, "version_range_matches_any"):
+        return bool(_native.version_range_matches_any(str(game or ""), wanted))
     return any(matches_range(game, item) for item in wanted)
 
 
@@ -164,6 +176,8 @@ def version_variants(value):
     text = str(value or "").strip()
     if not text:
         return set()
+    if _native is not None and hasattr(_native, "version_range_variants"):
+        return set(_native.version_range_variants(text))
     variants = {text}
     # Two passes: a catalogue label can carry both a Minecraft prefix and a
     # loader suffix ("mc26.3-0.9.4-fabric").

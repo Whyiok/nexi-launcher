@@ -1,27 +1,27 @@
-﻿"""Nexi Launcher setup and uninstaller.
+﻿"""NEXI Launcher setup and uninstaller.
 
-The file is built into a single self-contained ``NexiLauncher-Setup.exe`` that
+The file is built into a single self-contained ``NEXILauncher-Setup.exe`` that
 carries the folder build of the launcher inside it (see
 ``build_installer.ps1``). It installs the launcher per user, so no
 administrator rights are needed:
 
-    %LOCALAPPDATA%\\Programs\\Nexi Launcher\\
-        NexiLauncher.exe
+    %LOCALAPPDATA%\\Programs\\NEXI Launcher\\
+        NEXILauncher.exe
         _internal\\          (the runtime files beside the exe)
         Uninstall.exe        a copy of this setup exe
 
 A Start Menu shortcut is always created, a desktop shortcut is optional, and an
 entry is written to ``HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\
 Uninstall\\NexiLauncher`` so the launcher also appears in Windows Settings →
-Apps. User data in ``%APPDATA%\\NexiLauncher`` is left alone on uninstall
+Apps. User data in ``%APPDATA%\\nexi-launcher`` is left alone on uninstall
 unless the user explicitly asks to delete it.
 
 Command line:
-    NexiLauncher-Setup.exe
-    NexiLauncher-Setup.exe --uninstall
-    NexiLauncher-Setup.exe --silent [--dir PATH] [--no-shortcuts] [--no-launch]
-    NexiLauncher-Setup.exe --silent-uninstall [--remove-data]
-    NexiLauncher-Setup.exe --cleanup PATH      (internal, used by uninstall)
+    NEXILauncher-Setup.exe
+    NEXILauncher-Setup.exe --uninstall
+    NEXILauncher-Setup.exe --silent [--dir PATH] [--no-shortcuts] [--no-launch]
+    NEXILauncher-Setup.exe --silent-uninstall [--remove-data]
+    NEXILauncher-Setup.exe --cleanup PATH      (internal, used by uninstall)
 """
 
 from __future__ import annotations
@@ -43,15 +43,16 @@ import winreg
 from ctypes import wintypes
 from pathlib import Path
 
-APP_NAME = "Nexi Launcher"
+APP_NAME = "NEXI Launcher"
+LEGACY_APP_NAME = "Nexi Launcher"
 # File name (and therefore the label) of the shortcuts. The launcher's
 # wordmark is uppercase, and the setup keeps the shortcut in the same case.
 SHORTCUT_NAME = "NEXI Launcher"
 VERSION = "1.1.0-beta"
-EXE_NAME = "NexiLauncher.exe"
-# The setup used to install a single-file build under this name; it is removed
-# on upgrade so a folder does not end up with two launchers in it.
-LEGACY_EXE_NAME = "Nexi-Portable.exe"
+EXE_NAME = "NEXILauncher.exe"
+# Older setups installed these names; they are removed on upgrade so a folder
+# does not end up with two launchers in it.
+LEGACY_EXE_NAMES = ("NexiLauncher.exe", "Nexi-Portable.exe")
 UNINSTALLER_NAME = "Uninstall.exe"
 UNINSTALL_KEY = (r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
                  r"\NexiLauncher")
@@ -118,7 +119,7 @@ def _project_root() -> Path:
 def _payload_dir() -> Path:
     """Folder build of the launcher bundled with this setup."""
     for candidate in (_bundle_dir() / "app",
-                      _project_root() / "_dist" / "NexiLauncher"):
+                      _project_root() / "_dist" / "NEXILauncher"):
         if (candidate / EXE_NAME).is_file():
             return candidate
     raise InstallerError("The launcher files are missing from the setup "
@@ -162,12 +163,13 @@ def start_menu_shortcut() -> Path:
 
 def legacy_shortcuts(desktop: bool = True) -> tuple[Path, ...]:
     """Shortcut files written by versions that used the mixed-case name."""
-    if SHORTCUT_NAME == APP_NAME:
+    if SHORTCUT_NAME == LEGACY_APP_NAME:
         return ()
     links = []
     if desktop:
-        links.append(_known_folder(CSIDL_DESKTOPDIRECTORY) / f"{APP_NAME}.lnk")
-    links.append(_known_folder(CSIDL_PROGRAMS) / f"{APP_NAME}.lnk")
+        links.append(_known_folder(CSIDL_DESKTOPDIRECTORY)
+                     / f"{LEGACY_APP_NAME}.lnk")
+    links.append(_known_folder(CSIDL_PROGRAMS) / f"{LEGACY_APP_NAME}.lnk")
     return tuple(links)
 
 
@@ -178,6 +180,12 @@ def default_dir() -> Path:
 
 
 def app_data_dir() -> Path:
+    roaming = os.environ.get("APPDATA")
+    base = Path(roaming) if roaming else Path.home() / "AppData" / "Roaming"
+    return base / "nexi-launcher"
+
+
+def legacy_app_data_dir() -> Path:
     roaming = os.environ.get("APPDATA")
     base = Path(roaming) if roaming else Path.home() / "AppData" / "Roaming"
     return base / "NexiLauncher"
@@ -220,18 +228,21 @@ def _can_update(installed_version: str) -> bool:
     return current > installed
 
 
+def _has_launcher(folder: Path) -> bool:
+    return any((folder / name).is_file()
+               for name in (EXE_NAME, *LEGACY_EXE_NAMES))
+
+
 def _guess_install_dir() -> str:
     if getattr(sys, "frozen", False):
         parent = Path(sys.executable).parent
-        if (parent / EXE_NAME).is_file() or (
-                parent / LEGACY_EXE_NAME).is_file():
+        if _has_launcher(parent):
             return str(parent)
     return ""
 
 
 def _is_installed(target: Path) -> bool:
-    return (bool(registered_dir()) or (target / EXE_NAME).is_file()
-            or (target / LEGACY_EXE_NAME).is_file())
+    return bool(registered_dir()) or _has_launcher(target)
 
 
 # --------------------------------------------------------------- registry part
@@ -265,7 +276,7 @@ def write_registry(target: Path) -> None:
         with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, PROTOCOL_KEY, 0,
                                 winreg.KEY_WRITE) as key:
             winreg.SetValueEx(key, "", 0, winreg.REG_SZ,
-                              "URL:Nexi Launcher protocol")
+                              "URL:NEXI Launcher protocol")
             winreg.SetValueEx(key, "URL Protocol", 0, winreg.REG_SZ, "")
             with winreg.CreateKeyEx(key, r"shell\open\command", 0,
                                     winreg.KEY_WRITE) as command:
@@ -414,8 +425,8 @@ def create_shortcut(link: Path, target: Path) -> None:
 # ------------------------------------------------------------------- processes
 
 def launcher_running(target: Path) -> bool:
-    """True when the installed launcher (either build) is running."""
-    for name in (EXE_NAME, LEGACY_EXE_NAME):
+    """True when the installed launcher (any build) is running."""
+    for name in (EXE_NAME, *LEGACY_EXE_NAMES):
         exe = Path(target) / name
         if not exe.is_file():
             continue
@@ -430,7 +441,7 @@ def launcher_running(target: Path) -> bool:
 
 
 def kill_launcher() -> None:
-    for name in (EXE_NAME, LEGACY_EXE_NAME):
+    for name in (EXE_NAME, *LEGACY_EXE_NAMES):
         subprocess.run(["taskkill", "/IM", name, "/F"],
                        creationflags=CREATE_NO_WINDOW, capture_output=True)
 
@@ -458,11 +469,11 @@ def _rmtree_retry(path: Path, timeout: float = 20.0) -> bool:
 def _uninstaller_source() -> Path:
     if getattr(sys, "frozen", False):
         return Path(sys.executable)
-    candidate = _project_root() / "NexiLauncher-Setup.exe"
+    candidate = _project_root() / "NEXILauncher-Setup.exe"
     if candidate.is_file():
         return candidate
     raise InstallerError(
-        "Building the uninstaller needs NexiLauncher-Setup.exe; run "
+        "Building the uninstaller needs NEXILauncher-Setup.exe; run "
         "build_installer.ps1.")
 
 
@@ -493,10 +504,12 @@ def install(target: Path, desktop: bool, launch: bool,
         time.sleep(0.8)
         copy_payload()
 
-    # An installation made by an older setup keeps its single-file launcher;
-    # remove it so the folder has exactly one executable to start.
-    legacy = target / LEGACY_EXE_NAME
-    if legacy.is_file():
+    # Installations made by older setups keep the old mixed-case or single-file
+    # launcher; remove it so the folder has exactly one executable to start.
+    for name in LEGACY_EXE_NAMES:
+        legacy = target / name
+        if not legacy.is_file():
+            continue
         try:
             legacy.unlink()
         except OSError as exc:
@@ -574,10 +587,10 @@ def remove_installation(target: Path, remove_data: bool, progress=None,
     _progress(progress, 35)
 
     if remove_data:
-        data = app_data_dir()
-        log(f"removing user data at {data}")
-        if data.exists() and not _rmtree_retry(data, timeout=20):
-            raise InstallerError(f"Could not delete {data}.")
+        for data in (app_data_dir(), legacy_app_data_dir()):
+            log(f"removing user data at {data}")
+            if data.exists() and not _rmtree_retry(data, timeout=20):
+                raise InstallerError(f"Could not delete {data}.")
 
     _progress(progress, 65)
     relaunched = _finalize_removal(target)
@@ -646,8 +659,7 @@ def cleanup_main(target: str) -> int:
         _schedule_self_delete()
         return 1
     if folder.exists() and not ((folder / UNINSTALLER_NAME).is_file()
-                                or (folder / EXE_NAME).is_file()
-                                or (folder / LEGACY_EXE_NAME).is_file()):
+                                or _has_launcher(folder)):
         log(f"cleanup: {folder} does not look like a Nexi installation")
         _schedule_self_delete()
         return 1
@@ -764,16 +776,16 @@ def wait_for_webview2(timeout: float = 30.0) -> bool:
 
 TEXTS = {
     "ru": {
-        "setup_title": "Установка Nexi Launcher",
-        "uninstall_title": "Удаление Nexi Launcher",
-        "subtitle_setup": "Установка Nexi Launcher",
+        "setup_title": "Установка NEXI Launcher",
+        "uninstall_title": "Удаление NEXI Launcher",
+        "subtitle_setup": "Установка NEXI Launcher",
         "subtitle_uninstall": "Удаление с этого компьютера",
         "disclaimer": "NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR "
                       "ASSOCIATED WITH MOJANG OR MICROSOFT.",
         "folder": "ПАПКА УСТАНОВКИ",
         "browse": "Обзор…",
         "desktop": "Создать ярлык на рабочем столе",
-        "launch": "Запустить Nexi Launcher после установки",
+        "launch": "Запустить NEXI Launcher после установки",
         "install": "Установить",
         "cancel": "Отмена",
         "installing": "Установка…",
@@ -781,14 +793,14 @@ TEXTS = {
         "step_shortcuts": "Создание ярлыков…",
         "step_registry": "Регистрация в Windows…",
         "done_title": "Установка завершена",
-        "done_text": "Nexi Launcher установлен в\n{path}",
+        "done_text": "NEXI Launcher установлен в\n{path}",
         "done_warn": "Замечания:\n{warnings}",
         "run": "Запустить",
         "close": "Закрыть",
         "warn_webview": "Не найден Microsoft Edge WebView2 Runtime. "
                         "Без него интерфейс лаунчера не запустится.",
         "webview_link": "Скачать WebView2",
-        "running_title": "Nexi Launcher запущен",
+        "running_title": "NEXI Launcher запущен",
         "running_text": "Чтобы продолжить, лаунчер нужно закрыть. "
                         "Закрыть его сейчас?",
         "error_title": "Ошибка",
@@ -797,23 +809,23 @@ TEXTS = {
         "remove_data": "Также удалить аккаунты, настройки и сборки",
         "remove_data_hint": "Будут безвозвратно удалены аккаунты и токены, "
                             "настройки, журналы и все сборки в "
-                            "%APPDATA%\\NexiLauncher.",
+                            "%APPDATA%\\nexi-launcher.",
         "uninstall_button": "Удалить",
         "uninstalling": "Удаление…",
-        "uninstall_done": "Nexi Launcher удалён.",
-        "not_installed": "Nexi Launcher не установлен на этом компьютере.",
+        "uninstall_done": "NEXI Launcher удалён.",
+        "not_installed": "NEXI Launcher не установлен на этом компьютере.",
         "cleanup_failed": "Не удалось полностью удалить файлы. "
                           "Удалите папку вручную:\n{path}",
         "keep_data_note": "Аккаунты, настройки и сборки сохранены.",
-        "webview_title": "Nexi Launcher — WebView2",
+        "webview_title": "NEXI Launcher — WebView2",
         "webview_heading": "Нужен Microsoft Edge WebView2",
-        "webview_text": "Установщик Nexi Launcher рисует интерфейс через "
+        "webview_text": "Установщик NEXI Launcher рисует интерфейс через "
                         "WebView2 — компонент Microsoft. Сейчас он скачается "
                         "и установится автоматически.",
         "webview_downloading": "Скачивание установщика WebView2…",
         "webview_installing": "Установка WebView2… Это может занять "
                               "несколько минут.",
-        "webview_ready": "Готово. Запускаем установщик Nexi Launcher…",
+        "webview_ready": "Готово. Запускаем установщик NEXI Launcher…",
         "webview_failed": "Не удалось установить WebView2.",
         "webview_manual": "Скачать вручную",
         "webview_retry": "Повторить",
@@ -824,16 +836,16 @@ TEXTS = {
         "webview_download_hint": "Небольшой загрузчик, около 2 МБ.",
     },
     "en": {
-        "setup_title": "Nexi Launcher Setup",
-        "uninstall_title": "Uninstall Nexi Launcher",
-        "subtitle_setup": "Nexi Launcher setup",
+        "setup_title": "NEXI Launcher Setup",
+        "uninstall_title": "Uninstall NEXI Launcher",
+        "subtitle_setup": "NEXI Launcher setup",
         "subtitle_uninstall": "Remove it from this computer",
         "disclaimer": "NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR "
                       "ASSOCIATED WITH MOJANG OR MICROSOFT.",
         "folder": "INSTALL FOLDER",
         "browse": "Browse…",
         "desktop": "Create a desktop shortcut",
-        "launch": "Start Nexi Launcher after installing",
+        "launch": "Start NEXI Launcher after installing",
         "install": "Install",
         "cancel": "Cancel",
         "installing": "Installing…",
@@ -841,38 +853,38 @@ TEXTS = {
         "step_shortcuts": "Creating shortcuts…",
         "step_registry": "Registering with Windows…",
         "done_title": "Installation complete",
-        "done_text": "Nexi Launcher is installed in\n{path}",
+        "done_text": "NEXI Launcher is installed in\n{path}",
         "done_warn": "Notes:\n{warnings}",
         "run": "Start",
         "close": "Close",
         "warn_webview": "Microsoft Edge WebView2 Runtime was not found. "
                         "The launcher interface needs it.",
         "webview_link": "Download WebView2",
-        "running_title": "Nexi Launcher is running",
+        "running_title": "NEXI Launcher is running",
         "running_text": "It has to be closed to continue. Close it now?",
         "error_title": "Error",
         "bad_dir": "Choose another install folder.",
         "uninstall_where": "The launcher is installed in\n{path}",
         "remove_data": "Also delete accounts, settings and builds",
         "remove_data_hint": "Accounts and tokens, settings, logs and every "
-                            "build in %APPDATA%\\NexiLauncher will be deleted "
+                            "build in %APPDATA%\\nexi-launcher will be deleted "
                             "permanently.",
         "uninstall_button": "Uninstall",
         "uninstalling": "Uninstalling…",
-        "uninstall_done": "Nexi Launcher has been removed.",
-        "not_installed": "Nexi Launcher is not installed on this computer.",
+        "uninstall_done": "NEXI Launcher has been removed.",
+        "not_installed": "NEXI Launcher is not installed on this computer.",
         "cleanup_failed": "Some files could not be removed. Delete the "
                           "folder manually:\n{path}",
         "keep_data_note": "Accounts, settings and builds were kept.",
-        "webview_title": "Nexi Launcher — WebView2",
+        "webview_title": "NEXI Launcher — WebView2",
         "webview_heading": "Microsoft Edge WebView2 is required",
-        "webview_text": "The Nexi Launcher setup draws its interface with "
+        "webview_text": "The NEXI Launcher setup draws its interface with "
                         "WebView2, a Microsoft component. It will be "
                         "downloaded and installed automatically.",
         "webview_downloading": "Downloading the WebView2 installer…",
         "webview_installing": "Installing WebView2… This can take a few "
                               "minutes.",
-        "webview_ready": "Done. Starting the Nexi Launcher setup…",
+        "webview_ready": "Done. Starting the NEXI Launcher setup…",
         "webview_failed": "WebView2 could not be installed.",
         "webview_manual": "Download manually",
         "webview_retry": "Try again",

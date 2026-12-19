@@ -1,6 +1,6 @@
 # Writing a Nexi Launcher plugin
 
-A plugin is a folder in `%APPDATA%\NexiLauncher\plugins\<folder>\`. The folder
+A plugin is a folder in `%APPDATA%\nexi-launcher\plugins\<folder>\`. The folder
 name usually equals the manifest id. Three files are read:
 
 ```

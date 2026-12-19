@@ -1275,7 +1275,7 @@ TOOLS = [
 
 PLUGIN_GUIDE = """Nexi Launcher plugin quick reference.
 
-Folder: %APPDATA%\\NexiLauncher\\plugins\\<id>\\ with plugin.json.
+Folder: %APPDATA%\\nexi-launcher\\plugins\\<id>\\ with plugin.json.
 plugin.json:
 {
   "id": "author.my-plugin",        // 2-64 chars, lower-case a-z 0-9 . _ -

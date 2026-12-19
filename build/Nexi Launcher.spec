@@ -36,7 +36,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='Nexi-Portable',
+    name='NEXI-Portable',
     icon='../assets/nexi.ico',
     version='../assets/version_info.txt',
     debug=False,

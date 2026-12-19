@@ -27,7 +27,7 @@ from ..logging_setup import log
 from ..vanilla import fetch_missing_libraries
 from ..versions import (build_command, game_version_of, load_version,
                         version_meta)
-from ..util import atomic_write_text
+from ..util import InstallCancelled, atomic_write_text
 
 
 def quick_play_supported(version_id: str) -> bool:
@@ -1071,7 +1071,18 @@ class LaunchApi:
         slug = (str(instance.get("_slug", "")) if instance is not None
                 else self.selected_slug)
         with self._game_lock:
+            launch_cancel = self._launch_cancel.get(slug)
+            if launch_cancel is not None:
+                launch_cancel.set()
             process = self._game_processes.get(slug)
+            launching = slug in self._launching
+        if launching and (process is None or process.poll() is not None):
+            # The game has not been spawned yet: the launcher thread sees the
+            # cancel flag at its next checkpoint and reports the cancellation.
+            self._event("play", ok=False, cancelled=True, slug=slug,
+                        message="Launch cancelled.")
+            return {"ok": True, "cancelled": True,
+                    "message": "Launch cancelled."}
         if process is None or process.poll() is not None:
             with self._game_lock:
                 if self._game_processes.get(slug) is process:
@@ -1115,6 +1126,31 @@ class LaunchApi:
             return {"ok": False, "error": "The game is already starting."}
         if self._instance_running(slug):
             return {"ok": False, "error": "This profile is already running."}
+        cancel = threading.Event()
+        with self._game_lock:
+            self._launch_cancel[slug] = cancel
+
+        def check_cancel():
+            if cancel.is_set():
+                raise InstallCancelled()
+
+        def finish_cancel():
+            with self._game_lock:
+                if self._launch_cancel.get(slug) is cancel:
+                    self._launch_cancel.pop(slug, None)
+            self._launching.discard(slug)
+            self._event("play", ok=False, cancelled=True, slug=slug,
+                        message="Launch cancelled.")
+            return {"ok": False, "cancelled": True,
+                    "error": "Launch cancelled."}
+
+        def fail_start(message):
+            with self._game_lock:
+                if self._launch_cancel.get(slug) is cancel:
+                    self._launch_cancel.pop(slug, None)
+            self._event("play", ok=False, slug=slug, message=message)
+            return {"ok": False, "error": message}
+
         # A profile may pin its own account; otherwise the account active in
         # Settings is used. A pinned account that was removed falls back too.
         account = (self._account_by_id(instance.get("account", ""))
@@ -1148,16 +1184,15 @@ class LaunchApi:
             # the account plugin signs it in by nickname.
             account = {"type": "offline", "name": offline_name, "uuid": ""}
         if account is None or not account.get("type"):
-            message = ("Sign in with a Microsoft account that owns "
-                       "Minecraft: Java Edition to play.")
-            self._event("play", ok=False, slug=slug, message=message)
-            return {"ok": False, "error": message}
+            return fail_start("Sign in with a Microsoft account that owns "
+                              "Minecraft: Java Edition to play.")
         if account["type"] == "microsoft":
             token = self._ms_refresh(account)
+            if cancel.is_set():
+                return finish_cancel()
             if not token:
-                message = self._refresh_failed_message(account, "Microsoft")
-                self._event("play", ok=False, slug=slug, message=message)
-                return {"ok": False, "error": message}
+                return fail_start(self._refresh_failed_message(
+                    account, "Microsoft"))
             auth = {"name": account["name"],
                     "uuid": account["uuid"],
                     "token": token, "xuid": account.get("xuid", ""),
@@ -1167,22 +1202,21 @@ class LaunchApi:
             # may supply the launch credentials for the account types it
             # handles. A disabled plugin means the account cannot launch.
             auth = self._plugins.auth_for(account, instance)
+            if cancel.is_set():
+                return finish_cancel()
             if isinstance(auth, dict) and auth.get("error"):
-                message = str(auth["error"])
-                self._event("play", ok=False, slug=slug, message=message)
-                return {"ok": False, "error": message}
+                return fail_start(str(auth["error"]))
             if not auth:
-                message = (
+                return fail_start(
                     "This account needs a plugin that provides sign-in. "
                     "Enable it in Settings → Plugins, or use an account "
                     "that is signed in here.")
-                self._event("play", ok=False, slug=slug, message=message)
-                return {"ok": False, "error": message}
         player = auth["name"]
         self._launching.add(slug)
         self._event("play", ok=True, starting=True, slug=slug,
                     message="Starting…")
         try:
+            check_cancel()
             version_id = str(instance.get("version", ""))
             meta = version_meta(version_id)
             if not Path(meta).is_file():
@@ -1200,10 +1234,13 @@ class LaunchApi:
 
             try:
                 java = ensure_java(version, self._game_line, java_progress,
-                                   None)
+                                   cancel)
                 self._game_line(f"Java: {java}")
+            except InstallCancelled:
+                raise
             except Exception as exc:
                 raise RuntimeError(f"Java is not available: {exc}") from exc
+            check_cancel()
             game_dir = instance_game_dir(instance["_root"])
             game_dir.mkdir(parents=True, exist_ok=True)
             if instance.get("auto_backup"):
@@ -1216,6 +1253,7 @@ class LaunchApi:
                     # A missing or empty saves folder is not worth blocking
                     # the launch over.
                     self._game_line(f"Backup skipped: {exc}")
+            check_cancel()
             # Sync datapacks to all worlds before launch so new worlds get them.
             try:
                 sync_datapacks_to_worlds(instance["_root"])
@@ -1264,6 +1302,7 @@ class LaunchApi:
             if java_args:
                 self._game_line("Java arguments: " + " ".join(java_args))
             profile_id = version.get("id") or Path(meta).stem
+            check_cancel()
             if neoforge_runtime_missing(profile_id):
                 # NeoForge's universal/client/srg jars are not in the version
                 # JSON, so a profile installed elsewhere can lack them. Only
@@ -1281,6 +1320,7 @@ class LaunchApi:
                     log.warning("NeoForge repair failed: %s", exc)
                     raise RuntimeError(
                         f"Could not rebuild the NeoForge files: {exc}") from exc
+            check_cancel()
             command, missing = build_command(
                 version, meta, player, int(self.ram), game_dir, auth=auth,
                 extra_args=extra_args, java_args=java_args)
@@ -1292,7 +1332,7 @@ class LaunchApi:
                 self._game_line(
                     f"{len(missing)} library file(s) are missing — "
                     "downloading them…")
-                fetch_missing_libraries(version, meta, self._game_line)
+                fetch_missing_libraries(version, meta, self._game_line, cancel)
                 command, missing = build_command(
                     version, meta, player, int(self.ram), game_dir, auth=auth,
                     extra_args=extra_args, java_args=java_args)
@@ -1310,25 +1350,33 @@ class LaunchApi:
             self._game_line(
                 f"--- launching {instance_label(instance)} as {player} "
                 f"({int(self.ram)} GB, {mode}) ---")
-            process = subprocess.Popen(
-                command, cwd=str(game_dir), close_fds=True,
-                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                creationflags=subprocess.CREATE_NO_WINDOW
-                if os.name == "nt" else 0,
-            )
+            with self._game_lock:
+                check_cancel()
+                process = subprocess.Popen(
+                    command, cwd=str(game_dir), close_fds=True,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                    creationflags=subprocess.CREATE_NO_WINDOW
+                    if os.name == "nt" else 0,
+                )
+                self._game_processes[slug] = process
             # Home shows the most recently played build first.
             instance["last_played"] = time.time()
             write_instance(instance["_root"], instance)
             self.refresh_instances(select=slug)
+        except InstallCancelled:
+            self._game_line("Launch cancelled.")
+            return finish_cancel()
         except Exception as exc:
             self._game_line(f"ERROR: {exc}")
             self._launching.discard(slug)
             self._event("play", ok=False, slug=slug, message=str(exc))
             return {"ok": False, "error": str(exc)}
+        finally:
+            with self._game_lock:
+                if self._launch_cancel.get(slug) is cancel:
+                    self._launch_cancel.pop(slug, None)
         threading.Thread(target=self._read_stderr, args=(process,),
                          daemon=True).start()
-        with self._game_lock:
-            self._game_processes[slug] = process
         _remember_session(slug, instance.get("name", "Minecraft"), process.pid)
         threading.Thread(target=self._watch_game, args=(process, slug),
                          daemon=True).start()

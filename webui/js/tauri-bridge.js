@@ -47,6 +47,14 @@
   window.pywebview = { api };
   window.__TAURI_BRIDGE__ = true;
 
+  /* The launcher has its own menus; suppress the browser's default WebView
+     context menu (Back / Reload / Save as / Print / Inspect). Custom
+     contextmenu handlers in the UI still run — they call preventDefault
+     themselves and stopPropagation is not affected. */
+  document.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+  });
+
   /* The title bar moves the frameless window only from its drag strips. */
   function isInteractive(target) {
     return !!(target && target.closest && target.closest(

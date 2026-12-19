@@ -7,7 +7,7 @@
 Лёгкий лаунчер для Minecraft: Java Edition на Windows. Бэкенд написан на
 Python, интерфейс — обычные HTML/CSS/JS, которые рендерит
 [pywebview](https://pywebview.flowrl.com/) (Edge WebView2), а релизная сборка —
-это один `Nexi-Portable.exe`, собранный PyInstaller.
+это один `NEXI-Portable.exe`, собранный PyInstaller.
 
 > Неофициальный проект. Не связан с Mojang, Microsoft или Modrinth.
 > Для игры нужен собственный аккаунт Microsoft с купленной копией Minecraft:
@@ -16,15 +16,15 @@ Python, интерфейс — обычные HTML/CSS/JS, которые рен
 
 ### Скачать
 
-[![Скачать установщик](https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C_%D1%83%D1%81%D1%82%D0%B0%D0%BD%D0%BE%D0%B2%D1%89%D0%B8%D0%BA-6ee7b7?style=for-the-badge&logo=windows&logoColor=0a0a0a)](https://github.com/Whyiok/nexi-launcher/releases/latest/download/NexiLauncher-Setup.exe)
-[![Портативная версия](https://img.shields.io/badge/%D0%9F%D0%BE%D1%80%D1%82%D0%B0%D1%82%D0%B8%D0%B2%D0%BD%D0%B0%D1%8F_%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F-141414?style=for-the-badge&logo=windows&logoColor=6ee7b7)](https://github.com/Whyiok/nexi-launcher/releases/latest/download/Nexi-Portable.exe)
+[![Скачать установщик](https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C_%D1%83%D1%81%D1%82%D0%B0%D0%BD%D0%BE%D0%B2%D1%89%D0%B8%D0%BA-6ee7b7?style=for-the-badge&logo=windows&logoColor=0a0a0a)](https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXILauncher-Setup.exe)
+[![Портативная версия](https://img.shields.io/badge/%D0%9F%D0%BE%D1%80%D1%82%D0%B0%D1%82%D0%B8%D0%B2%D0%BD%D0%B0%D1%8F_%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F-141414?style=for-the-badge&logo=windows&logoColor=6ee7b7)](https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXI-Portable.exe)
 [![Все релизы](https://img.shields.io/badge/%D0%92%D1%81%D0%B5_%D1%80%D0%B5%D0%BB%D0%B8%D0%B7%D1%8B-252525?style=for-the-badge&logo=github&logoColor=ffffff)](https://github.com/Whyiok/nexi-launcher/releases)
 [![Сайт](https://img.shields.io/badge/%D0%A1%D0%B0%D0%B9%D1%82-6ee7b7?style=for-the-badge&logo=googlechrome&logoColor=0a0a0a)](https://whyiok.github.io/nexi-launcher)
 
-Возьмите `Nexi-Portable.exe` на странице релизов и запустите — Python
+Возьмите `NEXI-Portable.exe` на странице релизов и запустите — Python
 устанавливать не нужно. Если хотите установленную копию, скачайте
-`NexiLauncher-Setup.exe`: установщик ставит лаунчер для текущего пользователя
-в `%LOCALAPPDATA%\Programs\Nexi Launcher`, добавляет ярлыки в меню «Пуск» и
+`NEXILauncher-Setup.exe`: установщик ставит лаунчер для текущего пользователя
+в `%LOCALAPPDATA%\Programs\NEXI Launcher`, добавляет ярлыки в меню «Пуск» и
 (по желанию) на рабочий стол, а также запись в «Параметры Windows → Приложения»,
 и никогда не требует прав администратора. Нужны Windows 10/11 x64 и
 Microsoft Edge WebView2 Runtime (в Windows 11 он уже есть).
@@ -38,7 +38,7 @@ Microsoft Edge WebView2 Runtime (в Windows 11 он уже есть).
 ### Возможности
 
 - **Изолированные профили** (как в Prism): у каждого профиля своя игровая папка
-  в `%APPDATA%\NexiLauncher\instances\<slug>\minecraft`, а версии, библиотеки
+  в `%APPDATA%\nexi-launcher\instances\<slug>\minecraft`, а версии, библиотеки
   и ассеты Mojang общие. Ничего не копируется и не переносится из существующей
   `.minecraft`. Несколько профилей могут работать одновременно, у каждого свои
   кнопки Play / Stop / Restart.
@@ -146,11 +146,11 @@ python -m PyInstaller "build/Nexi Launcher.spec" `
 
 Скрипт собирает два варианта одного лаунчера:
 
-- `_dist\Nexi-Portable.exe` — один файл без консольного окна, для
+- `_dist\NEXI-Portable.exe` — один файл без консольного окна, для
   портативной загрузки;
-- `_dist\NexiLauncher\NexiLauncher.exe` — папочная сборка, которая загружает
+- `_dist\NEXILauncher\NEXILauncher.exe` — папочная сборка, которая загружает
   runtime-файлы из `_internal` рядом с exe; упаковывается в
-  `_dist\NexiLauncher.zip` и используется установщиком. Установленные копии
+  `_dist\NEXILauncher.zip` и используется установщиком. Установленные копии
   обновляются из этого zip.
 
 Если настроен сертификат подписи (см. `sign.ps1`), оба exe подписываются
@@ -163,7 +163,7 @@ python -m PyInstaller "build/Nexi Launcher.spec" `
 ```
 
 Скрипт пересобирает папочную сборку, затем упаковывает её в
-`_dist\NexiLauncher-Setup.exe` (копия также кладётся в корень проекта).
+`_dist\NEXILauncher-Setup.exe` (копия также кладётся в корень проекта).
 Установщик — тоже one-file PyInstaller exe: он несёт внутри папку лаунчера, а
 его копия становится `Uninstall.exe` в папке установки. Ставится для текущего
 пользователя, поэтому права администратора не нужны; также поддерживает
@@ -212,7 +212,7 @@ build/Nexi App.spec       spec папочной (onedir) сборки для у�
 build.ps1                 скрипт сборки обоих вариантов
 sign.ps1                  опциональная подпись Authenticode для собранных exe
 installer/installer.py    установщик и деинсталлятор для пользователя (Tk UI, тихий режим)
-build_installer.ps1       собирает оба варианта лаунчера и NexiLauncher-Setup.exe
+build_installer.ps1       собирает оба варианта лаунчера и NEXILauncher-Setup.exe
 ```
 
 Каждый модуль импортирует только нужное; миксины моста объединяются в
@@ -221,7 +221,7 @@ build_installer.ps1       собирает оба варианта лаунче�
 
 ### Локальные данные и приватность
 
-Runtime-файлы живут в `%APPDATA%\NexiLauncher` (не рядом с exe) и исключены из
+Runtime-файлы живут в `%APPDATA%\nexi-launcher` (не рядом с exe) и исключены из
 git:
 
 - `settings.json` — только настройки: игрок, RAM, Java, тема, язык;
@@ -232,7 +232,7 @@ git:
 
 Старые версии хранили настройки, логи, скины и профили в другом месте (рядом с
 exe или в `%APPDATA%\.minecraft\instances`). При первом запуске они
-автоматически переносятся в `%APPDATA%\NexiLauncher`; общие файлы Mojang в
+автоматически переносятся в `%APPDATA%\nexi-launcher`; общие файлы Mojang в
 `.minecraft` не трогаются.
 
 Пароли и токены никогда не пишутся в лог (вызовы с секретами исключены из
@@ -270,7 +270,7 @@ exe или в `%APPDATA%\.minecraft\instances`). При первом запус�
 A lightweight launcher for Minecraft: Java Edition on Windows. The backend is
 Python, the interface is plain HTML/CSS/JS rendered with
 [pywebview](https://pywebview.flowrl.com/) (Edge WebView2), and the release
-build is a single `Nexi-Portable.exe` produced by PyInstaller.
+build is a single `NEXI-Portable.exe` produced by PyInstaller.
 
 > Unofficial project. Not affiliated with Mojang, Microsoft or Modrinth.
 > Playing requires your own Microsoft account with a purchased copy of
@@ -279,14 +279,14 @@ build is a single `Nexi-Portable.exe` produced by PyInstaller.
 
 ### Download
 
-[![Download installer](https://img.shields.io/badge/Download_installer-6ee7b7?style=for-the-badge&logo=windows&logoColor=0a0a0a)](https://github.com/Whyiok/nexi-launcher/releases/latest/download/NexiLauncher-Setup.exe)
-[![Portable version](https://img.shields.io/badge/Portable_version-141414?style=for-the-badge&logo=windows&logoColor=6ee7b7)](https://github.com/Whyiok/nexi-launcher/releases/latest/download/Nexi-Portable.exe)
+[![Download installer](https://img.shields.io/badge/Download_installer-6ee7b7?style=for-the-badge&logo=windows&logoColor=0a0a0a)](https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXILauncher-Setup.exe)
+[![Portable version](https://img.shields.io/badge/Portable_version-141414?style=for-the-badge&logo=windows&logoColor=6ee7b7)](https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXI-Portable.exe)
 [![All releases](https://img.shields.io/badge/All_releases-252525?style=for-the-badge&logo=github&logoColor=ffffff)](https://github.com/Whyiok/nexi-launcher/releases)
 [![Website](https://img.shields.io/badge/Website-6ee7b7?style=for-the-badge&logo=googlechrome&logoColor=0a0a0a)](https://whyiok.github.io/nexi-launcher)
 
-Get `Nexi-Portable.exe` from the Releases page and run it — no Python
-installation is needed. If you prefer an installed copy, download `NexiLauncher-Setup.exe`
-instead: it installs per user into `%LOCALAPPDATA%\Programs\Nexi Launcher`,
+Get `NEXI-Portable.exe` from the Releases page and run it — no Python
+installation is needed. If you prefer an installed copy, download `NEXILauncher-Setup.exe`
+instead: it installs per user into `%LOCALAPPDATA%\Programs\NEXI Launcher`,
 adds Start Menu and (optionally) desktop shortcuts plus an entry in Windows
 Settings → Apps, and never asks for administrator rights. Windows 10/11 x64
 and the Microsoft Edge WebView2 Runtime are required (Windows 11 includes it).
@@ -300,7 +300,7 @@ and the Microsoft Edge WebView2 Runtime are required (Windows 11 includes it).
 ### Features
 
 - **Isolated profiles** (Prism-style): each profile has its own game directory
-  under `%APPDATA%\NexiLauncher\instances\<slug>\minecraft`, while the Mojang
+  under `%APPDATA%\nexi-launcher\instances\<slug>\minecraft`, while the Mojang
   versions, libraries and assets are shared. Nothing is copied or migrated from
   an existing `.minecraft`. Several profiles can run at the same time, each
   with its own Play / Stop / Restart controls.
@@ -409,11 +409,11 @@ python -m PyInstaller "build/Nexi Launcher.spec" `
 
 The script builds two variants of the same launcher:
 
-- `_dist\Nexi-Portable.exe` — one file, no console window, for the portable
+- `_dist\NEXI-Portable.exe` — one file, no console window, for the portable
   download;
-- `_dist\NexiLauncher\NexiLauncher.exe` — a folder build that loads its
+- `_dist\NEXILauncher\NEXILauncher.exe` — a folder build that loads its
   runtime files from `_internal` next to the exe, packaged as
-  `_dist\NexiLauncher.zip` and used by the installer. Installed copies update
+  `_dist\NEXILauncher.zip` and used by the installer. Installed copies update
   from that zip.
 
 If a signing certificate is configured (see `sign.ps1`), both executables are
@@ -425,7 +425,7 @@ signed before packaging.
 .\build_installer.ps1
 ```
 
-This rebuilds the folder build, then packs it into `_dist\NexiLauncher-Setup.exe`
+This rebuilds the folder build, then packs it into `_dist\NEXILauncher-Setup.exe`
 (also copied to the project root). The setup is a one-file PyInstaller
 executable as well: it carries the launcher folder inside, and a copy of itself
 becomes `Uninstall.exe` in the install folder. It installs per user, so no
@@ -476,7 +476,7 @@ build/Nexi App.spec       folder (onedir) spec used by the installer
 build.ps1                 convenience build script for both variants
 sign.ps1                  optional Authenticode signing for built executables
 installer/installer.py    per-user setup and uninstaller (Tk UI, silent mode)
-build_installer.ps1       builds both launcher variants and NexiLauncher-Setup.exe
+build_installer.ps1       builds both launcher variants and NEXILauncher-Setup.exe
 ```
 
 Each module imports only what it needs; the bridge mixins are combined in
@@ -485,7 +485,7 @@ every public method is still exposed to the page exactly as before.
 
 ### Local data and privacy
 
-Runtime files live in `%APPDATA%\NexiLauncher` (not next to the executable) and
+Runtime files live in `%APPDATA%\nexi-launcher` (not next to the executable) and
 are excluded from git:
 
 - `settings.json` — preferences only: player, RAM, Java, theme, language;
@@ -496,7 +496,7 @@ are excluded from git:
 
 Older versions wrote the settings, logs, skins and profiles somewhere else
 (next to the exe, or in `%APPDATA%\.minecraft\instances`). They are moved into
-`%APPDATA%\NexiLauncher` automatically on the first start; the shared Mojang
+`%APPDATA%\nexi-launcher` automatically on the first start; the shared Mojang
 files in `.minecraft` are left untouched.
 
 Passwords and tokens are never written to the log (calls that receive secrets

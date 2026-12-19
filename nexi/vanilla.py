@@ -108,7 +108,7 @@ def _library_downloads(data: dict, with_hash: bool = False):
     return jobs
 
 
-def fetch_missing_libraries(version: dict, meta: Path, log) -> int:
+def fetch_missing_libraries(version: dict, meta: Path, log, cancel=None) -> int:
     """Download the jars a version needs but that are not on disk yet.
 
     Used by Play as a self-repair step: a loader profile can list libraries
@@ -134,8 +134,12 @@ def fetch_missing_libraries(version: dict, meta: Path, log) -> int:
     log(f"Downloading {len(jobs)} missing file(s)…")
     failed = 0
     for url, target, size in jobs:
+        if cancel is not None and cancel.is_set():
+            raise InstallCancelled()
         try:
-            _download_with_retry(url, target, size, None)
+            _download_with_retry(url, target, size, cancel)
+        except InstallCancelled:
+            raise
         except Exception as exc:  # keep going: the caller re-checks the classpath
             failed += 1
             log(f"Could not download {Path(target).name}: {exc}")

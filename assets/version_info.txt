@@ -1,4 +1,4 @@
-# PyInstaller version resource for Nexi Launcher.
+# PyInstaller version resource for NEXI Launcher.
 # Windows shows these fields in the file properties; antivirus engines weight
 # an executable with a filled version block as less suspicious than one without.
 VSVersionInfo(
@@ -17,12 +17,12 @@ VSVersionInfo(
       StringTable(
         '040904B0',
         [StringStruct('CompanyName', 'Whyiok'),
-         StringStruct('FileDescription', 'Nexi Launcher'),
+         StringStruct('FileDescription', 'NEXI Launcher'),
          StringStruct('FileVersion', '1.1.0.0'),
-         StringStruct('InternalName', 'Nexi Launcher'),
+         StringStruct('InternalName', 'NEXI Launcher'),
          StringStruct('LegalCopyright', '© 2026 Whyiok'),
-         StringStruct('OriginalFilename', 'Nexi-Portable.exe'),
-         StringStruct('ProductName', 'Nexi Launcher'),
+         StringStruct('OriginalFilename', 'NEXI-Portable.exe'),
+         StringStruct('ProductName', 'NEXI Launcher'),
          StringStruct('ProductVersion', '1.1.0.0')])
     ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
