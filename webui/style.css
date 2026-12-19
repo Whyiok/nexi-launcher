@@ -1362,7 +1362,7 @@ body.pet-holding * { cursor: grabbing !important; }
   min-height: 0;
   display: flex;
   gap: 16px;
-  padding: 16px var(--content-gutter) 6px;
+  padding: 4px var(--content-gutter) 6px;
 }
 
 /* The profile rail lives next to the screen stack, not inside a screen. */
@@ -8930,7 +8930,7 @@ body.snowfall .festive-snow { display: block; }
 @media (max-width: 1020px) {
   .topbar { gap: 12px; padding: 0 6px 0 22px; }
   .rule { margin: 0 22px; }
-  .content { --content-gutter: 22px; padding: 16px var(--content-gutter) 6px; }
+  .content { --content-gutter: 22px; padding: 4px var(--content-gutter) 6px; }
   .statusbar { padding: 8px 22px 12px 16px; }
   .status-history { left: 16px; width: min(420px, calc(100vw - 38px)); }
   .tab span { display: none; }
