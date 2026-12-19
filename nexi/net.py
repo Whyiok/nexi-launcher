@@ -511,6 +511,8 @@ NETWORK_TARGETS = [
      "maven-metadata.xml"),
     ("fabric-meta", "Fabric meta", "loaders",
      "https://meta.fabricmc.net/v2/versions/loader"),
+    ("quilt-meta", "Quilt meta", "loaders",
+     "https://meta.quiltmc.org/v3/versions/loader"),
     ("forge", "Forge maven", "loaders",
      "https://maven.minecraftforge.net/net/minecraftforge/forge/"
      "maven-metadata.xml"),

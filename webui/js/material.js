@@ -466,6 +466,9 @@ function m3SyncButtonIcon(native, host) {
 }
 
 function m3IsIconOnly(native) {
+  if (native.classList.contains("files-tool")) {
+    return Boolean(native.querySelector("svg, img"));
+  }
   return !(native.textContent || "").trim()
     && Boolean(native.querySelector("svg, img"));
 }

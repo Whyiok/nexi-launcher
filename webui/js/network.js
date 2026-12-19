@@ -336,6 +336,8 @@ function copyNetReport() {
 async function openGameLogs() {
   stopGameLogsTimer();
   clearLogsView(gameLogs);
+  const consoleEl = $(gameLogs.el);
+  if (consoleEl) consoleEl.classList.remove("hidden");
   const result = await call("game_logs_open");
   const sub = $("#game-logs-sub");
   sub.dataset.path = result.path || "";

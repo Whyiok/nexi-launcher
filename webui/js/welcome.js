@@ -7,7 +7,7 @@
  * Settings screen, so the result is indistinguishable from a manual setup.
  * The final step calls complete_onboarding() and never appears again. */
 
-const WELCOME_STEPS = ["language", "legal", "appearance", "game", "packs"];
+const WELCOME_STEPS = ["language", "appearance", "game", "packs"];
 let welcomeStep = 0;
 let welcomeBound = false;
 let welcomeLegalOnly = false;
@@ -30,20 +30,14 @@ function welcomeShown() {
 
 function maybeShowWelcome() {
   if (!S) return;
-  if (S.onboarded === false) {
-    showWelcome(false);
-    return;
-  }
-  // Existing installations still have to accept the terms once; they see only
-  // the legal step instead of the whole setup again.
-  if (S.legal_accepted !== true) showWelcome(true);
+  if (S.onboarded === false) showWelcome(false);
 }
 
 function showWelcome(legalOnly = false) {
   const root = welcomeRoot();
   if (!root) return;
   welcomeLegalOnly = !!legalOnly;
-  welcomeStep = welcomeLegalOnly ? WELCOME_STEPS.indexOf("legal") : 0;
+  welcomeStep = 0;
   root.classList.remove("hidden");
   renderWelcome();
   // The theme/language switches were hidden a moment ago, so their sliding
@@ -107,43 +101,37 @@ function welcomeAnimateCard(update) {
 }
 
 function welcomeNextLabel() {
-  if (welcomeLegalOnly || welcomeStep === WELCOME_STEPS.length - 1) {
-    return "Finish";
-  }
+  if (welcomeLegalOnly) return "Close";
+  if (welcomeStep === WELCOME_STEPS.length - 1) return "Finish";
   return "Continue";
 }
 
 function renderWelcome(animate = false) {
   const card = animate ? $("#welcome .welcome-card") : null;
   const fromHeight = card ? card.getBoundingClientRect().height : 0;
-  const step = WELCOME_STEPS[welcomeStep];
+  const step = welcomeLegalOnly ? "legal" : WELCOME_STEPS[welcomeStep];
   $$("[data-wstep]").forEach((section) => {
     section.classList.toggle("hidden", section.dataset.wstep !== step);
   });
 
   const dots = $("#welcome-dots");
   dots.innerHTML = "";
-  WELCOME_STEPS.forEach((name, index) => {
-    const dot = document.createElement("span");
-    dot.className = "welcome-dot" + (index === welcomeStep ? " on" : "");
-    dots.appendChild(dot);
-  });
+  dots.classList.toggle("hidden", welcomeLegalOnly);
+  if (!welcomeLegalOnly) {
+    WELCOME_STEPS.forEach((name, index) => {
+      const dot = document.createElement("span");
+      dot.className = "welcome-dot" + (index === welcomeStep ? " on" : "");
+      dots.appendChild(dot);
+    });
+  }
 
   const back = $("#btn-welcome-back");
   back.classList.toggle("hidden", welcomeStep === 0 || welcomeLegalOnly);
   const next = $("#btn-welcome-next");
   next.textContent = welcomeNextLabel();
+  next.disabled = false;
   if (step === "legal") renderWelcomeLegal();
-  const accept = $("#welcome-legal-accept");
-  const legalAccepted = S.legal_accepted === true
-    || (step === "legal" && !!accept && accept.checked);
-  next.disabled = step === "legal" && !legalAccepted;
-  // Setup can only be skipped once the terms were accepted (or the legal step
-  // is already behind us).
-  const legalPassed = S.legal_accepted === true
-    || WELCOME_STEPS.indexOf("legal") < welcomeStep;
-  $("#btn-welcome-skip").classList.toggle(
-    "hidden", welcomeLegalOnly || !legalPassed);
+  $("#btn-welcome-skip").classList.toggle("hidden", welcomeLegalOnly);
   renderWelcomeChoices();
 
   if (step === "game") loadWelcomeSetup();
@@ -209,24 +197,20 @@ function welcomeGo(delta) {
 }
 
 async function finishWelcome(skipped) {
-  // The terms must be accepted before the setup can be finished or skipped.
-  // The button is disabled without the checkbox, but a stray click or a
-  // keyboard shortcut must not get around it.
-  if (S.legal_accepted !== true) {
+  // The terms dialog opened from Settings just closes (and records an optional
+  // acceptance); it is no longer part of first-run setup.
+  if (welcomeLegalOnly) {
     const accept = $("#welcome-legal-accept");
-    if (!accept || !accept.checked) {
-      welcomeStep = WELCOME_STEPS.indexOf("legal");
-      welcomeLegalOnly = false;
-      renderWelcome(true);
-      return;
+    if (accept && accept.checked && S.legal_accepted !== true) {
+      try {
+        const result = await call("accept_legal");
+        if (result && result.state) applyState(result.state);
+      } catch (_) {
+        /* The flag will be written next time; do not block on it. */
+      }
     }
-    try {
-      const result = await call("accept_legal");
-      if (result && result.state) applyState(result.state);
-    } catch (_) {
-      /* The flag will be written next time; do not block the app on it. */
-    }
-    S.legal_accepted = true;
+    hideWelcome();
+    return;
   }
   // Only save the game step when it was actually shown and loading worked;
   // skipping from an earlier step must not overwrite anything.
@@ -239,13 +223,11 @@ async function finishWelcome(skipped) {
       /* Onboarding should never be blocked by a failed save. */
     }
   }
-  if (!welcomeLegalOnly) {
-    try {
-      const result = await call("complete_onboarding");
-      if (result && result.state) applyState(result.state);
-    } catch (_) {
-      /* The flag will be written next time; not worth blocking the app. */
-    }
+  try {
+    const result = await call("complete_onboarding");
+    if (result && result.state) applyState(result.state);
+  } catch (_) {
+    /* The flag will be written next time; not worth blocking the app. */
   }
   S.onboarded = true;
   hideWelcome();
@@ -617,21 +599,14 @@ function bindWelcome() {
   $("#btn-welcome-skip").addEventListener("click", () => finishWelcome(true));
   $("#btn-reopen-welcome").addEventListener("click", reopenWelcome);
   $("#btn-open-legal").addEventListener("click", () => {
-    welcomeLegalOnly = true;
     showWelcome(true);
-  });
-  $("#welcome-legal-accept").addEventListener("change", (event) => {
-    if (WELCOME_STEPS[welcomeStep] === "legal") {
-      $("#btn-welcome-next").disabled =
-        !event.target.checked && S.legal_accepted !== true;
-    }
   });
 
   $$("#welcome [data-wlang]").forEach((button) => {
     button.addEventListener("click", async () => {
       await changeLanguage(button.dataset.wlang);
       renderWelcomeChoices();
-      if (WELCOME_STEPS[welcomeStep] === "legal") renderWelcomeLegal();
+      if (welcomeLegalOnly) renderWelcomeLegal();
     });
   });
   $("#welcome-themes").addEventListener("click", async (event) => {

@@ -1,7 +1,7 @@
 {
   "id": "nexi.offline-ely",
   "name": "Offline & Ely.by accounts",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Offline accounts and Ely.by sign-in, launch and skins.",
   "author": "Nexi",
   "api": 1,

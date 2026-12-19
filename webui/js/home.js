@@ -339,13 +339,14 @@ function maybeReloadHome() {
   home.reloadTimer = setTimeout(loadHome, 400);
 }
 
-/* Launch (or stop) one build, optionally straight into one of its worlds. */
-async function homeStart(slug, world = "") {
+/* Launch (or stop) one build, optionally straight into one of its worlds
+   or onto one of its saved servers. */
+async function homeStart(slug, world = "", server = "") {
   const inst = homeProfile(slug);
   if (!inst || playBusy) return;
   home.chosen = slug;
   if (isInstanceRunning(slug)) {
-    if (world) {
+    if (world || server) {
       setStatus("This profile is already running.", true);
       return;
     }
@@ -358,10 +359,16 @@ async function homeStart(slug, world = "") {
   await selectProfileSilently(slug);
   markStarting(slug);
   renderHome();
-  setStatus(world
-    ? `Starting "${inst.name}" in "${world}"…`
-    : `Starting "${inst.name}"…`);
-  const result = await call("play", world);
+  const serverName = server
+    ? ((home.servers || []).find((item) =>
+        item.ip === server && item.profile_slug === slug) || {}).name || server
+    : "";
+  setStatus(server
+    ? `Starting "${inst.name}" on "${serverName}"…`
+    : world
+      ? `Starting "${inst.name}" in "${world}"…`
+      : `Starting "${inst.name}"…`);
+  const result = await call("play", server ? "" : world, server);
   if (!result || !result.ok) {
     clearStarting(slug);
     setStatus((result && result.error) || "Could not start the game.", true);
@@ -385,6 +392,11 @@ function homePlay() {
 function homePlayWorld(slug, world) {
   if (!slug || !world) return;
   return homeStart(slug, world);
+}
+
+function homePlayServer(slug, server) {
+  if (!slug || !server) return;
+  return homeStart(slug, "", server);
 }
 
 /* ------------------------------------------------------------ panorama */

@@ -3,7 +3,7 @@ name = "nexi-native"
 version = "0.1.0"
 edition = "2021"
 description = "CPU-heavy helpers for the Nexi Launcher (world map rendering, checksums)"
-license = "MIT"
+license = "GPL-3.0-or-later"
 
 [lib]
 name = "nexi_native"

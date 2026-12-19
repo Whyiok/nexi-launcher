@@ -80,7 +80,7 @@ def default_optional_dir() -> Path:
     The launcher copies them into the user's plugin folder on first start and
     records them as disabled, so they can be enabled or removed like any other
     plugin. The files stay outside ``builtin_plugins`` because bundled plugins
-    cannot be turned off.
+    are always present and cannot be deleted.
     """
     override = os.environ.get("NEXI_OPTIONAL_PLUGINS_DIR", "").strip()
     if override:
@@ -484,7 +484,7 @@ class PluginManager:
             "id": "", "name": folder.name[:80], "version": "",
             "description": "", "author": "", "homepage": "",
             "api": API_VERSION, "folder": folder.name, "valid": False,
-            "error": "", "official": False, "builtin": False,
+            "error": "", "builtin": False,
             "i18n": {}, "_folder": folder,
             "_python": None, "_ui": None, "_avatar": None,
         }
@@ -509,7 +509,6 @@ class PluginManager:
         entry["version"] = _text(data.get("version"), 40)
         entry["description"] = _text(data.get("description"), 600)
         entry["author"] = _text(data.get("author"), 120)
-        entry["official"] = data.get("official") is True
         entry["homepage"] = _text(data.get("homepage"), 300)
         try:
             api = int(data.get("api", API_VERSION) or API_VERSION)
@@ -572,7 +571,6 @@ class PluginManager:
             "folder": manifest.get("folder") or "",
             "path": str(manifest.get("_folder") or ""),
             "valid": bool(manifest.get("valid")),
-            "official": bool(manifest.get("official")),
             "builtin": bool(manifest.get("builtin")),
             "enabled": False,
             "has_ui": bool(manifest.get("_ui")),
@@ -588,8 +586,7 @@ class PluginManager:
         }
         if ident:
             entry["enabled"] = bool(entry["valid"]) and (
-                bool(manifest.get("builtin"))
-                or ident not in self._disabled_ids())
+                ident not in self._disabled_ids())
             if entry["enabled"]:
                 actions = self._actions.get(ident) or {}
                 entry["actions"] = [
@@ -600,56 +597,17 @@ class PluginManager:
         return entry
 
     # --------------------------------------------------------------- avatars
-    def _avatar_file(self, ident) -> Path | None:
-        """The user-set avatar for a plugin, if there is one."""
-        if not ident:
-            return None
-        try:
-            for path in Path(self.avatars_root).glob(f"{ident}.*"):
-                if path.is_file() and path.suffix.lower() in AVATAR_SUFFIXES:
-                    return path
-        except OSError:
-            return None
-        return None
-
     def _avatar_data_url(self, manifest) -> str:
-        path = self._avatar_file(manifest.get("id") or "")
-        if path is None:
-            path = manifest.get("_avatar")
-        return _image_data_url(path)
+        """Only the image a plugin ships in its own folder is used.
 
-    def set_avatar(self, plugin_id, source_path) -> dict:
-        """Copy an image file and use it as the plugin's avatar."""
-        ident = str(plugin_id or "").strip()
-        if not ID_RE.match(ident) or self.folder_for(ident) is None:
-            return {"ok": False, "error": "That plugin is not installed."}
-        source = Path(source_path)
-        suffix = source.suffix.lower()
-        if suffix not in AVATAR_SUFFIXES:
-            return {"ok": False,
-                    "error": "Choose a PNG, JPG, WEBP, GIF or BMP image."}
-        try:
-            if not source.is_file():
-                return {"ok": False, "error": "That image no longer exists."}
-            if source.stat().st_size > AVATAR_MAX_BYTES:
-                return {"ok": False,
-                        "error": "That image is larger than 4 MB."}
-            self.avatars_root.mkdir(parents=True, exist_ok=True)
-            target = self.avatars_root / f"{ident}{suffix}"
-            source_path = source.resolve()
-            for old in self.avatars_root.glob(f"{ident}.*"):
-                if (not old.is_file()
-                        or old.suffix.lower() not in AVATAR_SUFFIXES
-                        or old.resolve() == source_path):
-                    continue
-                old.unlink(missing_ok=True)
-            if source_path != target.resolve():
-                shutil.copyfile(source, target)
-        except OSError as exc:
-            return {"ok": False, "error": f"Could not set the avatar: {exc}"}
-        return self.payload()
+        The launcher has no avatar picker: the manifest field is the single
+        source, so third-party plugins cannot dress up their tile from user
+        files.
+        """
+        return _image_data_url(manifest.get("_avatar"))
 
     def _remove_avatar_files(self, ident):
+        """Drop avatar images older launcher versions copied to the data dir."""
         try:
             for old in self.avatars_root.glob(f"{ident}.*"):
                 if old.is_file() and old.suffix.lower() in AVATAR_SUFFIXES:
@@ -657,14 +615,6 @@ class PluginManager:
         except OSError as exc:
             log.warning("plugins: could not remove the avatar of %s: %s",
                         ident, exc)
-
-    def clear_avatar(self, plugin_id) -> dict:
-        """Remove a plugin's avatar so it falls back to its own image."""
-        ident = str(plugin_id or "").strip()
-        if not ID_RE.match(ident):
-            return {"ok": False, "error": "That plugin is not installed."}
-        self._remove_avatar_files(ident)
-        return self.payload()
 
     def payload(self) -> dict:
         with self._lock:
@@ -722,9 +672,7 @@ class PluginManager:
                 self.discover()
             disabled = self._disabled_ids()
             for ident, manifest in self._manifests.items():
-                if not manifest["valid"]:
-                    continue
-                if ident in disabled and not manifest.get("builtin"):
+                if not manifest["valid"] or ident in disabled:
                     continue
                 self._load_one(ident, manifest)
 
@@ -809,16 +757,6 @@ class PluginManager:
             if manifest is None:
                 return {"ok": False, "error": "That plugin is not installed.",
                         "plugins": self.payload()["plugins"]}
-            if manifest.get("builtin"):
-                # Bundled plugins are part of the launcher: there is no state
-                # in which they are off, so a disable request is refused.
-                if not enabled:
-                    return {"ok": False,
-                            "error": "Built-in plugins cannot be switched off.",
-                            "plugins": self.payload()["plugins"]}
-                data = self.payload()
-                data["ok"] = True
-                return data
             if enabled and not manifest["valid"]:
                 return {"ok": False, "error": manifest["error"]
                         or "This plugin cannot be enabled.",
@@ -901,7 +839,7 @@ class PluginManager:
                         if item.get("secret_fields"):
                             secret_store.register_account_secrets(
                                 item.get("id"), item.get("secret_fields"))
-                    if builtin or key not in self._disabled_ids():
+                    if key not in self._disabled_ids():
                         self._load_one(key, refreshed)
             data = self.payload()
             data["ok"] = True
@@ -980,11 +918,8 @@ class PluginManager:
         return None
 
     def _is_off(self, ident) -> bool:
-        """True when a plugin is disabled; bundled plugins are never off."""
-        if ident not in self._disabled_ids():
-            return False
-        manifest = self._manifests.get(ident)
-        return not (manifest and manifest.get("builtin"))
+        """True when a plugin is switched off, bundled ones included."""
+        return ident in self._disabled_ids()
 
     def call(self, plugin_id, action, payload=None) -> dict:
         ident = str(plugin_id or "").strip()

@@ -158,6 +158,14 @@ def _official_hit(item):
         "icon_url": str(logo.get("thumbnailUrl")
                         or logo.get("url") or ""),
         "source": "curseforge",
+        "categories": [str(cat.get("name") or "")
+                       for cat in item.get("categories") or []
+                       if isinstance(cat, dict) and cat.get("name")],
+        "versions": [str(v) for v in item.get("gameVersions") or [] if v],
+        "updated": item.get("dateModified") or "",
+        "published": item.get("dateReleased") or "",
+        "license": str((item.get("license") or {}).get("name") or "")
+                   if isinstance(item.get("license"), dict) else "",
     }
 
 
@@ -372,6 +380,7 @@ def _keyless_hit(project):
     slug = ""
     if page:
         slug = page.rstrip("/").split("/")[-1]
+    download = project.get("download") if isinstance(project.get("download"), dict) else {}
     return {
         "project_id": str(project.get("id") or ""),
         "slug": slug,
@@ -381,6 +390,11 @@ def _keyless_hit(project):
         "description": str(project.get("summary") or ""),
         "icon_url": str(project.get("thumbnail") or ""),
         "source": "curseforge",
+        "categories": [],
+        "versions": [str(v) for v in download.get("versions") or [] if v],
+        "updated": str(download.get("uploaded_at") or ""),
+        "published": "",
+        "license": "",
     }
 
 
@@ -502,6 +516,12 @@ def resolve_manifest_file(project_id, file_id):
         return None
     return {"url": cdn_url(download["id"], name), "filename": name,
             "filesize": int(download.get("filesize") or 0)}
+
+
+def curseforge_project(project_id: str, timeout: float = 30):
+    """Official project record. Raises CurseForgeError without an API key."""
+    payload = _api_get(f"/mods/{project_id}", timeout=timeout)
+    return payload.get("data") or {}
 
 
 def curseforge_icon(project_id):

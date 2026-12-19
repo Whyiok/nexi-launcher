@@ -1,18 +1,15 @@
 "use strict";
 
-/* The launcher companion: Axi or a picture the user added in Settings.
-   It sits at the left edge of the top bar or at the bottom of the main menu
-   panel. It breathes while idle; grab it and it switches to its emoting face,
-   sways in your hand and trails the cursor. Near a perch it latches onto the
-   surface, and dropping it there seats it on that spot. The character is
-   picked in Settings and stored in settings.json. */
+/* The launcher companion: Axi. It sits at the left edge of the top bar or at
+   the bottom of the main menu panel. It breathes while idle; grab it and it
+   switches to its emoting face, sways in your hand and trails the cursor.
+   Near a perch it latches onto the surface, and dropping it there seats it on
+   that spot. Settings has a switch that hides the companion entirely; the
+   chosen perch is kept for when it comes back. */
 
 const PETS = {
   axi: { idle: "axi.png", emote: "axi_emote.png", label: "Axi" },
 };
-/* Pictures added from Settings. The backend keeps the files and echoes them
-   back in state as {id, name, url}. */
-let customPets = [];
 const AXI_DRAG_THRESHOLD = 5;
 const PET_SPOT_KEY = "nexi.petSpot";
 const PET_SPOTS = ["top", "home", "main"];
@@ -32,43 +29,54 @@ const PET_WALK_STEP_MIN = 2000;
 const PET_WALK_STEP_MAX = 3000;
 
 let petKind = "axi";
+/* The Settings switch hides the companion; the perch below is not touched, so
+   switching it back on returns Axi to the same place. */
+let petEnabled = true;
 /* Where the companion lives: the top bar or the bottom of the main menu
    panel. Dragging it onto one of those spots switches and remembers it. */
 let petSpot = "top";
 
 function petKnown(kind) {
-  return !!PETS[kind] || customPets.some((pet) => pet.id === kind);
+  return !!PETS[kind];
 }
 
 function petArt(kind) {
-  return PETS[kind] || customPets.find((pet) => pet.id === kind) || PETS.axi;
+  return PETS[kind] || PETS.axi;
 }
 
 function petFace(kind, face) {
   const art = petArt(kind);
-  if (art.url) return art.url;
   return face === "emote" && art.emote ? art.emote : art.idle;
 }
 
-/* Called from applyState() whenever the backend echoes the saved choices. */
-function applyCustomPets(list) {
-  customPets = Array.isArray(list)
-    ? list.filter((pet) => pet && pet.id && pet.url)
-    : [];
-  if (typeof renderPetOptions === "function") renderPetOptions();
-}
-
 function applyPet(kind) {
+  const off = !kind || kind === "none";
+  petEnabled = !off;
+  document.body.classList.toggle("pet-off", off);
+  if (off) {
+    petStopWalking(true);
+    clearTimeout(axi.emoteTimer);
+    if (axi.el) {
+      axi.el.classList.remove("hop");
+      axiSetFace(petFace(petKind, "idle"));
+    }
+    return;
+  }
   const next = petKnown(kind) ? kind : "axi";
   const art = petArt(next);
   if (axi.el) {
-    const label = art.label || art.name || "Companion";
+    const label = art.label || "Companion";
     axi.el.title = label;
     axi.el.setAttribute("aria-label", label);
   }
-  if (next === petKind) return;
+  if (next === petKind) {
+    if (axi.el && !axi.holding && !axi.returning) {
+      axiSetFace(petFace(petKind, "idle"));
+    }
+    return;
+  }
   petKind = next;
-  if (!axi.holding && !axi.returning) {
+  if (axi.el && !axi.holding && !axi.returning) {
     clearTimeout(axi.emoteTimer);
     axi.el.classList.remove("hop");
     axiSetFace(petFace(petKind, "idle"));
@@ -478,7 +486,7 @@ function petStopWalking(reset) {
 }
 
 function petScheduleWalk(delay) {
-  if (!axi.el || axi.holding || axi.returning) return;
+  if (!petEnabled || !axi.el || axi.holding || axi.returning) return;
   petClearWalk();
   const wait = delay == null
     ? PET_WALK_IDLE_MIN

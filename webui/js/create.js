@@ -64,6 +64,7 @@ function closeCreateModal(restoreFocus = true) {
   const modal = $("#screen-create");
   if (!modal || modal.hidden) return;
   modal.hidden = true;
+  $$("#screen-create .vsel-create").forEach(clearCreateMenu);
   if (typeof closeVsel === "function") {
     $$("#screen-create .vsel.open").forEach(closeVsel);
   }
@@ -82,11 +83,47 @@ function closeCreateModal(restoreFocus = true) {
 /* Custom dropdowns for the Minecraft version and the loader build. They share
    the .vsel look used by the native selects, but keep their own searchable
    list instead of a <select>. */
+/* The create dialog never scrolls, so its dropdowns are placed as fixed
+   popovers anchored to their trigger (see the .vsel-create rules in the CSS).
+   The list floats over the card instead of pushing the dialog taller. */
+function placeCreateMenu(wrap) {
+  const menu = wrap.querySelector(".vsel-menu");
+  const button = wrap.querySelector(".vsel-btn");
+  if (!menu || !button) return;
+  const rect = button.getBoundingClientRect();
+  // Space the list can use without leaving the window.
+  const edge = 12;
+  const gap = 6;
+  const natural = menu.offsetHeight;
+  const below = window.innerHeight - rect.bottom - gap - edge;
+  const above = rect.top - gap - edge;
+  const up = below < Math.min(natural, 200) && above > below;
+  const room = Math.max(140, Math.min(natural, up ? above : below));
+  menu.style.position = "fixed";
+  menu.style.left = Math.round(rect.left) + "px";
+  menu.style.width = Math.round(rect.width) + "px";
+  menu.style.maxHeight = Math.round(room) + "px";
+  menu.style.top = up
+    ? Math.round(rect.top - gap - room) + "px"
+    : Math.round(rect.bottom + gap) + "px";
+  menu.style.bottom = "auto";
+}
+
+function clearCreateMenu(wrap) {
+  const menu = wrap.querySelector(".vsel-menu");
+  if (!menu) return;
+  for (const prop of ["position", "left", "top", "right", "bottom",
+                      "width", "maxHeight"]) {
+    menu.style[prop] = "";
+  }
+}
+
 function closeCreateDropdown(id) {
   const wrap = $("#" + id);
   if (!wrap || !wrap.classList.contains("open")) return;
   const inside = wrap.contains(document.activeElement);
   wrap.classList.remove("open", "up");
+  clearCreateMenu(wrap);
   const button = wrap.querySelector(".vsel-btn");
   if (button) {
     button.setAttribute("aria-expanded", "false");
@@ -99,6 +136,7 @@ function closeCreateDropdown(id) {
 function closeCreateDropdowns() {
   $$("#screen-create .vsel-create.open").forEach((wrap) => {
     wrap.classList.remove("open", "up");
+    clearCreateMenu(wrap);
     const button = wrap.querySelector(".vsel-btn");
     if (button) button.setAttribute("aria-expanded", "false");
   });
@@ -114,10 +152,8 @@ function toggleCreateDropdown(id) {
   if (wasOpen) return;
   wrap.classList.add("open");
   if (button) button.setAttribute("aria-expanded", "true");
-  // Flip upwards when the menu would otherwise fall off the window.
-  const rect = wrap.getBoundingClientRect();
-  const below = window.innerHeight - rect.bottom;
-  if (below < 280 && rect.top > below) wrap.classList.add("up");
+  // The dialog has no inner scrolling: the list floats over the card.
+  placeCreateMenu(wrap);
   const selected = wrap.querySelector(".vsel-options .row.selected");
   if (selected) selected.scrollIntoView({ block: "nearest" });
   // Drop focus into the list for keyboard users, unless the menu has its own
@@ -187,6 +223,12 @@ function initCreateModal() {
   document.addEventListener("pointerdown", (event) => {
     if (modal.hidden) return;
     if (event.target.closest("#version-select, #build-select")) return;
+    closeCreateDropdowns();
+  });
+  // The lists are placed against the window, so a resize closes them rather
+  // than leaving them pinned to a stale position.
+  window.addEventListener("resize", () => {
+    if (modal.hidden) return;
     closeCreateDropdowns();
   });
 

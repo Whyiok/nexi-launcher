@@ -10,11 +10,26 @@ _EDGE_CODES = {
 _WM_NCLBUTTONDOWN = 0x00A1
 _MAXIMIZED = 2
 
+# The Tauri shell installs its own window object here (see nexi/tauri). When
+# it is None the controls drive the pywebview window as before.
+_window_provider = None
+
+
+def set_window_provider(provider):
+    """Register the callable that returns the active window object."""
+    global _window_provider
+    _window_provider = provider
+
 
 class WindowApi:
     @staticmethod
     def _app_window():
-        """The pywebview window, or None while the bridge is starting."""
+        """The active window, or None while the bridge is starting."""
+        if _window_provider is not None:
+            try:
+                return _window_provider()
+            except Exception:
+                return None
         try:
             import webview
         except Exception:
@@ -31,6 +46,16 @@ class WindowApi:
 
     @staticmethod
     def _is_maximized(window):
+        # The Tauri window knows its state itself; pywebview exposes it
+        # through the WinForms form (and its own resize/restore methods must
+        # not be mistaken for the Tauri helpers below).
+        if getattr(window, "is_tauri", False):
+            probe = getattr(window, "is_maximized", None)
+            if callable(probe):
+                try:
+                    return bool(probe())
+                except Exception:
+                    return False
         native = getattr(window, "native", None)
         try:
             return bool(native is not None
@@ -92,6 +117,13 @@ class WindowApi:
         window = self._app_window()
         if window is None:
             return {"ok": False}
+        if getattr(window, "is_tauri", False):
+            activate = getattr(window, "activate", None)
+            if callable(activate):
+                try:
+                    return {"ok": bool(activate())}
+                except Exception:
+                    return {"ok": False}
         try:
             window.restore()
         except Exception:
@@ -118,16 +150,23 @@ class WindowApi:
         if window is None:
             return {"ok": False}
         # Closing the form raises pywebview's closing event, so on_close()
-        # still saves the settings.
+        # still saves the settings. TauriWindow.destroy() calls the same hook.
         window.destroy()
         return {"ok": True}
 
     def window_resize(self, edge):
         """Start a native resize from one of the frameless window's edges."""
         edge = str(edge or "")
+        window = self._app_window()
+        if getattr(window, "is_tauri", False):
+            custom = getattr(window, "resize", None)
+            if callable(custom):
+                try:
+                    return {"ok": bool(custom(edge))}
+                except Exception:
+                    return {"ok": False}
         if os.name != "nt" or edge not in _EDGE_CODES:
             return {"ok": False}
-        window = self._app_window()
         native = getattr(window, "native", None) if window is not None else None
         handle = getattr(native, "Handle", None) if native is not None else None
         if handle is None:
@@ -139,6 +178,6 @@ class WindowApi:
             # mouse button is released.
             user32.SendMessageW(ctypes.c_void_p(int(handle)),
                                 _WM_NCLBUTTONDOWN, _EDGE_CODES[edge], 0)
-        except Exception:
+        except (AttributeError, OSError):
             return {"ok": False}
         return {"ok": True}

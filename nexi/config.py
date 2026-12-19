@@ -63,9 +63,6 @@ BACKGROUNDS_DIR = DATA_DIR / "backgrounds"
 BANNERS_DIR = DATA_DIR / "banners"
 
 
-PETS_DIR = DATA_DIR / "pets"
-
-
 INSTANCES_DIR = DATA_DIR / "instances"
 
 
@@ -181,10 +178,12 @@ USER_AGENT = "NexiLauncher/1.1 (local launcher, no account)"
 LOADERS = ("any", "fabric", "forge", "neoforge", "quilt")
 
 
-LOADER_LABELS = {"fabric": "Fabric", "forge": "Forge", "neoforge": "NeoForge"}
+LOADER_LABELS = {"fabric": "Fabric", "quilt": "Quilt", "forge": "Forge",
+                 "neoforge": "NeoForge"}
 
 
-UI_LOADER_KEYS = {"Fabric": "fabric", "Forge": "forge", "NeoForge": "neoforge"}
+UI_LOADER_KEYS = {"Fabric": "fabric", "Quilt": "quilt", "Forge": "forge",
+                  "NeoForge": "neoforge"}
 
 
 MAX_LOG_BACKLOG = 200_000

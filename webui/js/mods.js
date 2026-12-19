@@ -6,6 +6,26 @@ function browserSourceLabel() {
   return SOURCE_LABELS[mods.source] || "Modrinth";
 }
 
+const KIND_ICONS = {
+  mod: "i-mods",
+  resourcepack: "i-layers",
+  shader: "i-spark",
+  datapack: "i-file",
+  modpack: "i-archive",
+};
+
+const LOADER_LOGOS = {
+  fabric: "loader-fabric.png",
+  quilt: "loader-quilt.svg",
+  forge: "loader-forge.svg",
+  neoforge: "loader-neoforge.png",
+};
+
+const SOURCE_ICONS = {
+  modrinth: "i-modrinth",
+  curseforge: "i-curseforge",
+};
+
 /* The top notice says what happened; the item name is the second line. */
 const CONTENT_NOTICE_TITLES = {
   mod: { installed: "Mod installed", removed: "Mod removed" },
@@ -99,8 +119,7 @@ function syncKindUi() {
     modButton.disabled = false;
     modButton.title = "";
   }
-  $("#mods-seg").classList.toggle("hidden",
-    !["mod", "modpack"].includes(mods.kind));
+  syncLoaderFilter();
   $("#btn-open-mods-folder").classList.toggle("hidden",
     mods.kind === "modpack");
   $("#btn-open-folder-label").textContent = mods.kind === "resourcepack"
@@ -116,6 +135,7 @@ function resetBrowser() {
   // The browser state is being replaced, so any search still in flight no
   // longer owns the busy flag — otherwise its stale response would leave
   // Search and Install disabled forever after a profile/tab switch.
+  resetRowStatusState();
   mods.busy = false;
   mods.searchActive = false;
   mods.pendingSearch = null;
@@ -183,10 +203,12 @@ function restoreBrowserState(saved) {
   mods.total = Number(saved.total) || mods.hits.length;
   mods.query = saved.query || "";
   $("#mods-query").value = saved.query || "";
+  resetRowStatusState();
   renderHits();
   showModInfo(mods.hits[mods.selected] || null);
   if (mods.selected >= 0) refreshModStatus();
   else syncMods();
+  refreshRowStatuses();
 }
 
 function initMods(forceKind) {
@@ -237,7 +259,7 @@ function initMods(forceKind) {
   fillModsVersionFilter();
   setSeg("#kind-seg", mods.kind);
   setSeg("#source-seg", mods.source);
-  setSeg("#mods-seg", mods.loader);
+  syncLoaderFilter();
   syncKindUi();
   updateScreenHeads();
   syncMods();
@@ -245,6 +267,7 @@ function initMods(forceKind) {
 
 function setBrowserSource(source) {
   if (!SOURCE_LABELS[source] || mods.source === source) return;
+  resetRowStatusState();
   mods.viewSeq += 1;
   mods.searchSeq += 1;
   mods.busy = false;
@@ -282,6 +305,34 @@ function defaultModsLoader() {
 
 function defaultModsGame() {
   return S.instance ? String(S.instance.base || "") : "";
+}
+
+/* The loader picker is a dropdown now. It is hidden for content kinds that
+   do not depend on a mod loader, and its value always mirrors mods.loader. */
+function syncLoaderFilter() {
+  const select = $("#mods-loader");
+  if (select && select.value !== mods.loader) select.value = mods.loader;
+  const field = $("#mods-loader-field");
+  if (field) {
+    field.classList.toggle("hidden",
+      !["mod", "modpack"].includes(mods.kind));
+  }
+}
+
+function setBrowserLoader(loader) {
+  if (!MOD_LOADERS.includes(loader) || mods.loader === loader) return;
+  resetRowStatusState();
+  mods.viewSeq += 1;
+  mods.searchSeq += 1;
+  mods.busy = false;
+  mods.searchActive = false;
+  mods.pendingSearch = null;
+  mods.loadingMore = false;
+  mods.loader = loader;
+  syncLoaderFilter();
+  updateScreenHeads();
+  mods.searchedKey = "";
+  searchMods();
 }
 
 function fillModsVersionFilter() {
@@ -434,17 +485,21 @@ async function searchMods(more = false, keepChecked = false) {
   const hits = result.hits || [];
   mods.total = Number(result.total) || (mods.offset + hits.length);
   mods.offset += hits.length;
-  mods.hits = more ? mods.hits.concat(hits) : hits;
   if (!more) {
+    resetRowStatusState();
+    mods.hits = hits;
     if (mods.hits.length) {
       mods.selected = 0;
     } else {
       mods.selected = -1;
       showModInfo(null);
     }
+  } else {
+    mods.hits = mods.hits.concat(hits);
   }
   renderHits();
   applyHitSelection();
+  refreshRowStatuses();
   const meta = CONTENT_KINDS[mods.kind] || CONTENT_KINDS.mod;
   if (!mods.hits.length) {
     screenStatus("mods", "Nothing found — try another name"
@@ -487,6 +542,308 @@ function syncBatch() {
   button.disabled = !!mods.busy || mods.installing.has(context.operationKey);
 }
 
+/* ------------------------------------------------ actions on content cards */
+
+let rowStatusToken = 0;
+
+function resetRowStatusState() {
+  rowStatusToken += 1;
+  mods.rowStatus = new Map();
+  mods.rowUpdates = null;
+  mods.rowUpdatesKey = "";
+}
+
+function rowUpdatesKey(context) {
+  const loader = S.instance ? S.instance.loader || "any" : "any";
+  return `${context.instanceSlug}|${loader}`;
+}
+
+function rowStatusFor(hit) {
+  return mods.rowStatus.get(String(hit.project_id || "")) || null;
+}
+
+async function fetchContentStatus(context, hit) {
+  const result = await call("content_status", context.kind, hit.project_id,
+    context.loader, hit.slug || "", context.instanceSlug);
+  return {
+    installed: !!(result && result.installed),
+    filename: (result && result.filename) || "",
+    versionId: (result && result.version_id) || "",
+    versionNumber: (result && result.version_number) || "",
+  };
+}
+
+async function fetchModUpdates(context) {
+  if (context.kind !== "mod" || !context.instanceSlug) return new Map();
+  try {
+    const loader = S.instance ? S.instance.loader || "any" : "any";
+    const result = await call("mods_check_updates", loader,
+      context.instanceSlug);
+    if (!result || !result.ok) return new Map();
+    const map = new Map();
+    for (const row of result.mods || []) {
+      if (row && row.project_id) map.set(String(row.project_id), row);
+    }
+    return map;
+  } catch (error) {
+    return new Map();
+  }
+}
+
+/* Ask the backend which visible cards are already installed (and, for mods,
+   whether a newer compatible version exists) so each card can show its own
+   Install / Uninstall / Update action. */
+async function refreshRowStatuses(force = false) {
+  if (mods.kind === "modpack" || !S.instance) {
+    updateRowActions();
+    return;
+  }
+  const context = captureInstallContext();
+  const token = ++rowStatusToken;
+  if (force) {
+    mods.rowUpdates = null;
+    mods.rowUpdatesKey = "";
+  }
+  const missing = mods.hits.filter((hit) =>
+    hit.project_id && !mods.rowStatus.has(String(hit.project_id)));
+  const updatesKey = rowUpdatesKey(context);
+  const wantUpdates = context.kind === "mod"
+    && mods.rowUpdatesKey !== updatesKey;
+  // Update checks hit the catalogue and can take seconds on a cold cache.
+  // They must never hold back the local Install / Uninstall state: paint the
+  // cards as soon as the fast status calls return and add Update when ready.
+  if (wantUpdates) {
+    mods.rowUpdatesKey = updatesKey;
+    mods.rowUpdates = null;
+    fetchRowUpdates(context, token, updatesKey);
+  }
+  if (!missing.length) {
+    updateRowActions();
+    return;
+  }
+  const statuses = await Promise.all(missing.map(async (hit) => {
+    try {
+      return await fetchContentStatus(context, hit);
+    } catch (error) {
+      return null;
+    }
+  }));
+  if (token !== rowStatusToken || !installContextIsCurrent(context)) return;
+  missing.forEach((hit, index) => {
+    if (statuses[index]) {
+      mods.rowStatus.set(String(hit.project_id), statuses[index]);
+    }
+  });
+  updateRowActions();
+}
+
+async function fetchRowUpdates(context, token, key) {
+  const updates = await fetchModUpdates(context);
+  if (token !== rowStatusToken || !installContextIsCurrent(context)) return;
+  if (mods.rowUpdatesKey !== key) return;
+  mods.rowUpdates = updates || new Map();
+  updateRowActions();
+}
+
+function updateRowActions() {
+  const rows = $$("#mod-list .mod-row");
+  rows.forEach((row, index) => {
+    const hit = mods.hits[index];
+    if (hit) paintRowActions(row, hit);
+  });
+  syncFullPageActions();
+}
+
+function rowActionButton(label, cls, iconId, onClick) {
+  const button = elem("button", `btn sm mod-card-btn ${cls}`);
+  button.type = "button";
+  if (iconId) button.appendChild(iconNode(iconId));
+  button.appendChild(elem("span", "", label));
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (button.disabled) return;
+    onClick();
+  });
+  button.addEventListener("dblclick", (event) => event.stopPropagation());
+  return button;
+}
+
+function paintRowActions(row, hit) {
+  const holder = row.querySelector(".mod-row-actions");
+  if (!holder) return;
+  const context = captureInstallContext();
+  const busy = mods.busy || mods.installing.has(context.operationKey);
+  const status = rowStatusFor(hit);
+  const update = mods.rowUpdates
+    ? mods.rowUpdates.get(String(hit.project_id)) : null;
+  const canUpdate = Boolean(update && update.update_available);
+  const meta = CONTENT_KINDS[mods.kind] || CONTENT_KINDS.mod;
+  let mode = "";
+  if (mods.kind === "modpack") {
+    mode = "install";
+  } else if (status) {
+    mode = status.installed
+      ? (canUpdate ? "update-uninstall" : "uninstall") : "install";
+  }
+  const signature = `${mode}|${busy ? 1 : 0}|${mods.kind}`;
+  if (holder.dataset.signature === signature) return;
+  holder.dataset.signature = signature;
+  holder.replaceChildren();
+  if (!mode) return;
+  if (mode === "install") {
+    const button = rowActionButton(meta.install || "Install", "primary",
+      "i-plus", () => installRowHit(hit));
+    button.disabled = busy;
+    const reason = mods.kind !== "modpack" && !S.instance
+      ? "Select a profile before installing."
+      : (mods.kind === "mod" && !modsAllowed()
+        ? "This profile is vanilla — install Fabric, Forge or NeoForge to use mods."
+        : "");
+    gateControl(button, reason);
+    holder.appendChild(button);
+    return;
+  }
+  if (canUpdate) {
+    const button = rowActionButton("Update", "primary", "i-refresh",
+      () => updateRowHit(hit, status));
+    button.disabled = busy;
+    button.title = update && update.latest_version
+      ? `Update to ${update.latest_version}` : "Update this item";
+    holder.appendChild(button);
+  }
+  const remove = rowActionButton("Uninstall", "ghost", "i-trash",
+    () => uninstallRowHit(hit, status));
+  remove.disabled = busy;
+  holder.appendChild(remove);
+}
+
+/* After a card action: refresh that card's state and the update badges. */
+async function afterRowAction(hit, context) {
+  mods.rowStatus.delete(String(hit.project_id));
+  if (mods.selected >= 0 && mods.hits[mods.selected] === hit) {
+    await refreshModStatus();
+  }
+  if (!installContextIsCurrent(context)) return;
+  await refreshRowStatuses(true);
+}
+
+async function installRowHit(hit) {
+  const context = captureInstallContext();
+  if (mods.busy || mods.installing.has(context.operationKey)) return;
+  if (context.kind === "modpack") {
+    const index = mods.hits.indexOf(hit);
+    if (index >= 0) {
+      mods.selected = index;
+      applyHitSelection();
+    }
+    await installMod();
+    return;
+  }
+  if (!context.instanceSlug) {
+    setStatus("Select a profile before installing.", true);
+    return;
+  }
+  if (context.kind === "mod" && !modsAllowed()) {
+    setStatus("This profile is vanilla — install Fabric, Forge or NeoForge "
+      + "to use mods.", true);
+    return;
+  }
+  setInstallBusy(context, true);
+  if (installContextIsCurrent(context)) {
+    screenStatus("mods", `Preparing ${hit.title}…`);
+    updateRowActions();
+  }
+  let result;
+  try {
+    result = await installContent(context, hit);
+  } finally {
+    setInstallBusy(context, false);
+    if (installContextIsCurrent(context)) updateRowActions();
+  }
+  if (result.ok) {
+    showNotice(hit.title, {
+      title: contentNoticeTitle(context.kind, "installed"),
+    });
+    if (!installContextIsCurrent(context)) return;
+    screenStatus("mods", result.message || "Done.");
+    await afterRowAction(hit, context);
+    if (installContextIsCurrent(context)) await loadProfileContents(true, true);
+    return;
+  }
+  if (installContextIsCurrent(context)) {
+    screenStatus("mods", result.message || result.error || "Done.", true);
+  }
+}
+
+async function updateRowHit(hit, status) {
+  const context = captureInstallContext();
+  if (!context.instanceSlug || mods.busy
+      || mods.installing.has(context.operationKey)) return;
+  setInstallBusy(context, true);
+  if (installContextIsCurrent(context)) {
+    screenStatus("mods", `Updating ${hit.title}…`);
+    updateRowActions();
+  }
+  let result;
+  try {
+    result = await call("content_update", context.kind, hit.project_id,
+      context.loader, hit.slug || "", context.game,
+      hit.source || context.source, context.instanceSlug);
+  } finally {
+    setInstallBusy(context, false);
+    if (installContextIsCurrent(context)) updateRowActions();
+  }
+  if (result.ok) {
+    showNotice(hit.title, {
+      title: result.unchanged ? "Up to date" : "Mod updated",
+    });
+    if (!installContextIsCurrent(context)) return;
+    screenStatus("mods", result.message || "Done.");
+    await afterRowAction(hit, context);
+    if (installContextIsCurrent(context)) await loadProfileContents(true, true);
+    return;
+  }
+  if (installContextIsCurrent(context)) {
+    screenStatus("mods", result.message || result.error || "Done.", true);
+  }
+}
+
+async function uninstallRowHit(hit, status) {
+  const context = captureInstallContext();
+  if (!context.instanceSlug || mods.busy
+      || mods.installing.has(context.operationKey)) return;
+  const filename = status ? status.filename : "";
+  setInstallBusy(context, true);
+  if (installContextIsCurrent(context)) {
+    screenStatus("mods", `Removing ${hit.title}…`);
+    updateRowActions();
+  }
+  let result;
+  try {
+    result = await call("content_uninstall", context.kind, hit.project_id,
+      filename, context.instanceSlug);
+  } finally {
+    setInstallBusy(context, false);
+    if (installContextIsCurrent(context)) updateRowActions();
+  }
+  if (result.ok) {
+    showNotice(hit.title, {
+      title: contentNoticeTitle(context.kind, "removed"),
+    });
+    if (!installContextIsCurrent(context)) return;
+    screenStatus("mods", result.message || "Done.");
+    await afterRowAction(hit, context);
+    if (detail.slug !== context.instanceSlug
+        || !dropProfileContent(context.kind, filename)) {
+      if (installContextIsCurrent(context)) await loadProfileContents(true, true);
+    }
+    return;
+  }
+  if (installContextIsCurrent(context)) {
+    screenStatus("mods", result.message || result.error || "Done.", true);
+  }
+}
+
 function renderHits() {
   const list = $("#mod-list");
   const meta = CONTENT_KINDS[mods.kind] || CONTENT_KINDS.mod;
@@ -502,11 +859,16 @@ function renderHits() {
     row.tabIndex = 0;
     const batchable = mods.kind !== "modpack";
     if (index === mods.selected) row.classList.add("selected");
+    // The batch checkbox floats over the project icon and only shows up when
+    // the icon is hovered (or the item is already ticked), so the card keeps
+    // Modrinth's clean shape.
+    const iconWrap = elem("div", "mod-row-icon");
     if (batchable) {
       const box = elem("input", "mod-check");
       box.type = "checkbox";
       box.checked = mods.checked.has(hit.project_id);
       box.title = "Add to the batch (or double-click the row)";
+      box.setAttribute("aria-label", `Select ${hit.title} for the batch`);
       if (box.checked) row.classList.add("checked");
       box.addEventListener("click", (event) => event.stopPropagation());
       box.addEventListener("dblclick", (event) => event.stopPropagation());
@@ -521,12 +883,51 @@ function renderHits() {
         row.classList.toggle("checked", box.checked);
         syncMods();
       });
-      row.appendChild(box);
+      iconWrap.appendChild(box);
     }
-    row.appendChild(avatarNode(hit.icon_url || "", hit.title));
-    row.appendChild(elem("span", "row-title", hit.title));
-    row.appendChild(elem("span", "row-side",
+    iconWrap.appendChild(avatarNode(hit.icon_url || "", hit.title));
+    row.appendChild(iconWrap);
+    const info = elem("div", "mod-row-info");
+    const head = elem("div", "mod-row-head");
+    head.appendChild(elem("span", "mod-row-title", hit.title));
+    if (hit.author) {
+      head.appendChild(elem("span", "mod-row-author", `by ${hit.author}`));
+    }
+    info.appendChild(head);
+    if (hit.description) {
+      info.appendChild(elem("span", "mod-row-desc", hit.description));
+    }
+    const chips = elem("div", "mod-row-chips");
+    const sourceChip = elem("span", `mod-chip mod-chip-source mod-chip-${mods.source}`);
+    sourceChip.appendChild(iconNode(SOURCE_ICONS[mods.source] || "i-world"));
+    sourceChip.appendChild(elem("span", "", browserSourceLabel()));
+    chips.appendChild(sourceChip);
+    const kindChip = elem("span", "mod-chip");
+    kindChip.appendChild(iconNode(KIND_ICONS[mods.kind] || "i-mods"));
+    kindChip.appendChild(elem("span", "", meta.unit));
+    chips.appendChild(kindChip);
+    if (mods.kind === "mod" && mods.loader !== "any"
+        && LOADER_LOGOS[mods.loader]) {
+      const chip = elem("span", "mod-chip");
+      const logo = document.createElement("img");
+      logo.src = LOADER_LOGOS[mods.loader];
+      logo.alt = "";
+      chip.appendChild(logo);
+      chip.appendChild(elem("span", "",
+        LOADER_LABELS[mods.loader] || mods.loader));
+      chips.appendChild(chip);
+    }
+    info.appendChild(chips);
+    row.appendChild(info);
+    const side = elem("div", "mod-row-side");
+    side.appendChild(elem("div", "mod-row-actions"));
+    const stats = elem("div", "mod-row-stats");
+    stats.appendChild(iconNode("i-import"));
+    stats.appendChild(elem("span", "",
       `${fmtCount(hit.downloads)} downloads`));
+    side.appendChild(stats);
+    row.appendChild(side);
+    paintRowActions(row, hit);
     // One click only picks the item for the details pane; batching several
     // items is deliberate, so it takes a double click (modpacks never batch).
     row.addEventListener("click", () => {
@@ -580,16 +981,22 @@ function applyHitSelection() {
 function showModInfo(hit) {
   const meta = CONTENT_KINDS[mods.kind] || CONTENT_KINDS.mod;
   const holder = $("#mod-avatar");
+  mods.detailsSeq += 1;
+  mods.details = null;
   if (hit) {
     $("#mod-name").textContent = hit.title;
-    $("#mod-author").textContent = hit.author || "";
+    $("#mod-author").textContent = hit.author ? `by ${hit.author}` : "";
     $("#mod-desc").textContent = hit.description || "";
     fillAvatar(holder, hit.icon_url || "", hit.title);
+    renderModDetails(hit, null);
+    loadModDetails(hit);
   } else {
     $("#mod-name").textContent = meta.select;
     $("#mod-author").textContent = "";
     $("#mod-desc").textContent = "";
     holder.replaceChildren();
+    renderModDetails(null, null);
+    closeModPage(true);
     // Drop the previous item's installed state and ignore any status call
     // that is still in flight, so Uninstall/Update cannot reappear while
     // nothing is selected.
@@ -597,6 +1004,803 @@ function showModInfo(hit) {
     mods.statusSeq += 1;
     mods.statusLoading = false;
   }
+}
+
+/* -------------------------------------------------- project page details */
+
+const MOD_LINK_LABELS = [
+  ["site", "Page"], ["source", "Source"], ["issues", "Issues"],
+  ["wiki", "Wiki"], ["discord", "Discord"],
+];
+
+function formatModDate(value) {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  const date = new Date(text);
+  if (Number.isNaN(date.getTime())) return text.slice(0, 10);
+  try {
+    return date.toLocaleDateString(S.language === "ru" ? "ru-RU" : "en-US", {
+      year: "numeric", month: "short", day: "numeric",
+    });
+  } catch (error) {
+    return date.toISOString().slice(0, 10);
+  }
+}
+
+function sortedModVersions(list) {
+  const items = Array.from(new Set(
+    (Array.isArray(list) ? list : [])
+      .map((value) => String(value || "").trim())
+      .filter(Boolean)));
+  return items.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+}
+
+function modDetailsMerged(hit, details) {
+  const d = details && typeof details === "object" ? details : {};
+  const h = hit || {};
+  return {
+    title: d.title || h.title || "",
+    author: d.author || h.author || "",
+    description: d.description || h.description || "",
+    icon_url: d.icon_url || h.icon_url || "",
+    categories: Array.isArray(d.categories) ? d.categories : [],
+    loaders: Array.isArray(d.loaders) ? d.loaders : [],
+    game_versions: Array.isArray(d.game_versions) && d.game_versions.length
+      ? d.game_versions : (Array.isArray(h.versions) ? h.versions : []),
+    downloads: d.downloads != null ? d.downloads : h.downloads,
+    followers: d.followers != null ? d.followers : (h.followers || 0),
+    license: d.license || h.license || "",
+    updated: d.updated || h.updated || "",
+    published: d.published || h.published || "",
+    version: d.version || "",
+    links: d.links && typeof d.links === "object" ? d.links : {},
+    gallery: Array.isArray(d.gallery) ? d.gallery : [],
+    body: d.body || "",
+  };
+}
+
+function modTagChips(hit, details) {
+  const meta = CONTENT_KINDS[mods.kind] || CONTENT_KINDS.mod;
+  const chips = [];
+  const sourceChip = elem("span",
+    `mod-tag mod-tag-source mod-tag-${mods.source}`);
+  sourceChip.appendChild(iconNode(SOURCE_ICONS[mods.source] || "i-world"));
+  sourceChip.appendChild(elem("span", "", browserSourceLabel()));
+  chips.push(sourceChip);
+  chips.push(elem("span", "mod-tag", meta.unit));
+  const data = modDetailsMerged(hit, details);
+  let loaders = data.loaders;
+  if (!loaders.length && mods.kind === "mod" && mods.loader !== "any") {
+    loaders = [mods.loader];
+  }
+  loaders.forEach((raw) => {
+    const key = String(raw || "").toLowerCase();
+    const chip = elem("span", "mod-tag mod-tag-loader");
+    if (LOADER_LOGOS[key]) {
+      const logo = document.createElement("img");
+      logo.src = LOADER_LOGOS[key];
+      logo.alt = "";
+      chip.appendChild(logo);
+    }
+    chip.appendChild(elem("span", "", LOADER_LABELS[key] || String(raw)));
+    chips.push(chip);
+  });
+  return chips;
+}
+
+function syncModTags(hit, details) {
+  const tags = $("#mod-tags");
+  if (!tags) return;
+  if (!hit) {
+    tags.replaceChildren();
+    return;
+  }
+  tags.replaceChildren(...modTagChips(hit, details));
+}
+
+function appendVersionChips(holder, versions, limit = 8) {
+  const sorted = sortedModVersions(versions);
+  sorted.slice(0, limit).forEach((version) => {
+    holder.appendChild(elem("span", "mod-tag", version));
+  });
+  if (sorted.length > limit) {
+    const more = elem("span", "mod-tag mod-tag-more",
+      `+${sorted.length - limit}`);
+    more.title = sorted.slice(limit).join(", ");
+    holder.appendChild(more);
+  }
+}
+
+function modStatTiles(data) {
+  const tiles = [];
+  const add = (icon, label, value) => {
+    if (value === undefined || value === null || value === "") return;
+    tiles.push({ icon, label, value: String(value) });
+  };
+  add("i-import", "Downloads", fmtCount(data.downloads));
+  if (Number(data.followers) > 0) {
+    add("i-users", "Followers", fmtCount(data.followers));
+  }
+  if (data.version) add("i-check", "Latest", data.version);
+  const updated = formatModDate(data.updated);
+  if (updated) add("i-clock", "Updated", updated);
+  if (data.license) add("i-file", "License", data.license);
+  const published = formatModDate(data.published);
+  if (published) add("i-clock", "Published", published);
+  return tiles;
+}
+
+function modLinkList(links) {
+  const out = [];
+  MOD_LINK_LABELS.forEach(([key, label]) => {
+    const url = links && typeof links[key] === "string"
+      ? links[key].trim() : "";
+    if (!/^https?:\/\//i.test(url)) return;
+    if (out.some((item) => item.url === url)) return;
+    out.push({ key, label, url });
+  });
+  return out;
+}
+
+function modDetailsKey(hit, context) {
+  return [
+    context.kind, context.source, context.loader, context.game,
+    context.instanceSlug, hit.project_id || hit.slug || hit.title || "",
+  ].join("|");
+}
+
+async function loadModDetails(hit) {
+  if (!hit) return;
+  const seq = mods.detailsSeq;
+  const context = captureInstallContext();
+  const key = modDetailsKey(hit, context);
+  if (mods.detailsCache.has(key)) {
+    if (seq !== mods.detailsSeq) return;
+    mods.details = mods.detailsCache.get(key);
+    renderModDetails(hit, mods.details);
+    return;
+  }
+  let result = null;
+  try {
+    result = await call("content_details", context.kind, hit.project_id,
+      context.loader, hit.slug || "", context.game,
+      hit.source || context.source, context.instanceSlug);
+  } catch (error) {
+    result = { ok: false, error: String(error && error.message || error) };
+  }
+  if (seq !== mods.detailsSeq) return;
+  if (!result || result.ok === false || result.error) {
+    renderModDetails(hit, {
+      ok: false,
+      error: (result && result.error) || "Could not load details.",
+    });
+    return;
+  }
+  mods.detailsCache.set(key, result);
+  mods.details = result;
+  renderModDetails(hit, result);
+}
+
+function renderModMeta(holder, hit, details) {
+  if (!holder) return;
+  holder.replaceChildren();
+  if (!hit || !details) return;
+  modStatTiles(modDetailsMerged(hit, details)).forEach((tile) => {
+    const item = elem("div", "mod-meta-item");
+    const label = elem("span", "mod-meta-label");
+    label.appendChild(iconNode(tile.icon));
+    label.appendChild(elem("span", "", tile.label));
+    item.appendChild(label);
+    item.appendChild(elem("span", "mod-meta-value", tile.value));
+    item.title = `${tile.label}: ${tile.value}`;
+    holder.appendChild(item);
+  });
+}
+
+function renderModDetails(hit, details) {
+  const metaHolder = $("#mod-meta");
+  const catSection = $("#mod-categories-section");
+  const catHolder = $("#mod-categories");
+  const verSection = $("#mod-versions-section");
+  const verHolder = $("#mod-versions");
+  const linksSection = $("#mod-links-section");
+  const linksHolder = $("#mod-links");
+  const status = $("#mod-details-status");
+  if (!hit) {
+    if (metaHolder) metaHolder.replaceChildren();
+    if (catHolder) catHolder.replaceChildren();
+    if (verHolder) verHolder.replaceChildren();
+    if (linksHolder) linksHolder.replaceChildren();
+    [catSection, verSection, linksSection].forEach((node) => {
+      if (node) node.classList.add("hidden");
+    });
+    if (status) {
+      status.textContent = "";
+      status.classList.remove("has-error");
+    }
+    syncModTags(null, null);
+    renderFullModPage(null, null);
+    return;
+  }
+  const data = modDetailsMerged(hit, details);
+  syncModTags(hit, details);
+  if (metaHolder) {
+    if (!details) {
+      metaHolder.replaceChildren();
+      for (let i = 0; i < 4; i += 1) {
+        const skeleton = elem("div", "mod-meta-item mod-skeleton");
+        skeleton.appendChild(elem("span", "mod-skeleton-line"));
+        skeleton.appendChild(elem("span", "mod-skeleton-line short"));
+        metaHolder.appendChild(skeleton);
+      }
+    } else {
+      renderModMeta(metaHolder, hit, details);
+      if (!metaHolder.children.length) {
+        metaHolder.appendChild(elem("span", "mod-details-empty",
+          "No extra details."));
+      }
+    }
+  }
+  if (catSection && catHolder) {
+    catHolder.replaceChildren();
+    const cats = (details ? data.categories : []).slice(0, 12);
+    if (cats.length) {
+      cats.forEach((cat) => catHolder.appendChild(
+        elem("span", "mod-tag", String(cat))));
+      catSection.classList.remove("hidden");
+    } else {
+      catSection.classList.add("hidden");
+    }
+  }
+  if (verSection && verHolder) {
+    verHolder.replaceChildren();
+    const versions = details
+      ? sortedModVersions(data.game_versions)
+      : sortedModVersions(hit.versions);
+    if (versions.length) {
+      appendVersionChips(verHolder, versions, 6);
+      verSection.classList.remove("hidden");
+    } else {
+      verSection.classList.add("hidden");
+    }
+  }
+  if (linksSection && linksHolder) {
+    linksHolder.replaceChildren();
+    const links = modLinkList(data.links);
+    if (links.length) {
+      links.forEach((link) => {
+        const button = elem("button", "btn ghost sm mod-link-btn");
+        button.type = "button";
+        button.title = link.url;
+        button.appendChild(iconNode("i-external"));
+        button.appendChild(elem("span", "", link.label));
+        button.addEventListener("click",
+          () => call("content_open_url", link.url));
+        linksHolder.appendChild(button);
+      });
+      linksSection.classList.remove("hidden");
+    } else {
+      linksSection.classList.add("hidden");
+    }
+  }
+  if (status) {
+    if (details && (details.ok === false || details.error)) {
+      status.textContent = "Could not load details.";
+      status.title = details.error ? String(details.error) : "";
+      status.classList.add("has-error");
+    } else {
+      status.textContent = "";
+      status.title = "";
+      status.classList.remove("has-error");
+    }
+  }
+  renderFullModPage(hit, details);
+}
+
+/* --------------------------------------------------- full project page */
+
+function appendMarkdownInline(container, text) {
+  const value = String(text || "");
+  const pattern = /(!\[[^\]]*\]\([^)\s]+\)|`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|\*[^*\n]+\*|_[^_\n]+_|\[[^\]]+\]\([^)\s]+\))/g;
+  let last = 0;
+  let match;
+  while ((match = pattern.exec(value))) {
+    if (match.index > last) {
+      container.appendChild(document.createTextNode(value.slice(last, match.index)));
+    }
+    const token = match[0];
+    if (token.startsWith("![")) {
+      const split = token.lastIndexOf("](");
+      const alt = token.slice(2, split);
+      const url = token.slice(split + 2, -1).trim();
+      if (/^https?:\/\//i.test(url)) {
+        const img = document.createElement("img");
+        img.src = url;
+        img.alt = alt;
+        img.loading = "lazy";
+        img.addEventListener("error", () => img.remove());
+        container.appendChild(img);
+      }
+    } else if (token.startsWith("`")) {
+      container.appendChild(elem("code", "mod-page-code", token.slice(1, -1)));
+    } else if (token.startsWith("**") || token.startsWith("__")) {
+      const strong = elem("strong");
+      appendMarkdownInline(strong, token.slice(2, -2));
+      container.appendChild(strong);
+    } else if (token.startsWith("[")) {
+      const split = token.lastIndexOf("](");
+      const label = token.slice(1, split);
+      const url = token.slice(split + 2, -1).trim();
+      if (/^https?:\/\//i.test(url)) {
+        const link = elem("a", "mod-page-link", label);
+        link.href = "#";
+        link.title = url;
+        link.addEventListener("click", (event) => {
+          event.preventDefault();
+          call("content_open_url", url);
+        });
+        container.appendChild(link);
+      } else {
+        container.appendChild(document.createTextNode(label));
+      }
+    } else {
+      const em = elem("em");
+      appendMarkdownInline(em, token.slice(1, -1));
+      container.appendChild(em);
+    }
+    last = pattern.lastIndex;
+  }
+  if (last < value.length) {
+    container.appendChild(document.createTextNode(value.slice(last)));
+  }
+}
+
+/* A small, safe Markdown renderer for Modrinth project bodies. It only
+   creates known elements and plain text nodes (never innerHTML), so remote
+   project text cannot inject markup or script into the launcher. */
+function renderMarkdownLite(source) {
+  const fragment = document.createDocumentFragment();
+  const lines = String(source || "").replace(/\r\n?/g, "\n").split("\n");
+  let index = 0;
+  let paragraph = [];
+  const flushParagraph = () => {
+    if (!paragraph.length) return;
+    const p = elem("p", "mod-page-p");
+    appendMarkdownInline(p, paragraph.join(" "));
+    fragment.appendChild(p);
+    paragraph = [];
+  };
+  while (index < lines.length) {
+    const line = lines[index];
+    const trimmed = line.trim();
+    if (!trimmed) {
+      flushParagraph();
+      index += 1;
+      continue;
+    }
+    if (/^```/.test(trimmed)) {
+      flushParagraph();
+      const codeLines = [];
+      index += 1;
+      while (index < lines.length && !/^```/.test(lines[index].trim())) {
+        codeLines.push(lines[index]);
+        index += 1;
+      }
+      index += 1;
+      const pre = elem("pre", "mod-page-pre");
+      pre.appendChild(elem("code", "", codeLines.join("\n")));
+      fragment.appendChild(pre);
+      continue;
+    }
+    const heading = /^(#{1,4})\s+(.*)$/.exec(trimmed);
+    if (heading) {
+      flushParagraph();
+      const level = Math.max(2, Math.min(4, heading[1].length));
+      const node = elem(`h${level}`, "mod-page-h");
+      appendMarkdownInline(node, heading[2].replace(/\s+#+$/, ""));
+      fragment.appendChild(node);
+      index += 1;
+      continue;
+    }
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      flushParagraph();
+      fragment.appendChild(elem("hr", "mod-page-hr"));
+      index += 1;
+      continue;
+    }
+    if (/^>\s?/.test(trimmed)) {
+      flushParagraph();
+      const quote = elem("blockquote", "mod-page-quote");
+      const quoteLines = [];
+      while (index < lines.length && /^>\s?/.test(lines[index].trim())) {
+        quoteLines.push(lines[index].trim().replace(/^>\s?/, ""));
+        index += 1;
+      }
+      const p = elem("p", "mod-page-p");
+      appendMarkdownInline(p, quoteLines.join(" "));
+      quote.appendChild(p);
+      fragment.appendChild(quote);
+      continue;
+    }
+    const listMatch = /^([-*+]|\d+[.)])\s+(.*)$/.exec(trimmed);
+    if (listMatch) {
+      flushParagraph();
+      const ordered = /\d/.test(listMatch[1]);
+      const list = elem(ordered ? "ol" : "ul", "mod-page-list");
+      while (index < lines.length) {
+        const itemMatch = /^([-*+]|\d+[.)])\s+(.*)$/.exec(lines[index].trim());
+        if (!itemMatch || /\d/.test(itemMatch[1]) !== ordered) break;
+        const item = elem("li");
+        appendMarkdownInline(item, itemMatch[2]);
+        list.appendChild(item);
+        index += 1;
+      }
+      fragment.appendChild(list);
+      continue;
+    }
+    paragraph.push(trimmed);
+    index += 1;
+  }
+  flushParagraph();
+  if (!fragment.childNodes.length) {
+    fragment.appendChild(elem("p", "muted", "No description."));
+  }
+  return fragment;
+}
+
+function modPageActionButton(label, cls, iconId, onClick, disabled, title) {
+  const button = elem("button", `btn ${cls} mod-page-action-btn`);
+  button.type = "button";
+  button.appendChild(iconNode(iconId));
+  button.appendChild(elem("span", "", label));
+  if (title) button.title = title;
+  button.disabled = !!disabled;
+  button.addEventListener("click", () => {
+    if (!button.disabled) onClick();
+  });
+  return button;
+}
+
+function syncFullPageActions() {
+  const holder = $("#mod-page-actions");
+  if (!holder) return;
+  const hit = mods.hits[mods.selected];
+  if (!hit) {
+    holder.replaceChildren();
+    holder.dataset.signature = "";
+    return;
+  }
+  const context = captureInstallContext();
+  const busy = mods.busy || mods.installing.has(context.operationKey);
+  const status = rowStatusFor(hit);
+  const update = mods.rowUpdates
+    ? mods.rowUpdates.get(String(hit.project_id)) : null;
+  const canUpdate = Boolean(update && update.update_available);
+  const meta = CONTENT_KINDS[mods.kind] || CONTENT_KINDS.mod;
+  let mode = "";
+  if (mods.kind === "modpack") {
+    mode = "install";
+  } else if (status) {
+    mode = status.installed
+      ? (canUpdate ? "update-uninstall" : "uninstall") : "install";
+  } else if (!mods.rowUpdatesKey && mods.installed) {
+    mode = mods.installed ? "uninstall" : "install";
+  }
+  const signature = [
+    hit.project_id, mode, busy ? 1 : 0, mods.kind,
+    mods.statusLoading ? 1 : 0,
+  ].join("|");
+  if (holder.dataset.signature === signature) return;
+  holder.dataset.signature = signature;
+  holder.replaceChildren();
+  if (!mode) {
+    holder.appendChild(elem("span", "mod-page-action-note muted",
+      "Checking installation…"));
+    return;
+  }
+  if (mode === "install") {
+    const button = modPageActionButton(meta.install || "Install", "primary",
+      "i-plus", () => installRowHit(hit), busy);
+    const reason = mods.kind !== "modpack" && !S.instance
+      ? "Select a profile before installing."
+      : (mods.kind === "mod" && !modsAllowed()
+        ? "This profile is vanilla — install Fabric, Forge or NeoForge to use mods."
+        : "");
+    gateControl(button, reason);
+    holder.appendChild(button);
+    return;
+  }
+  if (canUpdate) {
+    holder.appendChild(modPageActionButton("Update", "primary", "i-refresh",
+      () => updateRowHit(hit, status), busy,
+      update && update.latest_version
+        ? `Update to ${update.latest_version}` : "Update this item"));
+  }
+  holder.appendChild(modPageActionButton("Uninstall", "ghost", "i-trash",
+    () => uninstallRowHit(hit, status), busy));
+}
+
+function renderFullModPage(hit, details) {
+  const title = $("#mod-page-title");
+  if (!title) return;
+  if (!hit && !details) {
+    $("#mod-page-icon").replaceChildren();
+    title.textContent = "Select a mod";
+    $("#mod-page-author").textContent = "";
+    $("#mod-page-summary").textContent = "";
+    $("#mod-page-tags").replaceChildren();
+    $("#mod-page-top-tags").replaceChildren();
+    $("#mod-page-stats").replaceChildren();
+    $("#mod-page-gallery").replaceChildren();
+    $("#mod-page-gallery-section").classList.add("hidden");
+    $("#mod-page-body").replaceChildren();
+    $("#mod-page-details").replaceChildren();
+    $("#mod-page-panel-details").classList.add("hidden");
+    $("#mod-page-links").replaceChildren();
+    $("#mod-page-panel-links").classList.add("hidden");
+    $("#mod-page-actions").replaceChildren();
+    $("#mod-page-actions").dataset.signature = "";
+    $("#btn-mod-page-site").classList.add("hidden");
+    return;
+  }
+  const data = modDetailsMerged(hit, details);
+  fillAvatar($("#mod-page-icon"), data.icon_url, data.title);
+  title.textContent = data.title;
+  $("#mod-page-author").textContent = data.author ? `by ${data.author}` : "";
+  $("#mod-page-summary").textContent = data.description || "";
+  $("#mod-page-top-tags").replaceChildren(...modTagChips(hit, details));
+  const tags = $("#mod-page-tags");
+  tags.replaceChildren();
+  data.categories.slice(0, 14).forEach((cat) => {
+    tags.appendChild(elem("span", "mod-tag", String(cat)));
+  });
+  tags.classList.toggle("hidden", !tags.children.length);
+  const stats = $("#mod-page-stats");
+  stats.replaceChildren();
+  modStatTiles(data).forEach((tile) => {
+    const card = elem("div", "mod-page-stat");
+    card.appendChild(iconNode(tile.icon));
+    const text = elem("div", "mod-page-stat-text");
+    text.appendChild(elem("span", "mod-page-stat-label", tile.label));
+    text.appendChild(elem("span", "mod-page-stat-value", tile.value));
+    card.appendChild(text);
+    stats.appendChild(card);
+  });
+  const siteBtn = $("#btn-mod-page-site");
+  const siteUrl = data.links.site || "";
+  if (siteUrl && /^https?:\/\//i.test(siteUrl)) {
+    siteBtn.classList.remove("hidden");
+    siteBtn.onclick = () => call("content_open_url", siteUrl);
+  } else {
+    siteBtn.classList.add("hidden");
+    siteBtn.onclick = null;
+  }
+  const gallerySection = $("#mod-page-gallery-section");
+  const gallery = $("#mod-page-gallery");
+  gallery.replaceChildren();
+  const shots = data.gallery.filter((item) => item
+    && /^https?:\/\//i.test(String(item.url || "")));
+  shots.forEach((shot) => {
+    const figure = elem("figure", "mod-page-shot");
+    const img = document.createElement("img");
+    img.src = shot.url;
+    img.alt = shot.title || "";
+    img.loading = "lazy";
+    img.addEventListener("error", () => figure.remove());
+    figure.appendChild(img);
+    if (shot.title) figure.appendChild(elem("figcaption", "", shot.title));
+    gallery.appendChild(figure);
+  });
+  gallerySection.classList.toggle("hidden", !gallery.children.length);
+  const body = $("#mod-page-body");
+  body.replaceChildren();
+  if (details) {
+    if (data.body && data.body.trim()) {
+      body.appendChild(renderMarkdownLite(data.body));
+    } else if (data.description) {
+      body.appendChild(elem("p", "mod-page-p", data.description));
+    } else {
+      body.appendChild(elem("p", "muted", "No description."));
+    }
+  } else {
+    body.appendChild(elem("p", "muted", "Loading details…"));
+  }
+  const detailsPanel = $("#mod-page-panel-details");
+  const detailsHolder = $("#mod-page-details");
+  detailsHolder.replaceChildren();
+  if (details) {
+    const addRow = (iconId, label, value) => {
+      if (!value) return;
+      const row = elem("div", "mod-page-detail");
+      row.appendChild(iconNode(iconId));
+      row.appendChild(elem("span", "mod-page-detail-label", label));
+      const val = elem("span", "mod-page-detail-value", String(value));
+      val.dir = "auto";
+      row.appendChild(val);
+      detailsHolder.appendChild(row);
+    };
+    addRow("i-archive", "Version", data.version || "—");
+    addRow("i-mods", "Loaders", data.loaders.map((item) => {
+      const key = String(item || "").toLowerCase();
+      return LOADER_LABELS[key] || String(item);
+    }).join(", "));
+    addRow("i-world", "Game versions",
+      sortedModVersions(data.game_versions).join(", "));
+    addRow("i-layers", "Categories", data.categories.join(", "));
+    addRow("i-clock", "Published", formatModDate(data.published));
+    addRow("i-clock", "Updated", formatModDate(data.updated));
+    if (data.license) {
+      addRow("i-file", "License", data.license);
+    }
+    detailsPanel.classList.toggle("hidden", !detailsHolder.children.length);
+  } else {
+    detailsHolder.appendChild(elem("span", "mod-page-action-note muted",
+      "Loading details…"));
+    detailsPanel.classList.remove("hidden");
+  }
+  const linksPanel = $("#mod-page-panel-links");
+  const linksHolder = $("#mod-page-links");
+  linksHolder.replaceChildren();
+  const links = modLinkList(data.links);
+  links.forEach((link) => {
+    const button = elem("button", "btn ghost sm mod-page-link-btn");
+    button.type = "button";
+    button.title = link.url;
+    button.appendChild(iconNode("i-external"));
+    button.appendChild(elem("span", "", link.label));
+    button.addEventListener("click", () => call("content_open_url", link.url));
+    linksHolder.appendChild(button);
+  });
+  linksPanel.classList.toggle("hidden", !links.length);
+  syncFullPageActions();
+}
+
+function stopModPageMotion(overlay) {
+  if (!overlay) return;
+  const running = overlay.getAnimations
+    ? overlay.getAnimations({ subtree: true }) : [];
+  const card = $("#mod-page", overlay);
+  const scrim = $(".mod-page-scrim", overlay);
+  const extra = [card, scrim].flatMap((node) =>
+    (node && node.getAnimations ? node.getAnimations() : []));
+  [...running, ...extra].forEach((anim) => {
+    try { anim.cancel(); } catch (error) { /* already finished */ }
+  });
+}
+
+function openModPage() {
+  const hit = mods.hits[mods.selected];
+  const overlay = $("#mod-page-overlay");
+  const card = $("#mod-page");
+  const source = $(".mod-info");
+  if (!hit || !overlay || !card || !source || mods.fullOpen
+      || mods.fullClosing) return;
+  mods.fullOpen = true;
+  const token = ++mods.pageSeq;
+  stopModPageMotion(overlay);
+  renderFullModPage(hit, mods.details);
+  const from = source.getBoundingClientRect();
+  overlay.classList.remove("hidden");
+  overlay.setAttribute("aria-hidden", "false");
+  overlay.classList.add("is-open");
+  const to = card.getBoundingClientRect();
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!reduce && card.animate && to.width && to.height && from.width) {
+    const scaleX = from.width / to.width;
+    const scaleY = from.height / to.height;
+    const tx = from.left - to.left;
+    const ty = from.top - to.top;
+    card.style.transformOrigin = "0 0";
+    const morph = card.animate([
+      {
+        transform: `translate(${tx}px, ${ty}px) scale(${scaleX}, ${scaleY})`,
+        borderRadius: "14px", opacity: 1,
+      },
+      {
+        transform: "translate(0, 0) scale(1, 1)",
+        borderRadius: "22px", opacity: 1,
+      },
+    ], {
+      duration: 560, easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+    });
+    morph.finished.then(() => {
+      if (token !== mods.pageSeq || !mods.fullOpen || mods.fullClosing) return;
+      card.style.transformOrigin = "";
+    }).catch(() => {});
+    const scrim = $(".mod-page-scrim", overlay);
+    if (scrim && scrim.animate) {
+      scrim.animate([{ opacity: 0 }, { opacity: 1 }],
+        { duration: 360, easing: "ease-out" });
+    }
+    overlay.classList.add("is-animating");
+    setTimeout(() => {
+      if (token !== mods.pageSeq || !mods.fullOpen) return;
+      overlay.classList.remove("is-animating");
+    }, 760);
+  }
+  const closeBtn = $("#btn-mod-page-close-x");
+  if (closeBtn) setTimeout(() => closeBtn.focus({ preventScroll: true }), 80);
+}
+
+function closeModPage(instant = false) {
+  const overlay = $("#mod-page-overlay");
+  if (!overlay || overlay.classList.contains("hidden")) {
+    mods.fullOpen = false;
+    mods.fullClosing = false;
+    if (overlay) overlay.classList.remove("is-open", "is-animating");
+    return;
+  }
+  if (mods.fullClosing && !instant) return;
+  const token = ++mods.pageSeq;
+  const card = $("#mod-page", overlay);
+  const source = $(".mod-info");
+  const scrim = $(".mod-page-scrim", overlay);
+  stopModPageMotion(overlay);
+  const finish = () => {
+    if (token !== mods.pageSeq) return;
+    stopModPageMotion(overlay);
+    overlay.classList.add("hidden");
+    overlay.classList.remove("is-open", "is-animating");
+    overlay.setAttribute("aria-hidden", "true");
+    if (card) {
+      card.style.transformOrigin = "";
+      card.style.transform = "";
+    }
+    mods.fullOpen = false;
+    mods.fullClosing = false;
+    const openBtn = $("#btn-mod-open-page");
+    if (openBtn && !openBtn.classList.contains("hidden")) {
+      openBtn.focus({ preventScroll: true });
+    }
+  };
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (instant || reduce || !card || !source || !card.animate) {
+    finish();
+    return;
+  }
+  const from = source.getBoundingClientRect();
+  const to = card.getBoundingClientRect();
+  if (!from.width || !from.height || !to.width || !to.height) {
+    finish();
+    return;
+  }
+  mods.fullClosing = true;
+  const scaleX = from.width / to.width;
+  const scaleY = from.height / to.height;
+  const tx = from.left - to.left;
+  const ty = from.top - to.top;
+  card.style.transformOrigin = "0 0";
+  // Hide the page content right away. The shrinking card should read as an
+  // empty surface returning to the sidebar, not as a squeezed full page.
+  [$(".mod-page-top", card), $(".mod-page-scroll", card)]
+    .filter(Boolean)
+    .forEach((node) => node.animate(
+      [{ opacity: 1 }, { opacity: 0 }],
+      { duration: 150, easing: "ease-in", fill: "both" }));
+  if (scrim && scrim.animate) {
+    scrim.animate([{ opacity: 1 }, { opacity: 0 }],
+      { duration: 380, easing: "ease-in", fill: "both" });
+  }
+  // Fade the shell itself only at the very end, once it sits over the compact
+  // panel, so the compact content is revealed instead of popping back.
+  card.animate([
+    { opacity: 1, offset: 0 },
+    { opacity: 1, offset: 0.72 },
+    { opacity: 0, offset: 1 },
+  ], { duration: 440, easing: "linear", fill: "both" });
+  const morph = card.animate([
+    {
+      transform: "translate(0, 0) scale(1, 1)",
+      borderRadius: "22px",
+    },
+    {
+      transform: `translate(${tx}px, ${ty}px) scale(${scaleX}, ${scaleY})`,
+      borderRadius: "16px",
+    },
+  ], {
+    duration: 440, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both",
+  });
+  morph.finished.then(finish).catch(() => {});
 }
 
 async function refreshModStatus() {
@@ -620,6 +1824,18 @@ async function refreshModStatus() {
     versionId: result.version_id || "",
     versionNumber: result.version_number || "",
   } : null;
+  const statusKey = String(hit.project_id || "");
+  if (statusKey) {
+    const previous = mods.rowStatus.get(statusKey) || {};
+    mods.rowStatus.set(statusKey, {
+      ...previous,
+      installed: !!mods.installed,
+      filename: mods.installed ? mods.installed.filename : "",
+      versionId: mods.installed ? mods.installed.versionId : "",
+      versionNumber: mods.installed ? mods.installed.versionNumber : "",
+    });
+  }
+  updateRowActions();
   syncMods();
 }
 
@@ -651,7 +1867,10 @@ function syncMods() {
   const uninstall = $("#btn-mod-uninstall");
   uninstall.disabled = busy;
   gateControl(uninstall, !installed ? "Choose an installed mod first." : "");
+  const openPage = $("#btn-mod-open-page");
+  if (openPage) openPage.classList.toggle("hidden", !hasHit);
   syncBatch();
+  syncFullPageActions();
 }
 
 async function installMod() {
@@ -692,6 +1911,8 @@ async function installMod() {
     if (!installContextIsCurrent(context)) return;
     screenStatus("mods", result.message || "Done.");
     await refreshModStatus();
+    mods.rowStatus.delete(String(hit.project_id));
+    await refreshRowStatuses(true);
     if (installContextIsCurrent(context)) await loadProfileContents(true, true);
     return;
   }
@@ -742,6 +1963,8 @@ async function installSelected() {
     if (installContextIsCurrent(context)) {
       syncMods();
       renderHits();
+      resetRowStatusState();
+      refreshRowStatuses();
     }
   }
   if (!installContextIsCurrent(context)) return;
@@ -779,6 +2002,8 @@ async function uninstallMod() {
     if (!installContextIsCurrent(context)) return;
     screenStatus("mods", result.message || "Done.");
     await refreshModStatus();
+    mods.rowStatus.delete(String(hit.project_id));
+    await refreshRowStatuses(true);
     // Update the cached profile pane in place; no full reload.
     if (detail.slug !== context.instanceSlug
         || !dropProfileContent(context.kind, filename)) {

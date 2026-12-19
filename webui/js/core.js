@@ -33,9 +33,11 @@ window.addEventListener("unhandledrejection", (event) => reportError(
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
 
-const LOADER_KEYS = { Fabric: "fabric", Forge: "forge", NeoForge: "neoforge" };
-const LOADER_LABELS = { fabric: "Fabric", forge: "Forge", neoforge: "NeoForge" };
-const MOD_LOADERS = ["any", "fabric", "forge", "neoforge"];
+const LOADER_KEYS = { Vanilla: null, Fabric: "fabric", Quilt: "quilt",
+                      Forge: "forge", NeoForge: "neoforge" };
+const LOADER_LABELS = { fabric: "Fabric", quilt: "Quilt", forge: "Forge",
+                        neoforge: "NeoForge" };
+const MOD_LOADERS = ["any", "fabric", "quilt", "forge", "neoforge"];
 
 const SOURCE_LABELS = { modrinth: "Modrinth", curseforge: "CurseForge" };
 
@@ -106,6 +108,9 @@ const mods = { hits: [], selected: -1, loader: "any", game: "", kind: "mod",
                installing: new Map(), viewSeq: 0, installSeq: 0,
                statusSeq: 0, statusLoading: false, profile: "",
                checked: new Set(), checkedHits: new Map(), query: "", offset: 0, total: 0,
+               rowStatus: new Map(), rowUpdates: null, rowUpdatesKey: "",
+               details: null, detailsSeq: 0, detailsCache: new Map(),
+               fullOpen: false, fullClosing: false, pageSeq: 0,
                searchActive: false, pendingSearch: null,
                loadingMore: false, searchSeq: 0 };
 /* Each profile keeps its own mod browser: search text, results and selection. */
@@ -778,9 +783,9 @@ function setSeg(selector, value) {
 const FILL_CONTAINERS = [
   "#tabs", "#side-nav", "#detail-tabs",
   "#skin-library-seg",
-  "#kind-seg", "#source-seg", "#loader-seg", "#mods-seg", "#loaders-seg",
+  "#kind-seg", "#source-seg", "#loader-seg", "#loaders-seg",
   "#mode-seg", "#lang-seg", "#winter-seg", "#nav-seg", "#builds-seg",
-  "#pet-seg",
+  "#pet-switch",
   "#settings-tabs", "#logs-tabs",
   "#welcome-mode", "#welcome-design",
   ".home-view-tabs", "#welcome-pack-sources",
@@ -950,12 +955,35 @@ function initSegResize() {
 /* Every native select stays in the DOM (hidden) so all existing code that
    sets .value/.disabled, rebuilds options or listens for change keeps
    working untouched; the custom button and menu mirror it. */
+/* A dropdown option may carry its own artwork: an image path (loader logos)
+   or an icon-sprite id such as "#i-builds". The same mark is shown in the
+   trigger and in the open list, so the loader picker feels like one control. */
+function vselIconNode(icon) {
+  if (!icon) return null;
+  if (icon.startsWith("#")) return iconNode(icon.slice(1));
+  const img = document.createElement("img");
+  img.className = "vsel-icon-img";
+  img.src = icon;
+  img.alt = "";
+  return img;
+}
+
+function fillVselIcon(holder, icon) {
+  if (!holder) return;
+  holder.replaceChildren();
+  const node = vselIconNode(icon);
+  if (node) holder.appendChild(node);
+  holder.classList.toggle("hidden", !node);
+}
+
 function syncVsel(select) {
   const wrap = select.parentElement;
   if (!wrap || !wrap.classList.contains("vsel")) return;
   const option = select.options[select.selectedIndex];
   const label = wrap.querySelector(".vsel-label");
   if (label) label.textContent = option ? option.text : "";
+  fillVselIcon(wrap.querySelector(".vsel-btn .vsel-icon"),
+               option ? option.dataset.icon || "" : "");
   const btn = wrap.querySelector(".vsel-btn");
   if (btn) btn.disabled = select.disabled;
   for (const item of wrap.querySelectorAll(".vsel-option")) {
@@ -974,8 +1002,15 @@ function renderVselMenu(select) {
     item.className = "vsel-option";
     item.setAttribute("role", "option");
     item.dataset.value = option.value;
-    item.appendChild(elem("span", "", option.text));
-    item.appendChild(iconNode("i-check"));
+    if (option.dataset.icon) {
+      const holder = elem("span", "vsel-option-icon");
+      holder.appendChild(vselIconNode(option.dataset.icon));
+      item.appendChild(holder);
+    }
+    item.appendChild(elem("span", "vsel-option-label", option.text));
+    const check = iconNode("i-check");
+    check.classList.add("vsel-check");
+    item.appendChild(check);
     menu.appendChild(item);
   }
   syncVsel(select);
@@ -999,6 +1034,7 @@ function upgradeSelect(select) {
   btn.setAttribute("aria-expanded", "false");
   const ariaLabel = select.getAttribute("aria-label");
   if (ariaLabel) btn.setAttribute("aria-label", ariaLabel);
+  btn.appendChild(elem("span", "vsel-icon hidden"));
   btn.appendChild(elem("span", "vsel-label"));
   btn.appendChild(iconNode("i-chev"));
 

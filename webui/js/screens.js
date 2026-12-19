@@ -23,7 +23,7 @@ const THEME_BRAND_ICONS = {
 };
 const MODES = ["dark", "light"];
 const NAV_POSITIONS = ["top", "left"];
-const NAV_TAB_SCREENS = ["home", "profiles", "skins", "axi", "settings"];
+const NAV_TAB_SCREENS = ["home", "profiles", "prism", "skins", "axi", "settings"];
 const BUILDS_POSITIONS = ["side", "profiles"];
 const DESIGNS = ["classic", "material"];
 const DESIGN_NAMES = { classic: "Classic look", material: "M3 Expressive" };
@@ -522,7 +522,7 @@ function applyNavPosition(position) {
     if (siteTab) tabs.appendChild(siteTab);
   }
   // The Settings shortcut is never a top-bar tab: it sits in the rail footer,
-  // directly under the account avatar, in either tab position.
+  // above the account avatar, in either tab position.
   if (settingsTab) {
     const settingsLabel = settingsTab.querySelector(
       ":scope > span:not([class])");
@@ -530,7 +530,7 @@ function applyNavPosition(position) {
       ? settingsLabel.textContent : "Settings").trim() || "Settings";
     settingsTab.setAttribute("aria-label", settingsText);
     bindRailTip(settingsTab, () => settingsText);
-    sideFoot.appendChild(settingsTab);
+    sideFoot.insertBefore(settingsTab, sideFoot.firstChild);
   }
   // The segmented pill leaves a stray fill inside an otherwise empty group, so
   // hide the top-bar tabs container when it holds no buttons.
@@ -588,7 +588,6 @@ function applyState(next) {
   }
   applyBuildsPosition(S.builds_position);
   applyLanguage(S.language);
-  if (typeof applyCustomPets === "function") applyCustomPets(S.custom_pets);
   if (typeof applyPet === "function") applyPet(S.pet);
   if (typeof applyPetSpotState === "function") applyPetSpotState(S.pet_spot);
   if (typeof syncSideAccount === "function") syncSideAccount();
@@ -795,7 +794,9 @@ function updateScreenHeads() {
      the selected profile, so switching profiles never changes the search. */
   const target = mods.game ? `Minecraft ${mods.game}` : "all versions";
   const loaderPart = ["mod", "modpack"].includes(mods.kind)
-    && mods.loader !== "any" ? ` · ${mods.loader}` : "";
+    ? ` · ${mods.loader === "any"
+      ? "any loader" : (LOADER_LABELS[mods.loader] || mods.loader)}`
+    : "";
   if (!S.instance) {
     $("#mods-sub").textContent = mods.kind === "modpack"
       ? `${source} · modpacks · ${target}${loaderPart} · installs as a new profile`

@@ -174,7 +174,7 @@ class PluginManagerTests(unittest.TestCase):
                          ("access_token",))
 
 
-    def test_builtin_plugin_is_always_on(self):
+    def test_builtin_plugin_shadows_user_copy_and_can_be_disabled(self):
         write_plugin(
             self.builtin / "core",
             {"id": "nexi.core", "ui": "ui.js"},
@@ -193,12 +193,26 @@ class PluginManagerTests(unittest.TestCase):
                       self.manager.script("nexi.core")["js"])
 
         refused = self.manager.set_enabled("nexi.core", False)
-        self.assertFalse(refused["ok"])
-        self.assertIn("Built-in", refused["error"])
-        self.assertTrue(self.manager.payload()["plugins"][0]["enabled"])
-        self.assertNotEqual(
-            self.manager.call("nexi.core", "missing")["error"],
-            "That plugin is disabled.")
+        self.assertTrue(refused["ok"])
+        disabled = next(item for item in refused["plugins"]
+                        if item["id"] == "nexi.core")
+        self.assertFalse(disabled["enabled"])
+        self.assertEqual(self.manager.call("nexi.core", "missing")["error"],
+                         "That plugin is disabled.")
+        self.assertEqual(self.manager.script("nexi.core")["error"],
+                         "That plugin is disabled.")
+
+        enabled = self.manager.set_enabled("nexi.core", True)
+        self.assertTrue(enabled["ok"])
+        self.assertTrue(next(item for item in enabled["plugins"]
+                             if item["id"] == "nexi.core")["enabled"])
+
+        # A restart must keep built-in plugins switched off.
+        self.manager.set_enabled("nexi.core", False)
+        self.manager.refresh()
+        plugin = next(item for item in self.manager.payload()["plugins"]
+                      if item["id"] == "nexi.core")
+        self.assertFalse(plugin["enabled"])
 
     def test_manifest_avatar_is_served_and_validated(self):
         write_plugin(
@@ -219,31 +233,6 @@ class PluginManagerTests(unittest.TestCase):
         self.assertFalse(broken["valid"])
         self.assertIn("avatar", broken["error"])
 
-    def test_user_avatar_overrides_and_clears(self):
-        write_plugin(self.root / "hello", {"id": "hello.world"})
-        self.manager.refresh()
-        picked = self.base / "avatar.jpg"
-        picked.write_bytes(b"jpeg-bytes")
-        data = self.manager.set_avatar("hello.world", picked)
-        self.assertTrue(data["ok"])
-        plugin = next(item for item in data["plugins"]
-                      if item["id"] == "hello.world")
-        self.assertTrue(plugin["avatar"].startswith("data:image/jpeg;base64,"))
-        self.assertTrue((self.avatars / "hello.world.jpg").is_file())
-
-        data = self.manager.clear_avatar("hello.world")
-        plugin = next(item for item in data["plugins"]
-                      if item["id"] == "hello.world")
-        self.assertEqual(plugin["avatar"], "")
-        self.assertFalse((self.avatars / "hello.world.jpg").exists())
-
-        self.assertFalse(self.manager.set_avatar(
-            "missing.plugin", picked)["ok"])
-        text = self.base / "avatar.txt"
-        text.write_text("nope")
-        self.assertFalse(self.manager.set_avatar(
-            "hello.world", text)["ok"])
-
     def test_user_plugin_can_be_deleted_but_builtin_cannot(self):
         write_plugin(self.root / "hello", {"id": "hello.world"})
         write_plugin(
@@ -251,9 +240,8 @@ class PluginManagerTests(unittest.TestCase):
             {"id": "nexi.core", "ui": "ui.js"},
             ui="NexiPlugins.register({});")
         self.manager.refresh()
-        picked = self.base / "avatar.png"
-        picked.write_bytes(b"\x89PNG\r\n")
-        self.manager.set_avatar("hello.world", picked)
+        self.avatars.mkdir(parents=True, exist_ok=True)
+        (self.avatars / "hello.world.png").write_bytes(b"\x89PNG\r\n")
 
         data = self.manager.delete_plugin("hello.world")
         self.assertTrue(data["ok"])

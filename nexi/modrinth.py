@@ -66,6 +66,21 @@ def mod_versions(project_id: str, game_version: str, loader: str,
     return versions
 
 
+def project_info(project_id: str, timeout: float = 30):
+    """Full Modrinth project record (loaders, game versions, license, links)."""
+    return modrinth_get(f"/project/{project_id}", timeout=timeout)
+
+
+def projects_info(project_ids, timeout: float = 30):
+    """Bulk project records for dependency names and icons."""
+    ids = [str(item) for item in project_ids if item]
+    if not ids:
+        return []
+    data = modrinth_get("/projects", {"ids": json.dumps(ids[:100])},
+                        timeout=timeout)
+    return data if isinstance(data, list) else []
+
+
 def primary_file(version: dict):
     files = version.get("files") or []
     for file in files:

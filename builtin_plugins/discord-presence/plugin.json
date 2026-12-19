@@ -4,7 +4,6 @@
   "version": "1.0.0",
   "description": "Shows your Nexi Launcher activity — the selected build and the game you are playing — in your Discord profile.",
   "author": "Nexi",
-  "official": true,
   "api": 1,
   "python": "plugin.py",
   "ui": "ui.js",

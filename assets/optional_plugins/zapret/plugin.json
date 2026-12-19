@@ -1,0 +1,20 @@
+{
+  "id": "zapret.dpi",
+  "name": "Zapret",
+  "version": "1.0.0",
+  "description": "Configure zapret: folder, strategy and the launcher host list.",
+  "author": "Whyiok",
+  "api": 1,
+  "python": "plugin.py",
+  "ui": "ui.js",
+  "panel": {
+    "title": "Zapret",
+    "subtitle": "Folder, strategy and the launcher host list"
+  },
+  "i18n": {
+    "ru": {
+      "Configure zapret: folder, strategy and the launcher host list.": "Настройка zapret: папка, стратегия и список адресов лаунчера.",
+      "Folder, strategy and the launcher host list": "Папка, стратегия и список адресов лаунчера"
+    }
+  }
+}

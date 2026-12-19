@@ -88,6 +88,17 @@ async function restartLauncher() {
   }
 }
 
+/* Reloading the page re-reads style.css, scripts and plugins without stopping
+   the backend or a running game. */
+function reloadInterface() {
+  const button = $("#btn-reload-ui");
+  if (button) {
+    if (button.disabled) return;
+    button.disabled = true;
+  }
+  window.location.reload();
+}
+
 /* Maximizing through Win+Up or by dragging to the top of the screen never
    goes through our button, so the glyph is refreshed from the real window
    state whenever the window changes size. */
@@ -266,19 +277,17 @@ function bind() {
     if (typeof hideProfileTip === "function") hideProfileTip();
   });
   setWindowActive(document.hasFocus());
-  /* The top-bar search is a real text field: typing happens in place, and
-     Enter opens the full search palette with the typed query. */
+  /* The top-bar search opens the full search palette with a morph from the
+     bar itself; typing then happens in the palette. */
   const quickSearch = $("#search-quick");
   if (quickSearch) {
-    const submitQuickSearch = () => {
-      const query = quickSearch.value.trim();
-      openSearch(query);
-      quickSearch.value = "";
-    };
+    const quickBar = quickSearch.closest(".topbar-search") || quickSearch;
+    quickBar.addEventListener("click", () => openSearch("", quickBar));
     quickSearch.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
         event.preventDefault();
-        submitQuickSearch();
+        openSearch(quickSearch.value.trim(), quickBar);
+        quickSearch.value = "";
       } else if (event.key === "Escape") {
         quickSearch.value = "";
         quickSearch.blur();
@@ -288,6 +297,7 @@ function bind() {
   $("#btn-win-min").addEventListener("click", () => call("window_minimize"));
   $("#btn-win-max").addEventListener("click", toggleWindowMaximize);
   $("#btn-win-close").addEventListener("click", () => call("window_close"));
+  $("#btn-reload-ui").addEventListener("click", reloadInterface);
   $("#btn-restart-launcher").addEventListener("click", restartLauncher);
   const navBack = $("#btn-nav-back");
   const navForward = $("#btn-nav-forward");
@@ -456,14 +466,7 @@ function bind() {
     const option = event.target.closest("[data-builds-option]");
     if (option) changeBuildsPosition(option.dataset.buildsOption);
   });
-  $("#pet-seg").addEventListener("click", (event) => {
-    if (event.target.closest("#btn-add-pet")) {
-      addPet();
-      return;
-    }
-    const option = event.target.closest("[data-pet-option]");
-    if (option) changePet(option.dataset.petOption);
-  });
+  $("#pet-switch").addEventListener("click", togglePet);
   $("#btn-pick-background").addEventListener("click", pickBackground);
   $("#btn-clear-background").addEventListener("click", clearBackground);
   $("#background-history").addEventListener("click", (event) => {
@@ -760,20 +763,8 @@ function bind() {
     const button = event.target.closest("button[data-source]");
     if (button) setBrowserSource(button.dataset.source);
   });
-  $("#mods-seg").addEventListener("click", (event) => {
-    const button = event.target.closest("button[data-loader]");
-    if (!button || mods.loader === button.dataset.loader) return;
-    mods.viewSeq += 1;
-    mods.searchSeq += 1;
-    mods.busy = false;
-    mods.searchActive = false;
-    mods.pendingSearch = null;
-    mods.loadingMore = false;
-    mods.loader = button.dataset.loader;
-    setSeg("#mods-seg", mods.loader);
-    updateScreenHeads();
-    mods.searchedKey = "";
-    searchMods();
+  $("#mods-loader").addEventListener("change", () => {
+    setBrowserLoader($("#mods-loader").value);
   });
   $("#mods-version").addEventListener("change", () => {
     const game = $("#mods-version").value || "";
@@ -785,6 +776,7 @@ function bind() {
     mods.pendingSearch = null;
     mods.loadingMore = false;
     mods.game = game;
+    resetRowStatusState();
     updateScreenHeads();
     mods.searchedKey = "";
     searchMods();
@@ -819,6 +811,18 @@ function bind() {
   });
   $("#btn-mod-install").addEventListener("click", installMod);
   $("#btn-mod-uninstall").addEventListener("click", uninstallMod);
+  $("#btn-mod-open-page").addEventListener("click", openModPage);
+  $("#btn-mod-page-close").addEventListener("click", () => closeModPage());
+  $("#btn-mod-page-close-x").addEventListener("click", () => closeModPage());
+  $("#mod-page-overlay").addEventListener("click", (event) => {
+    if (event.target.closest("[data-mod-page-close]")) closeModPage();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && mods.fullOpen) {
+      event.preventDefault();
+      closeModPage();
+    }
+  });
   $("#mod-list").addEventListener("scroll", maybeLoadMore);
   $("#btn-open-mods-folder").addEventListener("click", () => {
     if (mods.kind === "resourcepack") call("open_instance", "resourcepacks");
@@ -851,6 +855,13 @@ function bind() {
   $$("[data-console-toggle]").forEach((button) => {
     button.addEventListener("click", () => toggleConsole(button));
   });
+  // "Copy logs" buttons mark their target log with data-copy-log; the click is
+  // delegated because the consoles are rebuilt and the same button also lives
+  // in several panes.
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-copy-log]");
+    if (button) copyLogToClipboard(button.dataset.copyLog);
+  });
   $("#btn-open-logs-folder").addEventListener("click", () =>
     call("open", "launcher_logs"));
   $("#btn-open-log-file").addEventListener("click", () =>
@@ -872,6 +883,12 @@ function bind() {
 
   $("#btn-open-game-log-folder").addEventListener("click", () =>
     call("open_instance", "logs"));
+  const shareGameLogs = $("#btn-share-game-logs");
+  if (shareGameLogs) shareGameLogs.addEventListener("click", () =>
+    shareLogOnMclogs("game", shareGameLogs));
+  const shareLauncherLogs = $("#btn-share-launcher-logs");
+  if (shareLauncherLogs) shareLauncherLogs.addEventListener("click", () =>
+    shareLogOnMclogs("launcher", shareLauncherLogs));
   $("#game-log-console").addEventListener("scroll", () => {
     const el = $("#game-log-console");
     gameLogs.stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
@@ -1050,11 +1067,11 @@ async function boot() {
 
     // Load UI cache first so we can show cached data immediately.
     await bootTimeout(loadUICache(), 2500);
-
-    // Load state and show the first screen before starting heavy background
-    // work. A hung call falls through after a few seconds; it still applies
-    // the state when it finishes in the background.
     await bootTimeout(refreshState(), 5000);
+    // Mount the plugin UI as soon as the state is known, while the splash is
+    // still fading: their tabs, pet and panel roots are then already in the
+    // DOM the moment the interface becomes visible.
+    if (typeof initPlugins === "function") initPlugins();
     setScreen("home");
 
     if (!S.instances.length) {
@@ -1072,7 +1089,6 @@ async function boot() {
   // fade stays smooth.
   whenBootSplashHidden(() => {
     preloadScreens();
-    if (typeof initPlugins === "function") initPlugins();
     queueMaximizedSync();
     if (typeof maybeShowWelcome === "function") maybeShowWelcome();
     setInterval(pollOnce, 160);

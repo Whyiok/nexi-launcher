@@ -538,6 +538,8 @@ async function setPaneJvmPreset(value) {
    also reviews turning the optimization off again. */
 const optimizeReview = {
   open: false, busy: false, plan: null, slug: "", mode: "apply",
+  running: false, docked: false, steps: [], activeStep: -1,
+  outcome: "", dockAnim: null,
 };
 
 function optimizeStatus(text, error = false) {
@@ -546,6 +548,188 @@ function optimizeStatus(text, error = false) {
   node.textContent = text || "";
   node.classList.toggle("hidden", !text);
   node.classList.toggle("error", !!error);
+}
+
+function optimizeSetHead(title, text) {
+  const titleNode = $("#optimize-title");
+  const textNode = $("#optimize-text");
+  if (titleNode && title !== undefined) titleNode.textContent = title;
+  if (textNode && text !== undefined) textNode.textContent = text;
+}
+
+function optimizeSetBadge(icon) {
+  const badge = $("#optimize-badge-icon");
+  if (badge) setIconHref(badge, icon);
+}
+
+function optimizeStepText(step, disable = optimizeReview.mode === "disable") {
+  if (!step) {
+    return disable ? "Restoring your build…" : "Preparing the changes…";
+  }
+  if (step.kind === "setting") {
+    return disable ? "Restoring game settings…" : "Tuning game settings…";
+  }
+  if (step.kind === "jvm") {
+    return disable ? "Restoring Java and memory…"
+      : "Tuning Java flags and memory…";
+  }
+  return disable ? `Removing ${step.title}…` : `Installing ${step.title}…`;
+}
+
+function optimizeBuildSteps(disable) {
+  const plan = optimizeReview.plan || {};
+  const steps = [];
+  if (disable) {
+    for (const mod of plan.mods || []) {
+      steps.push({ kind: "mod", title: mod.title || "Mod", state: "pending" });
+    }
+    for (const item of plan.settings || []) {
+      steps.push({ kind: "setting", title: item.title || "Game settings",
+                   state: "pending" });
+    }
+    if (plan.jvm) {
+      steps.push({ kind: "jvm", title: plan.jvm.title || "Java arguments",
+                   state: "pending" });
+    }
+    return steps;
+  }
+  const ids = new Set(optimizeSelectedIds());
+  for (const action of plan.actions || []) {
+    if (!ids.has(action.id)) continue;
+    steps.push({
+      id: action.id,
+      kind: action.kind || "mod",
+      title: action.title || "Change",
+      state: "pending",
+    });
+  }
+  return steps;
+}
+
+function renderOptimizeProgress() {
+  const list = $("#optimize-step-list");
+  if (!list) return;
+  const steps = optimizeReview.steps || [];
+  list.replaceChildren();
+  for (const step of steps) {
+    const row = elem("li", `optimize-step ${step.state}`);
+    const holder = elem("span", "optimize-step-icon");
+    if (step.state === "active") {
+      holder.appendChild(elem("span", "optimize-step-spin"));
+    } else if (step.state === "done") {
+      holder.appendChild(iconNode("i-check"));
+    } else if (step.state === "failed") {
+      holder.appendChild(iconNode("i-x"));
+    } else {
+      holder.appendChild(iconNode(optimizeIcon(step.kind)));
+    }
+    row.append(holder, elem("span", "optimize-step-title", step.title));
+    list.appendChild(row);
+  }
+  const total = Math.max(1, steps.length);
+  const finished = steps.filter((step) => step.state === "done"
+    || step.state === "failed").length;
+  const active = steps.some((step) => step.state === "active");
+  let pct;
+  if (optimizeReview.outcome === "ok") pct = 100;
+  else {
+    const progress = (finished + (active ? .35 : 0)) / total;
+    pct = Math.max(8, Math.min(96, Math.round(progress * 100)));
+  }
+  const fill = $("#optimize-progress-fill");
+  if (fill) fill.style.width = `${pct}%`;
+  const track = $("#optimize-progress-track");
+  if (track) track.setAttribute("aria-valuenow", String(pct));
+  const count = $("#optimize-progress-count");
+  if (count) count.textContent = `${finished} / ${steps.length}`;
+}
+
+function optimizeActivateStepByTitle(title) {
+  const needle = String(title || "").trim().toLowerCase();
+  if (!needle) return false;
+  const steps = optimizeReview.steps || [];
+  const matches = (step) =>
+    String(step.title).trim().toLowerCase() === needle;
+  if (steps.some((step) => step.state === "active" && matches(step))) {
+    return true;
+  }
+  let index = steps.findIndex((step) => step.kind === "mod"
+    && step.state === "pending" && matches(step));
+  if (index < 0) {
+    index = steps.findIndex((step) => step.state === "pending" && matches(step));
+  }
+  if (index < 0) return false;
+  for (const step of steps) {
+    if (step.state === "active") step.state = "done";
+  }
+  steps[index].state = "active";
+  optimizeReview.activeStep = index;
+  return true;
+}
+
+function optimizeAdvanceStep() {
+  const steps = optimizeReview.steps || [];
+  let index = steps.findIndex((step) => step.state === "active");
+  if (index < 0) index = steps.findIndex((step) => step.state === "pending");
+  if (index >= 0) steps[index].state = "done";
+  const next = steps.findIndex((step) => step.state === "pending");
+  const textNode = $("#optimize-text");
+  if (next >= 0) {
+    steps[next].state = "active";
+    optimizeReview.activeStep = next;
+    if (optimizeReview.running && textNode) {
+      textNode.textContent = optimizeStepText(steps[next]);
+    }
+  } else {
+    optimizeReview.activeStep = -1;
+    if (optimizeReview.running && textNode) {
+      textNode.textContent = "Finishing up…";
+    }
+  }
+  renderOptimizeProgress();
+}
+
+function optimizeFailActiveStep() {
+  const steps = optimizeReview.steps || [];
+  let index = steps.findIndex((step) => step.state === "active");
+  if (index >= 0) steps[index].state = "failed";
+  const next = steps.findIndex((step) => step.state === "pending");
+  if (next >= 0) {
+    steps[next].state = "active";
+    optimizeReview.activeStep = next;
+  } else {
+    optimizeReview.activeStep = -1;
+  }
+  renderOptimizeProgress();
+}
+
+/* Live lines from the mod installer are routed here while a run owns the
+   docked card, so the dialog shows the current download instead of only a
+   generic spinner. */
+function optimizeHandleStatus(event) {
+  if (!optimizeReview.open || !optimizeReview.running) return;
+  if (!event || event.screen !== "mods") return;
+  const text = String(event.text || "").trim();
+  if (!text) return;
+  const textNode = $("#optimize-text");
+  const installing = /^Installing (.+?)…$/.exec(text);
+  if (installing) {
+    const matched = optimizeActivateStepByTitle(installing[1]);
+    if (textNode) textNode.textContent = text;
+    if (matched) renderOptimizeProgress();
+    return;
+  }
+  if (event.error) {
+    if (textNode) textNode.textContent = text;
+    optimizeFailActiveStep();
+    return;
+  }
+  if (/^(Installed:|Removed |Disabled |Enabled .+\.)/i.test(text)
+      || / is already (?:on|off)\.$/i.test(text)) {
+    optimizeAdvanceStep();
+    return;
+  }
+  if (textNode) textNode.textContent = text;
 }
 
 function optimizeSelectedIds() {
@@ -741,14 +925,53 @@ function renderOptimizeDisable(plan) {
 }
 
 function openOptimizeModal() {
-  $("#optimize-modal").classList.remove("hidden");
+  const modal = $("#optimize-modal");
+  if (!modal) return;
+  if (optimizeReview.dockAnim) {
+    try { optimizeReview.dockAnim.cancel(); } catch (_) { /* ignore */ }
+    optimizeReview.dockAnim = null;
+  }
+  optimizeReview.running = false;
+  optimizeReview.docked = false;
+  optimizeReview.outcome = "";
+  optimizeReview.steps = [];
+  optimizeReview.activeStep = -1;
+  modal.classList.remove("hidden", "docked");
+  modal.setAttribute("aria-modal", "true");
+  const card = modal.querySelector(".optimize-dialog-card");
+  if (card) {
+    card.classList.remove("running", "done", "failed", "just-docked",
+                          "docked-result");
+    card.style.cssText = "";
+  }
+  const list = $("#optimize-list");
+  if (list) list.classList.remove("hidden");
+  const progress = $("#optimize-progress");
+  if (progress) progress.classList.add("hidden");
   document.body.classList.add("optimize-open");
 }
 
 function closeOptimizeModal() {
+  if (optimizeReview.running) return;
   optimizeReview.open = false;
+  optimizeReview.docked = false;
+  optimizeReview.running = false;
+  if (optimizeReview.dockAnim) {
+    try { optimizeReview.dockAnim.cancel(); } catch (_) { /* ignore */ }
+    optimizeReview.dockAnim = null;
+  }
   const modal = $("#optimize-modal");
-  if (modal) modal.classList.add("hidden");
+  if (modal) {
+    modal.classList.add("hidden");
+    modal.classList.remove("docked");
+    modal.setAttribute("aria-modal", "true");
+    const card = modal.querySelector(".optimize-dialog-card");
+    if (card) {
+      card.classList.remove("running", "done", "failed", "just-docked",
+                            "docked-result");
+      card.style.cssText = "";
+    }
+  }
   document.body.classList.remove("optimize-open");
 }
 
@@ -757,16 +980,143 @@ function setOptimizeMode(mode) {
   const disable = mode === "disable";
   const card = $("#optimize-modal .optimize-dialog-card");
   if (card) card.dataset.mode = mode;
-  const badge = $("#optimize-badge-icon");
-  if (badge) setIconHref(badge, disable ? "i-x" : "i-spark");
-  $("#optimize-title").textContent = disable
-    ? "Turn off optimization" : "Optimize this build";
-  $("#optimize-text").textContent = disable
-    ? "These changes will be undone. Worlds, screenshots and everything "
-      + "you tuned yourself stay as they are."
-    : "The launcher will make the changes below. Untick anything you do "
-      + "not want; Cancel changes nothing.";
+  optimizeSetBadge(disable ? "i-x" : "i-spark");
+  optimizeSetHead(disable ? "Turn off optimization" : "Optimize this build",
+    disable
+      ? "These changes will be undone. Worlds, screenshots and everything "
+        + "you tuned yourself stay as they are."
+      : "The launcher will make the changes below. Untick anything you do "
+        + "not want; Cancel changes nothing.");
   updateOptimizeApply();
+}
+
+/* Lift the review card out of the centre and land it in the top-right
+   corner as the compact run card. The geometry is animated explicitly from
+   the measured review rect to the docked rect, then the card settles with a
+   short spring and a light sheen passes over it. */
+function dockOptimizeCard(disable) {
+  const modal = $("#optimize-modal");
+  const card = modal && modal.querySelector(".optimize-dialog-card");
+  if (!modal || !card) return;
+  const first = card.getBoundingClientRect();
+
+  modal.classList.add("docked");
+  modal.setAttribute("aria-modal", "false");
+  card.classList.add("running", "docked-result");
+  card.classList.remove("done", "failed", "just-docked");
+  optimizeReview.docked = true;
+  document.body.classList.remove("optimize-open");
+
+  const list = $("#optimize-list");
+  if (list) list.classList.add("hidden");
+  const progress = $("#optimize-progress");
+  if (progress) progress.classList.remove("hidden");
+  optimizeStatus("");
+  optimizeSetHead(
+    disable ? "Turning off optimization…" : "Optimizing this build…",
+    optimizeStepText(optimizeReview.steps[optimizeReview.activeStep], disable));
+  optimizeSetBadge("i-spark");
+  const caption = $("#optimize-progress-caption");
+  if (caption) caption.textContent = "Applying changes";
+  renderOptimizeProgress();
+
+  const last = card.getBoundingClientRect();
+  if (typeof card.animate !== "function") {
+    card.classList.add("just-docked");
+    return;
+  }
+  card.style.position = "fixed";
+  card.style.left = `${first.left}px`;
+  card.style.top = `${first.top}px`;
+  card.style.right = "auto";
+  card.style.bottom = "auto";
+  card.style.width = `${first.width}px`;
+  card.style.height = `${first.height}px`;
+  card.style.maxWidth = "none";
+  card.style.maxHeight = "none";
+  card.style.margin = "0";
+  card.style.borderRadius = "18px";
+  void card.offsetWidth;
+  const anim = card.animate([
+    {
+      left: `${first.left}px`,
+      top: `${first.top}px`,
+      width: `${first.width}px`,
+      height: `${first.height}px`,
+      borderRadius: "18px",
+    },
+    {
+      left: `${last.left}px`,
+      top: `${last.top}px`,
+      width: `${last.width}px`,
+      height: `${last.height}px`,
+      borderRadius: "16px",
+    },
+  ], {
+    duration: 640,
+    easing: "cubic-bezier(.22, 1, .36, 1)",
+    fill: "both",
+  });
+  optimizeReview.dockAnim = anim;
+  let settled = false;
+  anim.onfinish = () => {
+    if (settled) return;
+    settled = true;
+    if (optimizeReview.dockAnim === anim) optimizeReview.dockAnim = null;
+    card.style.cssText = "";
+    try { anim.cancel(); } catch (_) { /* ignore */ }
+    if (!optimizeReview.docked) return;
+    card.classList.add("just-docked");
+    window.setTimeout(() => card.classList.remove("just-docked"), 900);
+    if (typeof card.animate === "function") {
+      card.animate([
+        { transform: "scale(1.035)" },
+        { transform: "scale(.994)" },
+        { transform: "scale(1)" },
+      ], { duration: 380, easing: "cubic-bezier(.2, .8, .2, 1)" });
+    }
+  };
+}
+
+function finishOptimizeRun(result, disable) {
+  const ok = !!(result && result.ok);
+  optimizeReview.running = false;
+  optimizeReview.outcome = ok ? "ok" : "error";
+  const steps = optimizeReview.steps || [];
+  if (ok) {
+    for (const step of steps) {
+      if (step.state === "active" || step.state === "pending") {
+        step.state = "done";
+      }
+    }
+  } else {
+    for (const step of steps) {
+      if (step.state === "active") step.state = "failed";
+    }
+  }
+  optimizeReview.activeStep = -1;
+  const modal = $("#optimize-modal");
+  const card = modal && modal.querySelector(".optimize-dialog-card");
+  if (card) {
+    card.classList.remove("running");
+    card.classList.toggle("done", ok);
+    card.classList.toggle("failed", !ok);
+  }
+  const message = (result && (result.message || result.error)) || "";
+  optimizeSetHead(
+    ok ? (disable ? "Optimization turned off" : "Build optimized")
+       : (disable ? "Could not turn off optimization"
+                  : "Optimization stopped"),
+    message || (ok ? "Done." : "Something went wrong."));
+  optimizeSetBadge(ok ? "i-check" : "i-x");
+  const failedSteps = steps.some((step) => step.state === "failed");
+  const caption = $("#optimize-progress-caption");
+  if (caption) {
+    caption.textContent = ok
+      ? (failedSteps ? "Completed with issues" : "Completed")
+      : "Stopped";
+  }
+  renderOptimizeProgress();
 }
 
 async function optimizeProfile() {
@@ -836,42 +1186,40 @@ async function openOptimizeDisable() {
 }
 
 async function applyOptimizePlan() {
-  if (!S.instance || optimizeReview.busy) return;
+  if (!S.instance || optimizeReview.busy || optimizeReview.running) return;
   const disable = optimizeReview.mode === "disable";
   const ids = disable ? [] : optimizeSelectedIds();
   if (!disable && !ids.length) return;
   if (disable && !(optimizeReview.plan && optimizeReview.plan.ok)) return;
   optimizeReview.busy = true;
+  optimizeReview.running = true;
+  optimizeReview.outcome = "";
+  optimizeReview.steps = optimizeBuildSteps(disable);
+  if (optimizeReview.steps.length) {
+    optimizeReview.steps[0].state = "active";
+    optimizeReview.activeStep = 0;
+  } else {
+    optimizeReview.activeStep = -1;
+  }
   updateOptimizeApply();
-  // Close the review first: installs can take a while and are reported by the
-  // status bar and the mods pane instead of a frozen dialog.
-  closeOptimizeModal();
+  // Keep the dialog as the single place the run is reported: it flies to the
+  // top-right corner and shows live progress until the task finishes.
+  dockOptimizeCard(disable);
   const busyText = disable ? "Turning off optimization…"
     : "Optimizing the build…";
   setStatus(busyText);
-  const working = typeof showNotice === "function"
-    ? showNotice(busyText, {
-      title: busyText, icon: disable ? "i-x" : "i-spark",
-      duration: 600000,
-    })
-    : null;
-  if (working) working.classList.add("notice-busy");
   let result;
   try {
     result = await call(disable ? "optimize_disable" : "optimize_apply",
                         ...(disable ? [] : [ids]));
   } finally {
     optimizeReview.busy = false;
-    if (working && working.isConnected) working.remove();
   }
-  if (!result) return;
+  if (!result) {
+    result = { ok: false, error: "The task did not return a result." };
+  }
+  finishOptimizeRun(result, disable);
   setStatus(result.message || result.error || "Done.", !result.ok);
-  if (result.ok) {
-    showNotice(result.message || (disable
-      ? "Optimization turned off." : "Build optimized."), {
-      title: disable ? "Optimization turned off" : "Build optimized",
-    });
-  }
   await refreshState();
   await loadProfileContents(true, true);
 }
@@ -1561,7 +1909,7 @@ function paintModRow(mod) {
 
 /* Compact icon action for a pane row: the icon alone, with its name shown
    underneath on hover (the same label the file toolbar uses). */
-function rowActionButton(icon, title, onClick, danger = false) {
+function paneRowActionButton(icon, title, onClick, danger = false) {
   const button = elem("button", "btn ghost pane-icon-btn quick files-tool row-act"
     + (danger ? " danger" : ""));
   button.type = "button";
@@ -1644,16 +1992,16 @@ function buildModRow(mod) {
   if (update && update.update_available) {
     const updateTitle = update.latest_version
       ? `Update to ${update.latest_version}` : "Update this mod";
-    const updateButton = rowActionButton("i-refresh", updateTitle,
+    const updateButton = paneRowActionButton("i-refresh", updateTitle,
       () => updatePaneMod(mod));
     updateButton.classList.add("pane-row-update");
     actions.appendChild(updateButton);
   }
-  const change = rowActionButton("i-edit", "Choose version",
+  const change = paneRowActionButton("i-edit", "Choose version",
     () => openModVersions(mod));
   change.disabled = !!mods.busy;
   actions.appendChild(change);
-  const button = rowActionButton("i-trash", "Uninstall",
+  const button = paneRowActionButton("i-trash", "Uninstall",
     () => uninstallPaneMod(mod), true);
   button.disabled = !!mods.busy;
   actions.appendChild(button);

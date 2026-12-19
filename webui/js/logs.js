@@ -53,6 +53,34 @@ function clearLogsView(state = logs) {
   if (consoleEl) consoleEl.replaceChildren();
 }
 
+async function shareLogOnMclogs(kind, button, slug) {
+  if (!button || button.dataset.shareBusy === "1") return;
+  button.dataset.shareBusy = "1";
+  const label = button.querySelector("[data-share-label]") || button;
+  const original = label.textContent;
+  label.textContent = "Uploading…";
+  setStatus("Uploading log to mclo.gs…");
+  let result = null;
+  try {
+    result = kind === "game"
+      ? await call("share_game_log", slug || "")
+      : await call("share_launcher_log");
+  } catch (_) {
+    result = null;
+  }
+  delete button.dataset.shareBusy;
+  label.textContent = original;
+  if (result && result.ok && result.url) {
+    await copyStatusText(result.url);
+    setStatus(`Log shared: ${result.url} — link copied to clipboard.`);
+    if (typeof showNotice === "function") {
+      showNotice(`mclo.gs link copied: ${result.url}`, { title: "Log shared" });
+    }
+  } else {
+    setStatus((result && result.error) || "Could not share the log.", true);
+  }
+}
+
 async function openLogs() {
   stopLogsTimer();
   clearLogsView(logs);

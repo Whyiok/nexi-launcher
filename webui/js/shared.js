@@ -87,10 +87,12 @@ function renderSharedCard(info) {
     $("#btn-shared-save").classList.toggle("hidden", !owner || missing);
     $("#btn-shared-sync").classList.toggle("hidden", missing);
     const stop = $("#btn-shared-unpublish");
-    stop.textContent = sharedState.confirmStop
+    const stopLabel = $("#shared-unpublish-label") || stop;
+    stopLabel.textContent = sharedState.confirmStop
       ? "Click again to confirm"
       : (owner ? "Stop sharing" : "Stop following");
     stop.classList.toggle("danger", !!sharedState.confirmStop);
+    stop.setAttribute("aria-label", stopLabel.textContent);
     renderSharedMembers(info, owner && !missing);
   } else {
     sharedState.confirmStop = false;
@@ -303,8 +305,10 @@ function sharedResetStop() {
   sharedState.stopTimer = 0;
   const stop = $("#btn-shared-unpublish");
   if (stop) {
-    stop.textContent = sharedState.lastInfo && sharedState.lastInfo.owner
+    const stopLabel = $("#shared-unpublish-label") || stop;
+    stopLabel.textContent = sharedState.lastInfo && sharedState.lastInfo.owner
       ? "Stop sharing" : "Stop following";
+    stop.setAttribute("aria-label", stopLabel.textContent);
     stop.classList.remove("danger");
   }
 }
@@ -313,7 +317,9 @@ async function sharedUnpublish() {
   if (!sharedState.confirmStop) {
     sharedState.confirmStop = true;
     const stop = $("#btn-shared-unpublish");
-    stop.textContent = "Click again to confirm";
+    const stopLabel = $("#shared-unpublish-label") || stop;
+    stopLabel.textContent = "Click again to confirm";
+    stop.setAttribute("aria-label", stopLabel.textContent);
     stop.classList.add("danger");
     sharedState.stopTimer = setTimeout(sharedResetStop, 4000);
     return;

@@ -695,6 +695,44 @@ function syncAccountSkinPreview(result) {
   drawAccountSkinPreview();
 }
 
+/* Paint the 8×8 head (base + hat layer) from a local skin texture into an
+   avatar slot. Falls back to the initial letter when the PNG cannot load. */
+function paintSkinFace(slot, dataUrl, fallback) {
+  if (!slot) return;
+  const token = Number(slot.dataset.faceToken || 0) + 1;
+  slot.dataset.faceToken = String(token);
+  slot.textContent = fallback || "?";
+  if (!dataUrl) return;
+  const img = new Image();
+  img.onload = () => {
+    if (Number(slot.dataset.faceToken) !== token) return;
+    const tex = prepareSkinTexture(img);
+    const canvas = document.createElement("canvas");
+    canvas.width = 8;
+    canvas.height = 8;
+    canvas.setAttribute("aria-hidden", "true");
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(tex, 8, 8, 8, 8, 0, 0, 8, 8);
+    ctx.drawImage(tex, 40, 8, 8, 8, 0, 0, 8, 8);
+    slot.replaceChildren(canvas);
+  };
+  img.src = dataUrl;
+}
+
+function renderSkinAccountFaces() {
+  const accounts = S.accounts || [];
+  const current = accounts.find((account) => account.id === skin.account);
+  const letter = current ? (current.name || "?").slice(0, 1) : "?";
+  const data = current ? skin.data : "";
+  paintSkinFace($("#skin-account-face"), data, letter);
+  const row = document.querySelector(
+    `.skin-account-option[data-account-id="${CSS.escape(skin.account || "")}"]`);
+  if (row) {
+    paintSkinFace(row.querySelector(".skin-account-option-face"), data, letter);
+  }
+}
+
 function skinAccountType(account) {
   return String(account.label
     || { microsoft: "Microsoft", nexi: "Nexi" }[account.type] || "Account");
@@ -837,6 +875,7 @@ function applySkinState(result, fromCache) {
   if (!result || !result.ok) {
     skin.data = "";
     skin.type = "";
+    renderSkinAccountFaces();
     setSkinVariantButtons("classic");
     setSkinVariantEnabled(false);
     drawSkinPreview("", "classic");
@@ -856,6 +895,7 @@ function applySkinState(result, fromCache) {
   skin.data = result.skin || "";
   skin.variant = result.variant === "slim" ? "slim" : "classic";
   skin.type = result.type || "";
+  renderSkinAccountFaces();
   if (typeof syncAccountSkinPreview === "function") {
     syncAccountSkinPreview(result);
   }

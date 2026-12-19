@@ -25,6 +25,9 @@ function queueModsReload(slug) {
 function handleEvent(ev) {
   switch (ev.t) {
     case "status":
+      if (typeof optimizeHandleStatus === "function") {
+        optimizeHandleStatus(ev);
+      }
       if (ev.screen === "create") screenStatus("create", ev.text, ev.error);
       else if (ev.screen === "loaders") setLoaderStatus(ev.text, ev.error);
       else if (ev.screen === "mods") screenStatus("mods", ev.text, ev.error);

@@ -121,6 +121,11 @@
       .oe-status { margin: 0; font-size: 12px; color: var(--dim); }
       .oe-status.error { color: #ff8a8a; }
 
+      /* Ely.by's wordmark: a wide mark that sits on the tile's usual
+         background and takes the theme colour, like every other icon. */
+      .account-add-icon .icon.ely-logo {
+        width: 21px; height: auto; fill: currentColor; stroke: none; }
+
       /* Accounts tab: the plugin lays out the roster itself, so the
          launcher's stylesheet stays untouched. */
       .account-roster.oe-roster { display: grid;
@@ -222,7 +227,26 @@
     const button = api.element("button", "account-add-btn");
     button.type = "button";
     const icon = api.element("span", "account-add-icon");
-    icon.innerHTML = '<svg class="icon"><use href="#i-network"/></svg>';
+    /* Ely.by's wordmark, traced from the service's own logo ("Ely" with the
+       hooked y), so the button shows the brand instead of a generic globe.
+       The mark keeps the tile's own background and follows the theme colour. */
+    icon.innerHTML = '<svg class="icon ely-logo" viewBox="0 0 296 279">'
+      + '<path d="M3 14L106 14L109 15L109 34L108 35L28 35L27 36L27 101L28 102L98 102'
+      + 'L98 122L28 122L27 123L27 196L28 197L110 197L110 217L0 217L0 15L2 15Z'
+      + 'M135 0L162 0L162 217L135 217L135 1Z'
+      + 'M184 67L213 67L215 74L215 79L218 87L219 96L222 103L222 108L225 117L225 122'
+      + 'L228 130L228 135L232 147L232 152L235 160L235 165L236 166L237 173L239 175'
+      + 'L243 162L244 154L247 146L248 138L250 134L253 117L257 107L257 102L259 98'
+      + 'L260 90L262 86L263 77L265 73L266 67L296 67L291 82L291 86L288 92L287 99'
+      + 'L285 102L284 110L282 113L281 120L278 127L278 131L276 134L274 144L268 161'
+      + 'L268 165L264 175L264 179L262 182L261 190L259 193L258 200L255 207L255 211'
+      + 'L252 217L251 224L248 231L248 235L245 241L245 245L241 252L240 256L238 258'
+      + 'L238 260L235 263L235 265L232 269L224 275L213 279L202 279L193 276L195 259'
+      + 'L196 257L209 257L216 251L224 232L224 228L227 221L227 213L224 206L223 199'
+      + 'L220 193L220 189L217 183L217 179L214 172L214 168L204 138L203 131L201 128'
+      + 'L201 124L197 115L197 111L194 104L193 97L191 94L191 90L188 83L188 79L184 71'
+      + 'L184 68Z"/>'
+      + "</svg>";
     const text = api.element("span", "account-add-text");
     text.appendChild(api.element("span", "account-add-title", s.addEly));
     text.appendChild(api.element("span", "account-add-sub", s.browserShort));

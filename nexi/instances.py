@@ -538,6 +538,24 @@ def profile_banner_path(root, name):
     return path
 
 
+def profile_needs_banner(root, record):
+    """True for a profile created before default banners existed.
+
+    An explicit ``banner`` entry (including an empty one written when the
+    user removed the banner) and any banner file already on disk both win:
+    the backfill must never replace a choice the user made.
+    """
+    if not isinstance(record, dict) or "banner" in record:
+        return False
+    try:
+        for path in Path(root).glob("banner.*"):
+            if path.is_file() and path.suffix.lower() in BANNER_SUFFIXES:
+                return False
+    except OSError:
+        return False
+    return True
+
+
 IMAGE_SUFFIXES = ICON_SUFFIXES | {".tga"}
 
 

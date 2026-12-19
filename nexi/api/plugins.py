@@ -1,10 +1,7 @@
 """Bridge methods for the plugin system."""
 
-import os
-from pathlib import Path
-
 from ..logging_setup import log
-from ..util import open_in_system, pick_file
+from ..util import open_in_system
 
 
 class PluginsApi:
@@ -33,28 +30,6 @@ class PluginsApi:
 
     def plugins_call(self, plugin_id, action, payload=None):
         return self._plugins.call(plugin_id, action, payload)
-
-    def plugins_set_avatar(self, plugin_id):
-        """Pick an image and use it as the plugin's avatar."""
-        ident = str(plugin_id or "").strip()
-        if not ident:
-            return {"ok": False, "error": "Choose a plugin first."}
-        if os.name != "nt":
-            return {"ok": False, "error": "The image picker needs Windows."}
-        try:
-            picked = pick_file(
-                "Select a plugin avatar",
-                (("Images", "*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp"),
-                 ("All files", "*.*")))
-        except OSError as exc:
-            return {"ok": False,
-                    "error": f"Could not open the file picker: {exc}"}
-        if not picked:
-            return {"ok": False, "cancelled": True}
-        return self._plugins.set_avatar(ident, Path(picked))
-
-    def plugins_clear_avatar(self, plugin_id):
-        return self._plugins.clear_avatar(plugin_id)
 
     def plugins_open_folder(self, plugin_id=""):
         ident = str(plugin_id or "").strip()

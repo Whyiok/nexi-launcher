@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from nexi import banners
+from nexi.instances import profile_needs_banner
 
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 2048
@@ -168,6 +169,26 @@ class BannerTests(unittest.TestCase):
         })
         self.assertIsNone(banners.default_banner("../../evil"))
         self.assertEqual(list(self.folder.iterdir()), [])
+
+
+class BannerBackfillTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def test_legacy_profile_without_banner_needs_one(self):
+        self.assertTrue(profile_needs_banner(self.root, {"version": "1.21.4"}))
+
+    def test_explicit_choice_is_never_overwritten(self):
+        self.assertFalse(profile_needs_banner(
+            self.root, {"version": "1.21.4", "banner": "banner.png"}))
+        self.assertFalse(profile_needs_banner(
+            self.root, {"version": "1.21.4", "banner": ""}))
+
+    def test_existing_banner_file_blocks_the_backfill(self):
+        (self.root / "banner.jpg").write_bytes(JPEG)
+        self.assertFalse(profile_needs_banner(self.root, {"version": "1.21.4"}))
 
 
 if __name__ == "__main__":

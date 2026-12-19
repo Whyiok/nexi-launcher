@@ -1,8 +1,9 @@
-"""Fabric / Forge / NeoForge build lists and installers."""
+"""Fabric / Quilt / Forge / NeoForge build lists and installers."""
 
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -20,6 +21,9 @@ from .versions import (list_versions, load_version, neoforge_loader_version,
 
 
 FABRIC_META = "https://meta.fabricmc.net/v2"
+
+
+QUILT_META = "https://meta.quiltmc.org/v3"
 
 
 FORGE_PROMOTIONS = ("https://files.minecraftforge.net/net/minecraftforge/"
@@ -59,7 +63,8 @@ PRISM_CACHE_SECONDS = 600
 _prism_cache = {"at": 0.0, "entries": None}
 
 
-LOADER_KEYS = {"Fabric": "fabric", "Forge": "forge", "NeoForge": "neoforge"}
+LOADER_KEYS = {"Fabric": "fabric", "Quilt": "quilt", "Forge": "forge",
+               "NeoForge": "neoforge"}
 
 
 MAX_BUILDS = 20
@@ -163,6 +168,42 @@ def fabric_builds(game_version: str):
     return builds
 
 
+def _quilt_sort_key(version: str):
+    """Newest stable Quilt loader first.
+
+    Quilt's list is not ordered, so sort on the numeric release and keep
+    preview builds below the stable ones.
+    """
+    text = str(version or "").lower()
+    core = text.split("-")[0].split("+")[0]
+    numbers = []
+    for part in core.split("."):
+        if not part.isdigit():
+            break
+        numbers.append(int(part))
+    stable = 0 if re.search(r"(alpha|beta|rc|pre|snapshot)", text) else 1
+    return (stable, numbers)
+
+
+def quilt_builds(game_version: str):
+    """(value, label) pairs, newest stable build first."""
+    url = (f"{QUILT_META}/versions/loader/"
+           f"{urllib.parse.quote(game_version, safe='')}")
+    data = json.loads(http_get(url, timeout=60).decode("utf-8"))
+    builds = []
+    for entry in data:
+        loader = entry.get("loader") or entry
+        version = (loader.get("version") if isinstance(loader, dict)
+                   else str(loader or ""))
+        version = str(version or entry.get("version") or "").strip()
+        if not version:
+            continue
+        stable = not re.search(r"(alpha|beta|rc|pre)", version.lower())
+        builds.append((version, f"{version}  · stable" if stable else version))
+    builds.sort(key=lambda item: _quilt_sort_key(item[0]), reverse=True)
+    return builds[:MAX_BUILDS]
+
+
 def forge_builds(game_version: str):
     try:
         promotions = json.loads(http_get(FORGE_PROMOTIONS, timeout=60).decode("utf-8"))
@@ -230,6 +271,8 @@ def neoforge_builds(game_version: str, notify=None):
 def loader_builds(loader_key: str, game_version: str, notify=None):
     if loader_key == "fabric":
         return fabric_builds(game_version)
+    if loader_key == "quilt":
+        return quilt_builds(game_version)
     if loader_key == "forge":
         return forge_builds(game_version)
     return neoforge_builds(game_version, notify)
@@ -360,18 +403,20 @@ def run_installer_with_retries(java: str, installer: Path, log, cancel=None,
             time.sleep(1)
 
 
-def install_fabric(game_version: str, loader_version: str, log,
-                   progress=None, cancel=None) -> str:
-    url = (f"{FABRIC_META}/versions/loader/"
-           f"{urllib.parse.quote(game_version, safe='')}/"
-           f"{urllib.parse.quote(loader_version, safe='')}/profile/json")
-    log(f"Fetching Fabric {loader_version} profile for {game_version}…")
+def _install_profile_json(url: str, label: str, version_id: str,
+                          game_version: str, log, progress=None,
+                          cancel=None) -> str:
+    """Write a loader profile JSON and fetch the libraries it lists.
+
+    Fabric and Quilt publish a ready version JSON instead of an installer
+    jar, so the same download-and-save path serves both.
+    """
+    log(f"Fetching {label} profile…")
     profile = json.loads(http_get(url, timeout=60).decode("utf-8"))
-    version_id = profile.get("id") or f"fabric-loader-{loader_version}-{game_version}"
+    version_id = profile.get("id") or version_id
     profile["id"] = version_id
     profile.setdefault("inheritsFrom", game_version)
     profile.setdefault("type", "release")
-
     folder = MC / "versions" / version_id
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{version_id}.json").write_text(
@@ -399,8 +444,30 @@ def install_fabric(game_version: str, loader_version: str, log,
         done += 1
         if progress and total:
             progress(done, total)
-    log(f"Fabric profile ready: {version_id}")
+    log(f"{label} profile ready: {version_id}")
     return version_id
+
+
+def install_fabric(game_version: str, loader_version: str, log,
+                   progress=None, cancel=None) -> str:
+    url = (f"{FABRIC_META}/versions/loader/"
+           f"{urllib.parse.quote(game_version, safe='')}/"
+           f"{urllib.parse.quote(loader_version, safe='')}/profile/json")
+    return _install_profile_json(
+        url, f"Fabric {loader_version}",
+        f"fabric-loader-{loader_version}-{game_version}", game_version, log,
+        progress, cancel)
+
+
+def install_quilt(game_version: str, loader_version: str, log,
+                  progress=None, cancel=None) -> str:
+    url = (f"{QUILT_META}/versions/loader/"
+           f"{urllib.parse.quote(game_version, safe='')}/"
+           f"{urllib.parse.quote(loader_version, safe='')}/profile/json")
+    return _install_profile_json(
+        url, f"Quilt {loader_version}",
+        f"quilt-loader-{loader_version}-{game_version}", game_version, log,
+        progress, cancel)
 
 
 def neoforge_runtime_missing(version_id: str) -> list:
@@ -482,6 +549,9 @@ def install_loader(loader_key: str, game_version: str, loader_version: str,
     if loader_key == "fabric":
         return install_fabric(game_version, loader_version, log, progress,
                               cancel)
+    if loader_key == "quilt":
+        return install_quilt(game_version, loader_version, log, progress,
+                             cancel)
 
     if cancel is not None and cancel.is_set():
         raise InstallCancelled()

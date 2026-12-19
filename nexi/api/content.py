@@ -5,7 +5,8 @@ import tempfile
 from pathlib import Path
 
 from ..curseforge import (
-    CurseForgeError, curseforge_icon, curseforge_versions, search_curseforge,
+    CurseForgeError, curseforge_icon, curseforge_project,
+    curseforge_versions, search_curseforge,
 )
 from ..instances import (
     PACK_DIRS, PACK_LABELS, installed_mod_entry, installed_pack_entry,
@@ -16,7 +17,7 @@ from ..modrinth import (
     mod_versions, modrinth_get, primary_file, search_modrinth,
 )
 from ..net import download_file
-from ..util import safe_filename
+from ..util import open_in_system, safe_filename
 
 
 class ContentApi:
@@ -85,19 +86,61 @@ class ContentApi:
                     "kind": kind, "source": source, "total": 0,
                     "offset": offset, "error": f"Search failed: {exc}"}
         return {
-            "hits": [{
-                "project_id": hit.get("project_id", ""),
-                "slug": hit.get("slug", ""),
-                "title": hit.get("title", kind),
-                "downloads": hit.get("downloads", 0),
-                "author": hit.get("author") or "",
-                "description": hit.get("description", ""),
-                "icon_url": hit.get("icon_url") or "",
-                "source": hit.get("source") or source,
-            } for hit in hits],
+            "hits": [self._search_hit(hit, kind, source) for hit in hits],
             "game": game, "loader": loader, "kind": kind, "source": source,
             "total": total, "offset": offset, "error": "",
         }
+
+    @staticmethod
+    def _search_hit(hit, kind, source):
+        categories = hit.get("categories")
+        if not isinstance(categories, list):
+            categories = []
+        versions = hit.get("versions")
+        if not isinstance(versions, list):
+            versions = []
+        license_value = hit.get("license")
+        if isinstance(license_value, dict):
+            license_value = license_value.get("name") or license_value.get("id") or ""
+        if source == "modrinth":
+            updated = hit.get("date_modified") or ""
+            published = hit.get("date_created") or ""
+            followers = hit.get("follows") or 0
+        else:
+            updated = hit.get("updated") or ""
+            published = hit.get("published") or ""
+            followers = 0
+        try:
+            downloads = int(hit.get("downloads") or 0)
+        except (TypeError, ValueError):
+            downloads = 0
+        try:
+            followers = int(followers or 0)
+        except (TypeError, ValueError):
+            followers = 0
+        return {
+            "project_id": str(hit.get("project_id") or ""),
+            "slug": str(hit.get("slug") or ""),
+            "title": str(hit.get("title") or kind),
+            "downloads": downloads,
+            "followers": followers,
+            "author": str(hit.get("author") or ""),
+            "description": str(hit.get("description") or ""),
+            "icon_url": str(hit.get("icon_url") or ""),
+            "source": str(hit.get("source") or source),
+            "categories": [str(item) for item in categories if item],
+            "versions": [str(item) for item in versions if item],
+            "updated": str(updated or ""),
+            "published": str(published or ""),
+            "license": str(license_value or ""),
+        }
+
+    @staticmethod
+    def _safe_int(value):
+        try:
+            return int(value or 0)
+        except (TypeError, ValueError):
+            return 0
 
     def content_status(self, kind, project_id, loader="any", slug=None,
                        instance_slug=None):
@@ -119,6 +162,256 @@ class ContentApi:
             "version_id": str(entry.get("version_id") or ""),
             "version_number": str(entry.get("version_number") or ""),
         }
+
+    def content_details(self, kind, project_id, loader="any", slug=None,
+                        game_version=None, source="modrinth",
+                        instance_slug=None):
+        """Project page record for the details pane and the full-page view."""
+        kind = self._content_kind(kind)
+        source = self._content_source(source)
+        project = str(project_id or "")
+        result = {
+            "ok": True,
+            "project_id": project,
+            "source": source,
+            "title": "",
+            "slug": str(slug or ""),
+            "author": "",
+            "description": "",
+            "body": "",
+            "icon_url": "",
+            "categories": [],
+            "loaders": [],
+            "game_versions": [],
+            "downloads": 0,
+            "followers": 0,
+            "license": "",
+            "license_url": "",
+            "updated": "",
+            "published": "",
+            "links": {},
+            "gallery": [],
+            "version": "",
+            "error": "",
+        }
+        if not project:
+            result["ok"] = False
+            result["error"] = "No project selected."
+            return result
+        _instance, profile_game, _detected = self._instance_game(instance_slug)
+        game = str(game_version or "") or profile_game or ""
+        loader = str(loader or "any")
+        if source == "curseforge":
+            self._curseforge_details(result, kind, project, game, loader)
+        else:
+            self._modrinth_details(result, project)
+        try:
+            if kind == "mod" and hasattr(self, "_versions_for_profile"):
+                versions = self._versions_for_profile(source, project, game,
+                                                      loader)
+            else:
+                versions = self._versions(source, project, game, loader, kind)
+            if versions:
+                result["version"] = str(
+                    versions[0].get("version_number")
+                    or versions[0].get("name") or "")
+        except Exception as exc:
+            logging.debug("Content version lookup failed: %s", exc)
+        return result
+
+    @classmethod
+    def _modrinth_details(cls, result, project):
+        try:
+            record = modrinth_get(f"/project/{project}", timeout=30)
+        except Exception as exc:
+            result["error"] = str(exc)
+            return
+        if not isinstance(record, dict):
+            return
+        license_info = (record.get("license")
+                        if isinstance(record.get("license"), dict) else {})
+        loader_names = {
+            "fabric", "forge", "quilt", "neoforge", "fabric-loader",
+            "forge-loader", "neoforge-loader", "quilt-loader", "liteloader",
+            "rift", "modloader", "minecraft", "paper", "purpur", "spigot",
+            "bukkit", "folia", "velocity", "bungeecord", "waterfall",
+        }
+        raw_categories = record.get("categories")
+        if not isinstance(raw_categories, list):
+            raw_categories = []
+        extra_categories = record.get("additional_categories")
+        if isinstance(extra_categories, list):
+            raw_categories = raw_categories + extra_categories
+        categories = []
+        for item in raw_categories:
+            name = str(item or "").strip()
+            if (not name or name.lower() in loader_names
+                    or name in categories):
+                continue
+            categories.append(name)
+        versions = []
+        for item in record.get("game_versions") or []:
+            name = str(item or "").strip()
+            if name and name not in versions:
+                versions.append(name)
+        slug = str(record.get("slug") or result.get("slug") or "")
+        project_type = str(record.get("project_type") or "mod")
+        links = {}
+        if slug:
+            links["site"] = f"https://modrinth.com/{project_type}/{slug}"
+        for key, field in (
+                ("source", "source_url"), ("issues", "issues_url"),
+                ("wiki", "wiki_url"), ("discord", "discord_url")):
+            value = str(record.get(field) or "").strip()
+            if value:
+                links[key] = value
+        gallery = []
+        for item in record.get("gallery") or []:
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("url") or item.get("raw_url") or "").strip()
+            if not url:
+                continue
+            gallery.append({
+                "url": url,
+                "title": str(item.get("title") or ""),
+                "description": str(item.get("description") or ""),
+            })
+        raw_loaders = record.get("loaders")
+        if not isinstance(raw_loaders, list):
+            raw_loaders = []
+        result.update({
+            "title": str(record.get("title") or ""),
+            "slug": slug,
+            "description": str(record.get("description") or ""),
+            "body": str(record.get("body") or ""),
+            "icon_url": str(record.get("icon_url") or ""),
+            "categories": categories,
+            "loaders": [str(item) for item in raw_loaders if item],
+            "game_versions": versions,
+            "downloads": cls._safe_int(record.get("downloads")),
+            "followers": cls._safe_int(record.get("followers")),
+            "license": str(license_info.get("name")
+                           or license_info.get("id") or ""),
+            "license_url": str(license_info.get("url") or ""),
+            "updated": str(record.get("updated") or ""),
+            "published": str(record.get("published") or ""),
+            "links": links,
+            "gallery": gallery,
+        })
+
+    @classmethod
+    def _curseforge_details(cls, result, kind, project, game, loader):
+        record = {}
+        try:
+            record = curseforge_project(project, timeout=30)
+        except Exception:
+            record = {}
+        if not isinstance(record, dict) or not record:
+            # No API key: the keyless mirror still knows the summary, icon,
+            # downloads and supported versions of the project.
+            try:
+                hits, _total = search_curseforge(project, game, loader, kind)
+            except Exception as exc:
+                result["error"] = str(exc)
+                return
+            if hits:
+                hit = hits[0]
+                result.update({
+                    "title": str(hit.get("title") or ""),
+                    "slug": str(hit.get("slug") or ""),
+                    "description": str(hit.get("description") or ""),
+                    "icon_url": str(hit.get("icon_url") or ""),
+                    "categories": list(hit.get("categories") or []),
+                    "game_versions": list(hit.get("versions") or []),
+                    "downloads": cls._safe_int(hit.get("downloads")),
+                    "updated": str(hit.get("updated") or ""),
+                    "published": str(hit.get("published") or ""),
+                    "license": str(hit.get("license") or ""),
+                })
+            return
+        authors = record.get("authors") or []
+        author = ""
+        if authors and isinstance(authors[0], dict):
+            author = str(authors[0].get("name") or "")
+        logo = record.get("logo") if isinstance(record.get("logo"), dict) else {}
+        categories = []
+        for raw in record.get("categories") or []:
+            if not isinstance(raw, dict):
+                continue
+            name = str(raw.get("name") or "").strip()
+            if name and name not in categories:
+                categories.append(name)
+        loaders = []
+        game_versions = []
+        loader_labels = {"forge", "fabric", "quilt", "neoforge"}
+        for raw in record.get("gameVersions") or []:
+            name = str(raw or "").strip()
+            if not name:
+                continue
+            low = name.lower()
+            if low in loader_labels or low.endswith("-loader") or "loader" in low:
+                if low not in loaders:
+                    loaders.append(low)
+            elif name not in game_versions:
+                game_versions.append(name)
+        license_info = record.get("license")
+        license_name = ""
+        license_url = ""
+        if isinstance(license_info, dict):
+            license_name = str(license_info.get("name") or "")
+            license_url = str(license_info.get("url") or "")
+        elif isinstance(license_info, str):
+            license_name = license_info
+        links_raw = (record.get("links")
+                     if isinstance(record.get("links"), dict) else {})
+        links = {}
+        for key, field in (
+                ("site", "websiteUrl"), ("source", "sourceUrl"),
+                ("issues", "issuesUrl"), ("wiki", "wikiUrl")):
+            value = str(links_raw.get(field) or "").strip()
+            if value:
+                links[key] = value
+        gallery = []
+        for item in record.get("screenshots") or []:
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("url") or item.get("thumbnailUrl")
+                      or "").strip()
+            if url:
+                gallery.append({
+                    "url": url,
+                    "title": str(item.get("title") or ""),
+                    "description": str(item.get("description") or ""),
+                })
+        result.update({
+            "title": str(record.get("name") or ""),
+            "slug": str(record.get("slug") or result.get("slug") or ""),
+            "author": author,
+            "description": str(record.get("summary") or ""),
+            "icon_url": str(logo.get("thumbnailUrl") or logo.get("url")
+                            or ""),
+            "categories": categories,
+            "loaders": loaders,
+            "game_versions": game_versions,
+            "downloads": cls._safe_int(record.get("downloadCount")),
+            "license": license_name,
+            "license_url": license_url,
+            "updated": str(record.get("dateModified") or ""),
+            "published": str(record.get("dateReleased") or ""),
+            "links": links,
+            "gallery": gallery,
+        })
+
+    def content_open_url(self, url=""):
+        value = str(url or "").strip()
+        if not value.lower().startswith(("http://", "https://")):
+            return {"ok": False, "error": "Only web links can be opened."}
+        try:
+            open_in_system(value)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True}
 
     def content_install(self, kind, project_id, loader="any", slug=None,
                         game_version=None, source="modrinth",
@@ -285,7 +578,7 @@ class ContentApi:
         try:
             with self._lock:
                 entry = installed_pack_entry(root, kind, project,
-                                             str(slug or ""), world)
+                                             str(slug or ""))
             if not entry:
                 return {"ok": False,
                         "error": f"This {label} is not installed in this profile."}

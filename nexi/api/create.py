@@ -992,9 +992,6 @@ class CreateApi:
                         "error": "This archive has no pack metadata — pick a "
                                  "Minecraft version on the New screen first, "
                                  "then import it again."}
-            if pack_loader == "quilt":
-                return {"ok": False,
-                        "error": "Quilt modpacks are not supported yet."}
             if pack_loader and pack_loader not in LOADER_LABELS:
                 return {"ok": False,
                         "error": f"Unknown mod loader in the pack: {pack_loader}"}

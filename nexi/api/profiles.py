@@ -170,13 +170,12 @@ class ProfilesApi:
                 "snow": bool(getattr(self, "snow", True)),
                 "language": self.language,
                 "nav_position": getattr(self, "nav_position", "top"),
-                "side_expanded": bool(getattr(self, "side_expanded", True)),
-                "side_width": int(getattr(self, "side_width", 232)),
+                "side_expanded": bool(getattr(self, "side_expanded", False)),
+                "side_width": int(getattr(self, "side_width", 46)),
                 "builds_position": getattr(self, "builds_position", "side"),
                 "vcs_folder": str(getattr(self, "vcs_folder", "") or ""),
                 "pet": self.pet,
                 "pet_spot": getattr(self, "pet_spot", "top"),
-                "custom_pets": self._custom_pets_payload(),
                 "onboarded": bool(getattr(self, "_onboarded", False)),
                 "legal_accepted": bool(getattr(self, "_legal_accepted", False)),
                 "java": self.java_path,
@@ -887,7 +886,9 @@ class ProfilesApi:
             return {"ok": False, "error": f"Could not remove the banner: {exc}"}
         data = read_instance(root)
         if data is not None:
-            data.pop("banner", None)
+            # Remember that the banner was removed on purpose so legacy
+            # backfill does not bring a default one back on the next start.
+            data["banner"] = ""
             write_instance(root, data)
         self.refresh_instances(select=self.selected_slug)
         return {"ok": True, "state": self.state()}

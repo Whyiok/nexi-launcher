@@ -522,6 +522,12 @@ def _replace_dir(target: Path) -> None:
 
 def _launch_command(*extra: str) -> tuple[list[str], str]:
     """Command and working directory that start this same launcher."""
+    # Under the Tauri shell Python is only the backend sidecar: restarting it
+    # would leave the window behind, so the shell executable is relaunched.
+    shell = os.environ.get("NEXI_TAURI_EXE", "").strip()
+    if shell:
+        exe = Path(shell).resolve()
+        return [str(exe), *extra], str(exe.parent)
     if getattr(sys, "frozen", False):
         exe = Path(sys.executable).resolve()
         return [str(exe), *extra], str(exe.parent)

@@ -112,6 +112,24 @@ pip install -r requirements.txt
 python launcher.py
 ```
 
+#### Оболочка на Tauri
+
+Интерфейс можно открыть в окне [Tauri](https://tauri.app) вместо pywebview:
+
+```powershell
+cd tauri
+cargo run              # из исходников: Rust-оболочка + python -m nexi.tauri
+.\tauri\build.ps1      # сборка nexi-launcher.exe + frozen-бэкенда в _dist\tauri
+```
+
+Сам `webui/` и Python-бэкенд не меняются: Rust запускает бэкенд как sidecar,
+страница на loopback-порту получает тот же `window.pywebview.api`, а
+управление окном, трей и перезапуск выполняет Rust. Подробности, что именно
+перенесено и какие ограничения остались (автообновление, установщик), —
+в [`tauri/README.md`](tauri/README.md). `python launcher.py` сам открывает
+Tauri-версию, если она собрана; без сборки, с флагом `--pywebview` или
+`NEXI_SHELL=pywebview` запускается прежнее окно pywebview.
+
 ### Сборка exe
 
 ```powershell
@@ -223,10 +241,10 @@ exe или в `%APPDATA%\.minecraft\instances`). При первом запус�
 лаунчер переносит их в `accounts.json` при первом запуске и вычищает старый
 файл, включая блоки удалённых способов входа.
 
-При первом запуске лаунчер показывает Условия использования и Политику
-конфиденциальности: без отметки «принимаю» настройка не завершается. Те же
-документы открываются из «Настройки → О программе» и опубликованы на сайте
-проекта: <https://whyiok.github.io/nexi-launcher/legal.html>.
+Условия использования и Политика конфиденциальности больше не показываются при
+первом запуске: они открываются из «Настройки → О программе» (кнопка «Читать»)
+и опубликованы на сайте проекта:
+<https://whyiok.github.io/nexi-launcher/legal.html>.
 
 ### Примечания
 
@@ -243,7 +261,7 @@ exe или в `%APPDATA%\.minecraft\instances`). При первом запус�
 
 ### Лицензия
 
-[MIT](LICENSE) © 2026 Whyiok
+[GPL-3.0](LICENSE) © 2026 Whyiok
 
 ---
 
@@ -355,6 +373,25 @@ python -m venv .venv
 pip install -r requirements.txt
 python launcher.py
 ```
+
+#### Tauri shell
+
+The interface can also run in a [Tauri](https://tauri.app) window instead of
+pywebview:
+
+```powershell
+cd tauri
+cargo run              # from source: Rust shell + python -m nexi.tauri
+.\tauri\build.ps1      # nexi-launcher.exe + frozen backend in _dist\tauri
+```
+
+`webui/` and the Python backend stay as they are: Rust starts the backend as a
+sidecar, the loopback page gets the same `window.pywebview.api`, and window
+controls, tray and restart are handled by Rust. What moved and what is still
+open (auto-update, installer) is described in [`tauri/README.md`](tauri/README.md).
+`python launcher.py` opens the Tauri build when one exists; without a build,
+with `--pywebview` or with `NEXI_SHELL=pywebview` it starts the original
+pywebview window.
 
 ### Build the executable
 
@@ -468,10 +505,9 @@ contain account tokens. Versions before 2026-11-15 kept the tokens inside
 `settings.json`; the launcher moves them into `accounts.json` on the first start
 and scrubs the old file, including blocks from removed sign-in methods.
 
-On the first start the launcher shows its Terms of Use and Privacy Policy;
-setup cannot be finished without ticking “I accept”. The same documents open
-from Settings → About and are published on the project site:
-<https://whyiok.github.io/nexi-launcher/legal.html>.
+The Terms of Use and Privacy Policy are no longer shown on the first start;
+they open from Settings → About (the “Read” button) and are published on the
+project site: <https://whyiok.github.io/nexi-launcher/legal.html>.
 
 ### Notes
 
@@ -488,4 +524,4 @@ E-mail: [nexi-mc@mail.ru](mailto:nexi-mc@mail.ru) · [GitHub Issues](https://git
 
 ### License
 
-[MIT](LICENSE) © 2026 Whyiok
+[GPL-3.0](LICENSE) © 2026 Whyiok

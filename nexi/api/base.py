@@ -5,7 +5,6 @@ import json
 import os
 import queue
 import re
-import shutil
 import threading
 import time
 import uuid
@@ -13,18 +12,19 @@ from functools import wraps
 from pathlib import Path
 
 from .. import config
-from .. import media
 from ..banners import default_banner
 from ..config import (DATA_DIR, MC, NEXI_BASE_URL_DEFAULT, NEXI_BASE_URL_LEGACY,
-                      PETS_DIR, app_dir)
+                      app_dir)
 from ..game_options import normalize_defaults
-from ..instances import mods_folder_signature, set_profile_banner_file
+from ..instances import (mods_folder_signature, profile_needs_banner,
+                         read_instance, set_profile_banner_file)
 from ..logging_setup import log
 from ..net import normalize_proxy, set_dns, set_proxy
 from ..secret_store import (protect_account,
                             store_needs_encryption, unprotect_store)
 from ..util import (_read_json, atomic_write_text, open_in_system,
                     pick_file)
+from ..versions import game_version_of, version_meta
 
 
 class BaseApi:
@@ -75,14 +75,8 @@ class BaseApi:
     NAV_POSITIONS = ("top", "left")
     BUILDS_POSITIONS = ("side", "profiles")
     PETS = ("axi",)
-    # Custom companions are pictures the user adds from disk. They live in
-    # PETS_DIR and are referenced by a generated, safe file name.
-    CUSTOM_PET_LIMIT = 24
-    CUSTOM_PET_KINDS = {
-        ".png", ".jpg", ".jpeg", ".jfif", ".webp", ".bmp", ".avif", ".gif",
-    }
-    CUSTOM_PET_RE = re.compile(
-        r"^custom-[0-9a-f]{32}\.(?:png|jpe?g|jfif|webp|bmp|avif|gif)$", re.I)
+    # "none" hides the companion but keeps the perch it was left on.
+    PET_HIDDEN = "none"
 
     def __init__(self):
         self.instances = []
@@ -126,9 +120,9 @@ class BaseApi:
             self._saved("nav_position", "left") or "left").strip().lower()
         self.nav_position = (nav_position
                              if nav_position in self.NAV_POSITIONS else "left")
-        # The left rail opens with labels by default; it can still be dragged
-        # down to the icon-only column.
-        self.side_expanded = bool(self._saved("side_expanded", True))
+        # The left rail starts as the compact icon column; it can still be
+        # dragged open to the labelled rail.
+        self.side_expanded = bool(self._saved("side_expanded", False))
         try:
             side_width = int(self._saved(
                 "side_width",
@@ -166,12 +160,11 @@ class BaseApi:
         self._nexi_pending = None
         self._nexi_login_thread = None
         self._nexi_login_stop = threading.Event()
-        # Companion shown in the top bar; purely cosmetic. Custom companions
-        # are pictures the user adds from disk; they are stored in PETS_DIR.
-        stored_pets = self._saved("custom_pets", [])
-        self.custom_pets = self._normalize_custom_pets(stored_pets)
+        # Companion shown in the top bar; purely cosmetic. "none" keeps it
+        # hidden until the switch is flipped back on.
         pet = str(self._saved("pet", "axi") or "axi").strip().lower()
-        self.pet = pet if self._pet_known(pet) else "axi"
+        self.pet = (pet if pet in self.PETS or pet == self.PET_HIDDEN
+                    else "axi")
         spot = str(self._saved("pet_spot", "top") or "top").strip().lower()
         self.pet_spot = spot if spot in ("top", "home", "main") else "top"
         # First-run setup is shown until the user finishes or skips it.
@@ -275,6 +268,12 @@ class BaseApi:
             target=self._nexi_presence_heartbeat, name="nexi-presence",
             daemon=True)
         self._nexi_presence_thread.start()
+        # Builds created before default banners existed get their artwork
+        # in the background; fresh profiles already have it from creation.
+        self._banner_backfill_thread = threading.Thread(
+            target=self._backfill_banners, name="banner-backfill",
+            daemon=True)
+        self._banner_backfill_thread.start()
 
     @staticmethod
     def _queued_exclusive(task):
@@ -513,6 +512,42 @@ class BaseApi:
             set_profile_banner_file(instance["_root"], source)
         except Exception as exc:  # noqa: BLE001 - the profile works without art
             log(f"WARNING: Could not set the default banner: {exc}")
+
+    @staticmethod
+    def _banner_version(instance):
+        """The Minecraft version whose artwork fits *instance*."""
+        version = str(instance.get("version") or "")
+        try:
+            return str(game_version_of(version_meta(version)) or version)
+        except Exception:  # noqa: BLE001 - fall back to the stored id
+            return version
+
+    def _backfill_banners(self):
+        """Add the default banner to builds created before banners existed.
+
+        Runs in the background so the launch screen never waits for artwork
+        downloads; each finished profile refreshes the page once.
+        """
+        for instance in list(self.instances):
+            try:
+                root = instance["_root"]
+                if not profile_needs_banner(root, instance):
+                    continue
+                source = default_banner(self._banner_version(instance))
+                if source is None:
+                    continue
+                with self._lock:
+                    fresh = read_instance(root)
+                    if fresh is None or not profile_needs_banner(root, fresh):
+                        continue
+                    set_profile_banner_file(root, source)
+                    self.refresh_instances(select=self.selected_slug)
+                log.info("Default banner added to %s.",
+                         instance.get("_slug") or root.name)
+                self._event("refresh")
+            except Exception as exc:  # noqa: BLE001 - banners are optional
+                log.warning("Could not add the default banner to %s: %s",
+                            instance.get("_slug"), exc)
 
     def _saved(self, key, default):
         for path in (Path(self._settings_path()), app_dir() / "settings.json"):
@@ -777,7 +812,6 @@ class BaseApi:
                 "vcs_folder": self.vcs_folder,
                 "pet": self.pet,
                 "pet_spot": self.pet_spot,
-                "custom_pets": self.custom_pets,
                 "onboarded": bool(self._onboarded),
                 "legal_accepted": bool(self._legal_accepted),
                 "java": self.java_path,
@@ -925,98 +959,10 @@ class BaseApi:
         log.info("Language: %s", language)
         return {"ok": True, "state": self.state()}
 
-    @classmethod
-    def _custom_pet_path(cls, identifier):
-        """Resolve a generated custom-pet name to a stored picture."""
-        name = str(identifier or "")
-        if not cls.CUSTOM_PET_RE.match(name):
-            return None
-        path = PETS_DIR / name
-        try:
-            return path if path.is_file() else None
-        except OSError:
-            return None
-
-    def _normalize_custom_pets(self, stored):
-        """Keep only entries whose picture still exists on disk."""
-        if not isinstance(stored, list):
-            return []
-        pets = []
-        seen = set()
-        for item in stored:
-            if not isinstance(item, dict):
-                continue
-            identifier = str(item.get("id") or "")
-            if identifier in seen or self._custom_pet_path(identifier) is None:
-                continue
-            seen.add(identifier)
-            name = str(item.get("name") or "").strip()
-            pets.append({"id": identifier,
-                         "name": (name or Path(identifier).stem)[:60]})
-            if len(pets) >= self.CUSTOM_PET_LIMIT:
-                break
-        return pets
-
-    def _pet_known(self, identifier):
-        identifier = str(identifier or "")
-        return (identifier in self.PETS
-                or (any(pet["id"] == identifier for pet in self.custom_pets)
-                    and self._custom_pet_path(identifier) is not None))
-
-    def _custom_pets_payload(self):
-        payload = []
-        for pet in self.custom_pets:
-            path = self._custom_pet_path(pet["id"])
-            if path is None:
-                continue
-            payload.append({"id": pet["id"], "name": pet["name"],
-                            "url": media.url_for(path)})
-        return payload
-
-    def pet_pick(self):
-        """Native picker that copies a picture in as a custom companion."""
-        if os.name != "nt":
-            return {"ok": False,
-                    "error": "The companion picker needs Windows."}
-        if len(self.custom_pets) >= self.CUSTOM_PET_LIMIT:
-            return {"ok": False, "error": "Too many companions."}
-        try:
-            picked = pick_file(
-                "Select a companion picture",
-                (("Pictures",
-                  "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.bmp;*.avif;*.gif"),
-                 ("All files", "*.*")))
-        except OSError as exc:
-            return {"ok": False,
-                    "error": f"Could not open the file picker: {exc}"}
-        picked = picked.strip().strip('"')
-        if not picked:
-            return {"ok": False, "cancelled": True}
-        source = Path(picked)
-        suffix = source.suffix.lower()
-        if suffix not in self.CUSTOM_PET_KINDS:
-            return {"ok": False,
-                    "error": "Pick a PNG, JPG, WEBP, BMP, AVIF or GIF file."}
-        if not source.is_file():
-            return {"ok": False, "error": "The selected file was not found."}
-        identifier = f"custom-{uuid.uuid4().hex}{suffix}"
-        try:
-            PETS_DIR.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, PETS_DIR / identifier)
-        except OSError as exc:
-            return {"ok": False,
-                    "error": f"Could not copy the companion: {exc}"}
-        name = (source.stem.strip() or "Companion")[:60]
-        with self._lock:
-            self.custom_pets.append({"id": identifier, "name": name})
-            self.pet = identifier
-            self._save()
-        log.info("Companion added: %s", name)
-        return {"ok": True, "state": self.state()}
-
     def set_pet(self, pet):
+        """Switch the companion on (Axi) or off ("none")."""
         pet = str(pet or "").strip().lower()
-        if not self._pet_known(pet):
+        if pet not in self.PETS and pet != self.PET_HIDDEN:
             return {"ok": False, "error": "Unknown companion.",
                     "state": self.state()}
         with self._lock:
@@ -1037,32 +983,6 @@ class BaseApi:
             self._save()
         log.info("Companion spot: %s", spot)
         return {"ok": True}
-
-    def pet_remove(self, pet):
-        """Forget a custom companion and delete its stored picture."""
-        pet = str(pet or "").strip()
-        if pet in self.PETS:
-            return {"ok": False,
-                    "error": "Built-in companions cannot be removed.",
-                    "state": self.state()}
-        if not any(item["id"] == pet for item in self.custom_pets):
-            return {"ok": False, "error": "Unknown companion.",
-                    "state": self.state()}
-        path = self._custom_pet_path(pet)
-        with self._lock:
-            self.custom_pets = [item for item in self.custom_pets
-                                if item["id"] != pet]
-            if self.pet == pet:
-                self.pet = "axi"
-            self._save()
-        if path is not None:
-            try:
-                path.unlink()
-            except OSError as exc:
-                log.warning("Could not delete companion file %s: %s",
-                            path, exc)
-        log.info("Companion removed: %s", pet)
-        return {"ok": True, "state": self.state()}
 
     def complete_onboarding(self):
         """Remember that the first-run setup was finished (or skipped)."""

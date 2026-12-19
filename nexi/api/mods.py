@@ -1029,8 +1029,8 @@ class ModsApi:
             jar_loader = self._loader_family(mod.get("loader"))
             if not jar_loader or not profile_loader or profile_loader == "any":
                 continue
-            loader_labels = {"fabric": "Fabric", "forge": "Forge",
-                             "neoforge": "NeoForge"}
+            loader_labels = {"fabric": "Fabric", "quilt": "Quilt",
+                             "forge": "Forge", "neoforge": "NeoForge"}
             if jar_loader != profile_loader:
                 problems.append({
                     "id": f"loader:{mod.get('filename')}",
@@ -1327,8 +1327,8 @@ class ModsApi:
         wanted_ids = {str(item) for item in (problem_ids or []) if str(item)}
         loader = self._profile_loader(detected, detected)
         actions, manual, seen = [], [], set()
-        loader_labels = {"fabric": "Fabric", "forge": "Forge",
-                         "neoforge": "NeoForge"}
+        loader_labels = {"fabric": "Fabric", "quilt": "Quilt",
+                         "forge": "Forge", "neoforge": "NeoForge"}
 
         def add(kind, key, label, detail, problem=None, **payload):
             if (kind, key) in seen:

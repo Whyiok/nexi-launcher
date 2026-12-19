@@ -35,9 +35,9 @@ function pluginMeta(pluginId) {
   return pluginRuntime.list.find((item) => item.id === pluginId) || null;
 }
 
-/* Built-in plugins live with the launcher and are always on. The main card
-   lists only the plugins people installed; the bundled ones sit in their own
-   modal so they never crowd that list. */
+/* Built-in plugins live with the launcher. The main card lists only the
+   plugins people installed; the bundled ones sit in their own modal so they
+   never crowd that list. Both kinds can be switched off. */
 function pluginUserList() {
   return pluginRuntime.list.filter((plugin) => !plugin.builtin);
 }
@@ -55,7 +55,7 @@ function pluginCountLabel() {
 function pluginListSignature(plugins) {
   return JSON.stringify(plugins.map((plugin) => [
     plugin.id, plugin.name, plugin.version, plugin.author, plugin.folder,
-    plugin.valid, plugin.enabled, plugin.official, plugin.builtin,
+    plugin.valid, plugin.enabled, plugin.builtin,
     plugin.has_ui, plugin.error, plugin.avatar,
     pluginRuntime.errors.get(plugin.id) || "",
     (plugin.actions || []).map((action) => action.name),
@@ -75,7 +75,7 @@ function pluginBuiltinSignature() {
 function pluginRowSignature(plugin) {
   return JSON.stringify([
     plugin.id, plugin.name, plugin.version, plugin.author, plugin.folder,
-    plugin.valid, plugin.official, plugin.builtin, plugin.has_ui, plugin.error,
+    plugin.valid, plugin.builtin, plugin.has_ui, plugin.error,
     plugin.avatar,
     pluginRuntime.errors.get(plugin.id) || "",
     (plugin.actions || []).map((action) => action.name),
@@ -155,17 +155,6 @@ function syncPluginTranslations() {
 
 /* ------------------------------------------------------------- settings UI */
 
-/* Plugins that ship with the launcher wear a Nexi mark and cannot be
-   switched off: they live in the app's own folder, not in the user's plugin
-   folder, and the launcher always loads them. */
-function pluginOfficialMark(builtin) {
-  const mark = elem("span", "plugin-official");
-  mark.title = builtin ? "Built into Nexi Launcher" : "Ships with Nexi Launcher";
-  mark.appendChild(iconNode("i-spark"));
-  mark.appendChild(elem("span", null, "Nexi"));
-  return mark;
-}
-
 function pluginMenuButton(plugin) {
   const button = elem("button", "plugin-menu-btn");
   button.type = "button";
@@ -187,7 +176,7 @@ function pluginMenuButton(plugin) {
 
 /* The on/off switch sits on the row itself, next to the dots: switching a
    plugin off is the action people reach for most, so it should not be hidden
-   one click deep. Bundled plugins have no switch at all. */
+   one click deep. */
 function pluginToggle(plugin) {
   const toggle = elem("button", "mod-switch" + (plugin.enabled ? " on" : ""));
   toggle.type = "button";
@@ -199,7 +188,6 @@ function pluginToggle(plugin) {
     /* Rows are repainted in place, so read the live entry instead of the
        captured one: after the first toggle the copy is stale. */
     const live = pluginMeta(plugin.id) || plugin;
-    if (live.builtin) return;
     if (live.enabled) {
       disablePlugin(live);
       return;
@@ -210,9 +198,9 @@ function pluginToggle(plugin) {
   return toggle;
 }
 
-/* Each plugin can wear an avatar: a picture the user picked, or the initials
-   of its name until one is chosen. The tile itself is the picker, so setting
-   an avatar never needs a trip through the menu. */
+/* A plugin wears the avatar its author ships in the plugin folder. The tile
+   is a plain picture: the launcher offers no way to replace it, so the
+   plugin's own artwork stays intact. */
 function pluginInitials(name) {
   const text = String(name || "").trim();
   if (!text) return "?";
@@ -224,25 +212,19 @@ function pluginInitials(name) {
 }
 
 function pluginAvatar(plugin) {
-  const button = elem("button", "plugin-avatar");
-  button.type = "button";
-  button.title = "Set plugin avatar";
-  button.setAttribute("aria-label", "Set plugin avatar");
+  const tile = elem("div", "plugin-avatar");
+  tile.setAttribute("aria-hidden", "true");
   if (plugin.avatar) {
     const image = document.createElement("img");
     image.src = plugin.avatar;
     image.alt = "";
-    button.classList.add("has-image");
-    button.appendChild(image);
+    tile.classList.add("has-image");
+    tile.appendChild(image);
   } else {
-    button.appendChild(elem("span", "plugin-avatar-letter",
+    tile.appendChild(elem("span", "plugin-avatar-letter",
       pluginInitials(plugin.name)));
   }
-  button.addEventListener("click", (event) => {
-    event.stopPropagation();
-    void pickPluginAvatar(plugin.id);
-  });
-  return button;
+  return tile;
 }
 
 function pluginRow(plugin) {
@@ -253,9 +235,6 @@ function pluginRow(plugin) {
   title.appendChild(elem("span", "plugin-row-name", plugin.name || "?"));
   if (plugin.version) {
     title.appendChild(elem("span", "plugin-version", `v${plugin.version}`));
-  }
-  if (plugin.official || plugin.builtin) {
-    title.appendChild(pluginOfficialMark(!!plugin.builtin));
   }
   const badge = elem("span", "plugin-badge hidden");
   title.appendChild(badge);
@@ -280,7 +259,7 @@ function pluginRow(plugin) {
   row.appendChild(lead);
 
   const actions = elem("div", "plugin-row-actions");
-  if (plugin.valid && !plugin.builtin) {
+  if (plugin.valid) {
     const toggle = pluginToggle(plugin);
     row._pluginToggle = toggle;
     actions.appendChild(toggle);
@@ -292,7 +271,7 @@ function pluginRow(plugin) {
 }
 
 /* Everything a plugin can do lives in one compact menu behind the dots:
-   open its panel, reload it or change its avatar. The on/off switch sits
+   open its panel, reload it or open its folder. The on/off switch sits
    beside the dots. */
 const pluginMenu = { node: null, anchor: null };
 
@@ -349,32 +328,12 @@ function openPluginMenu(anchor, plugin) {
     label: "Open folder", icon: "i-folder",
     onSelect: () => openPluginFolder(plugin.id),
   }));
-  if (plugin.valid) {
-    node.appendChild(elem("div", "ctx-sep"));
-    node.appendChild(pluginMenuItem({
-      label: plugin.avatar ? "Change avatar" : "Set avatar",
-      icon: "i-image",
-      onSelect: () => pickPluginAvatar(plugin.id),
-    }));
-    if (plugin.avatar) {
-      node.appendChild(pluginMenuItem({
-        label: "Remove avatar", icon: "i-x",
-        onSelect: () => clearPluginAvatar(plugin.id),
-      }));
-    }
-  }
   if (!plugin.builtin) {
     node.appendChild(elem("div", "ctx-sep"));
     node.appendChild(pluginMenuItem({
       label: "Delete", icon: "i-trash", danger: true,
       onSelect: () => deletePlugin(plugin),
     }));
-  }
-  if (plugin.builtin) {
-    /* Nothing to switch off: bundled plugins are always on, and the backend
-       refuses to change that. The note explains the missing switch. */
-    node.appendChild(elem("div", "ctx-sep"));
-    node.appendChild(elem("div", "ctx-note", "Built in · always on"));
   }
   pluginMenu.node = node;
   pluginMenu.anchor = anchor;
@@ -392,32 +351,6 @@ function openPluginMenu(anchor, plugin) {
   node.style.top = `${top}px`;
   const first = node.querySelector(".ctx-item");
   if (first) first.focus({ preventScroll: true });
-}
-
-/* Avatar changes go through the same payload as every other plugin action,
-   so the tile, the built-in modal and the count all refresh together. */
-async function pickPluginAvatar(pluginId) {
-  const result = await call("plugins_set_avatar", pluginId);
-  if (!result || result.cancelled) return;
-  if (result.error) {
-    pluginRuntime.errors.set(pluginId, result.error);
-    renderPluginsCard();
-    return;
-  }
-  pluginRuntime.errors.delete(pluginId);
-  applyPluginPayload(result);
-}
-
-async function clearPluginAvatar(pluginId) {
-  const result = await call("plugins_clear_avatar", pluginId);
-  if (!result) return;
-  if (result.error) {
-    pluginRuntime.errors.set(pluginId, result.error);
-    renderPluginsCard();
-    return;
-  }
-  pluginRuntime.errors.delete(pluginId);
-  applyPluginPayload(result);
 }
 
 /* Deleting removes the plugin folder itself, so it always asks first. */
@@ -470,26 +403,8 @@ async function setPluginEnabled(pluginId, enabled) {
   return false;
 }
 
-/* A Nexi plugin is part of the launcher, so switching it off is a deliberate
-   two-step action; third-party plugins toggle straight away. Bundled plugins
-   are always on and are refused by the launcher itself. */
 function disablePlugin(plugin) {
-  if (plugin.builtin) return;
-  if (!plugin.official || typeof manageDialogOpen !== "function") {
-    void setPluginEnabled(plugin.id, false);
-    return;
-  }
-  manageDialogOpen({
-    title: "Turn off a Nexi plugin?",
-    text: `${plugin.name} ships with Nexi Launcher. You can turn it back on `
-      + "from this list whenever you need it.",
-    ok: "Disable",
-    danger: true,
-    onOk: () => {
-      manageDialogClose();
-      void setPluginEnabled(plugin.id, false);
-    },
-  });
+  void setPluginEnabled(plugin.id, false);
 }
 
 function paintPluginRow(row, plugin) {
@@ -842,9 +757,12 @@ async function syncPluginScripts() {
     for (const pluginId of [...pluginRuntime.loaded]) {
       if (!wanted.has(pluginId)) unloadPluginScript(pluginId);
     }
-    for (const plugin of pluginRuntime.list) {
-      if (plugin.enabled && plugin.has_ui) await loadPluginScript(plugin);
-    }
+    const toLoad = [
+      ...pluginRuntime.list.filter((plugin) => plugin.enabled && plugin.has_ui),
+    ];
+    // Plugin scripts are independent: fetch and evaluate them together so a
+    // slow script does not hold back the tabs/pet of the others.
+    await Promise.all(toLoad.map((plugin) => loadPluginScript(plugin)));
   })();
   try {
     return await pluginRuntime.syncing;

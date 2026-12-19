@@ -10,7 +10,6 @@ let logsTab = "launcher";
 let settingsSignature = "";
 let backgroundSignature = "";
 let themeSignature = "";
-let petOptionsSignature = "";
 
 function setSettingsTab(name, instant = false) {
   const bar = $("#settings-tabs");
@@ -280,7 +279,7 @@ function fillAppearanceOptions() {
     button.classList.toggle("on", on);
     button.setAttribute("aria-checked", on ? "true" : "false");
   });
-  renderPetOptions();
+  renderPetSwitch();
   updateSegFill($("#mode-seg"));
   updateSegFill($("#lang-seg"));
   updateSegFill($("#winter-seg"));
@@ -288,55 +287,16 @@ function fillAppearanceOptions() {
   updateSegFill($("#builds-seg"));
 }
 
-/* Rebuild the companion chooser: the built-in pet, every custom picture the
-   user added, and the Add button that stays at the end. */
-function renderPetOptions() {
-  const seg = $("#pet-seg");
-  if (!seg) return;
-  const signature = JSON.stringify({
-    pets: customPets.map((pet) => [pet.id, pet.name, pet.url]),
-    active: S.pet,
-  });
-  if (signature === petOptionsSignature) return;
-  petOptionsSignature = signature;
-  const add = $("#btn-add-pet");
-  seg.querySelectorAll("[data-pet-option]").forEach((button) => button.remove());
-  const options = [{ id: "axi", name: PETS.axi.label, url: PETS.axi.idle }]
-    .concat(customPets.map((pet) => ({
-      id: pet.id, name: pet.name || "Companion", url: pet.url,
-      custom: true,
-    })));
-  for (const option of options) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.dataset.petOption = option.id;
-    button.setAttribute("role", "radio");
-    if (option.custom) button.classList.add("pet-option-btn");
-    const img = document.createElement("img");
-    img.className = "seg-thumb";
-    img.src = option.url;
-    img.alt = "";
-    button.appendChild(img);
-    button.appendChild(document.createTextNode(option.name));
-    if (option.custom) {
-      const remove = document.createElement("span");
-      remove.className = "pet-remove";
-      remove.dataset.petRemove = option.id;
-      remove.title = "Remove";
-      remove.setAttribute("role", "button");
-      remove.setAttribute("aria-label", "Remove");
-      remove.appendChild(document.createTextNode("\u00d7"));
-      button.appendChild(remove);
-    }
-    seg.insertBefore(button, add || null);
-  }
-  const active = petKnown(S.pet) ? S.pet : "axi";
-  seg.querySelectorAll("[data-pet-option]").forEach((button) => {
-    const on = button.dataset.petOption === active;
-    button.classList.toggle("on", on);
-    button.setAttribute("aria-checked", on ? "true" : "false");
-  });
-  updateSegFill(seg);
+/* The companion is Axi only. A single switch hides it from the launcher and
+   brings it back; the chosen perch survives either way. */
+function renderPetSwitch() {
+  const button = $("#pet-switch");
+  if (!button) return;
+  const on = S.pet !== "none";
+  button.classList.toggle("on", on);
+  button.setAttribute("aria-checked", on ? "true" : "false");
+  button.title = on ? "Hide Axi" : "Show Axi";
+  button.setAttribute("aria-label", button.title);
 }
 
 function accountTypeLabel(account) {
@@ -878,10 +838,12 @@ async function changeLanguage(language) {
   setStatus(`Language: ${language === "ru" ? "Русский" : "English"}.`);
 }
 
-async function changePet(kind) {
-  if (!petKnown(kind)) return;
-  applyPet(kind);
-  const result = await call("set_pet", kind);
+/* Settings has one companion, Axi, and one switch for it. */
+async function togglePet() {
+  const next = S.pet === "none" ? "axi" : "none";
+  applyPet(next);
+  renderPetSwitch();
+  const result = await call("set_pet", next);
   if (!result || !result.ok) {
     setStatus((result && result.error)
       || "Could not save the companion.", true);
@@ -889,20 +851,7 @@ async function changePet(kind) {
     return;
   }
   if (result.state) applyState(result.state);
-  const art = petArt(kind);
-  setStatus(`Companion: ${art.label || art.name || kind}.`);
-}
-
-async function addPet() {
-  const result = await call("pet_pick");
-  if (!result || !result.ok) {
-    if (result && result.cancelled) return;
-    setStatus((result && result.error)
-      || "Could not add the companion.", true);
-    return;
-  }
-  if (result.state) applyState(result.state);
-  setStatus("Companion added.");
+  setStatus(next === "none" ? "Companion hidden." : "Companion: Axi.");
 }
 
 async function pickBackground() {

@@ -4,7 +4,6 @@
   "version": "1.6.0",
   "description": "Turns the launcher companion into an AI assistant that can also manage builds, mods and plugins.",
   "author": "Nexi",
-  "official": true,
   "api": 1,
   "python": "plugin.py",
   "ui": "ui.js",

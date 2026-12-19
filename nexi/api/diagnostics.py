@@ -6,6 +6,7 @@ from pathlib import Path
 from ..config import LOG_FILE, MAX_LOG_BACKLOG
 from ..instances import instance_log_file
 from ..logging_setup import log
+from ..mclogs import upload_log
 from ..net import (
     NETWORK_LOG, _network_log_lock, network_check, normalize_proxy,
     parse_dns_servers, reset_host_state, set_dns as apply_dns,
@@ -103,6 +104,38 @@ class DiagnosticsApi:
             return {"text": ""}
         self._log_pos = size
         return {"text": data.decode("utf-8", "replace"), "reset": reset}
+
+    def _share_log_file(self, path, source):
+        path = Path(path)
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return {"ok": False, "error": "The log file was not found."}
+        if not data.strip():
+            return {"ok": False, "error": "The log is empty."}
+        result = upload_log(data.decode("utf-8", "replace"), source)
+        if result.get("ok"):
+            log.info("Log shared on mclo.gs: %s", result.get("url"))
+        return result
+
+    def share_game_log(self, slug=""):
+        """Upload the selected (or given) profile's latest.log to mclo.gs."""
+        instance = None
+        if slug:
+            for item in self.instances:
+                if item["_slug"] == slug:
+                    instance = item
+                    break
+        if instance is None:
+            instance = self.active_instance()
+        if instance is None:
+            return {"ok": False, "error": "Select a profile first."}
+        return self._share_log_file(instance_log_file(instance["_root"]),
+                                    "Minecraft")
+
+    def share_launcher_log(self):
+        """Upload the launcher's own log file to mclo.gs."""
+        return self._share_log_file(Path(LOG_FILE), "Nexi Launcher")
 
     def network_log(self):
         """Events from http_get/downloads/Modrinth, in memory only."""

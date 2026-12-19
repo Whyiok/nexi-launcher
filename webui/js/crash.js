@@ -280,6 +280,11 @@ function bindCrashScreen() {
   if (folder) {
     folder.addEventListener("click", () => call("open_instance", "logs"));
   }
+  const share = crashNode("btn-crash-share");
+  if (share) {
+    share.addEventListener("click", () =>
+      shareLogOnMclogs("game", share, crashScreen.slug));
+  }
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && crashScreen.open) hideCrashScreen();
   });
