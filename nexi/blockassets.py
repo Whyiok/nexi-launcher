@@ -23,6 +23,27 @@ import json
 import threading
 from pathlib import Path
 
+try:  # Rust port lives in nexi_native.pyd; the Python code below is the fallback.
+    import json as _json
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
+
+
 _LOCK = threading.RLock()
 _DISCOVERED: dict[str, tuple[tuple, list[Path]]] = {}
 
@@ -34,6 +55,10 @@ def profile_assets(game_dir) -> tuple[list[Path], str]:
 
 
 def _discover(game: Path) -> list[Path]:
+    result = _native_call("blockassets_discover", str(game))
+    if result is not None:
+        from pathlib import Path as _Path
+        return [_Path(item) for item in _json.loads(result)]
     stamp = _folder_stamp(game)
     key = str(game)
     with _LOCK:
@@ -72,6 +97,9 @@ def _mtime(path: Path) -> int:
 
 def _enabled_packs(path: Path) -> list[str]:
     """Names of enabled file packs, lowest priority first."""
+    result = _native_call("blockassets_enabled_packs", str(path))
+    if result is not None:
+        return list(result)
     try:
         lines = path.read_text(encoding="utf-8-sig",
                                errors="replace").splitlines()
@@ -99,6 +127,10 @@ def _enabled_packs(path: Path) -> list[str]:
 
 
 def _signature(paths: list[Path]) -> str:
+    result = _native_call("blockassets_signature",
+                          _json.dumps([str(path) for path in paths]))
+    if result is not None:
+        return result
     digest = hashlib.sha1()
     for path in paths:
         try:

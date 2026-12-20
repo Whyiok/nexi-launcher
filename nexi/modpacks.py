@@ -12,6 +12,25 @@ from .config import LOADER_LABELS
 from .java_runtime import java_executable
 from .net import _download_many
 from .util import InstallCancelled
+try:  # Rust ports live in nexi_native.pyd; the Python code below is the fallback.
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
+
 
 
 MODPACK_GAME_DIRS = {"mods", "config", "saves", "resourcepacks", "shaderpacks",
@@ -29,6 +48,9 @@ def _zip_member_target(base: Path, name: str):
     Hardened against path traversal attacks: validates that the resolved path
     stays within base directory even with malicious names like '../../../etc'.
     """
+    result = _native_call("modpacks_zip_member_target", str(base), str(name or ""))
+    if result is not None:
+        return Path(result) if result else None
     name = str(name or "").strip()
     # Normalize slashes before any other checks
     name = name.replace("\\", "/")
@@ -157,6 +179,9 @@ def _extract_zip(archive, base: Path, prefix: str, log,
 
 def _modpack_loader(dependencies: dict):
     """(loader_key, loader_version) named in a modpack index, if any."""
+    result = _native_call("modpacks_modpack_loader", json.dumps(dependencies or {}))
+    if result is not None:
+        return str(result[0]), str(result[1])
     dependencies = dependencies or {}
     for key, loader in (("fabric-loader", "fabric"), ("quilt-loader", "quilt"),
                         ("forge", "forge"), ("neoforge", "neoforge")):
@@ -167,6 +192,9 @@ def _modpack_loader(dependencies: dict):
 
 
 def _curseforge_loader(manifest: dict):
+    result = _native_call("modpacks_curseforge_loader", json.dumps(manifest or {}))
+    if result is not None:
+        return str(result[0]), str(result[1])
     minecraft = (manifest or {}).get("minecraft") or {}
     loaders = minecraft.get("modLoaders") or []
     ordered = sorted(loaders, key=lambda item: not item.get("primary"))
@@ -288,8 +316,10 @@ def _download_curseforge_manifest(files, game_dir: Path, log, progress,
 
 def java_available(version_data: dict) -> bool:
     exe = java_executable(version_data)
-    if Path(exe).is_file():
-        return True
     if exe in ("java", "javaw"):
-        return shutil.which("java") is not None or shutil.which("javaw") is not None
-    return False
+        which_ok = shutil.which("java") is not None or shutil.which("javaw") is not None
+        result = _native_call("modpacks_java_available", str(exe), False, which_ok)
+        if result is not None:
+            return bool(result)
+        return which_ok
+    return Path(exe).is_file()

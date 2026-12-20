@@ -2,6 +2,26 @@
 
 import re
 from pathlib import Path
+try:  # Rust ports live in nexi_native.pyd; the Python code below is the fallback.
+    import json as _json
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
+
 
 LOG_LIMIT = 262144
 REPORT_LIMIT = 65536
@@ -10,6 +30,9 @@ EXCERPT_CHARS = 4000
 
 
 def _read_tail(path: Path, limit: int) -> str:
+    result = _native_call("extras_read_tail", str(path), int(limit))
+    if result is not None:
+        return result
     try:
         size = path.stat().st_size
         with path.open("rb") as handle:
@@ -21,6 +44,9 @@ def _read_tail(path: Path, limit: int) -> str:
 
 
 def latest_crash_report(game_dir) -> Path | None:
+    result = _native_call("extras_crash_latest_report", str(game_dir))
+    if result is not None:
+        return Path(result) if result else None
     folder = Path(game_dir) / "crash-reports"
     try:
         reports = [item for item in folder.glob("crash-*.txt") if item.is_file()]
@@ -31,12 +57,19 @@ def latest_crash_report(game_dir) -> Path | None:
 
 
 def _description(report_text: str) -> str:
+    result = _native_call("extras_crash_description", str(report_text or ""))
+    if result is not None:
+        return result
     match = re.search(r"^Description:\s*(.+)$", report_text, re.MULTILINE)
     return match.group(1).strip() if match else ""
 
 
 def _level_name(report_text: str, log_text: str) -> str:
     """The world that was open when the game died, if the log names it."""
+    result = _native_call("extras_crash_level_name", str(report_text or ""),
+                          str(log_text or ""))
+    if result is not None:
+        return result
     for source in (report_text, log_text):
         match = re.search(r"^Level name:\s*(.+)$", source, re.MULTILINE)
         if match:
@@ -45,6 +78,10 @@ def _level_name(report_text: str, log_text: str) -> str:
 
 
 def _excerpt(report_text: str, log_text: str, stderr_text: str = "") -> str:
+    result = _native_call("extras_crash_excerpt", str(report_text or ""),
+                          str(log_text or ""), str(stderr_text or ""))
+    if result is not None:
+        return result
     interesting = []
     keys = ("exception", "error", "caused by", "fatal", "crash", "failed",
             "unsupported", "outofmemory", "could not", "cannot", "heap")
@@ -75,6 +112,12 @@ def diagnose_crash(game_dir, exit_code, ram=0, ram_max=16,
     event. ``fix`` is only present when the launcher can repair the cause
     without guessing at the user's files.
     """
+    result = _native_call("crashtool_diagnose", str(game_dir), int(exit_code),
+                          int(ram), int(ram_max), bool(java_override),
+                          bool(mods_present), bool(options_present),
+                          str(stderr_text or ""))
+    if result is not None:
+        return _json.loads(result)
     game_dir = Path(game_dir)
     report = latest_crash_report(game_dir)
     report_text = _read_tail(report, REPORT_LIMIT) if report else ""

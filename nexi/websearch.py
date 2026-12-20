@@ -22,6 +22,26 @@ import urllib.request
 import xml.etree.ElementTree as ElementTree
 
 from .net import open_url, proxy_url, url_is_private
+try:  # Rust port lives in nexi_native.pyd; the Python code below is the fallback.
+    import json as _json
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
+
 
 MAX_QUERY_CHARS = 240
 MAX_RESULTS = 12
@@ -66,6 +86,9 @@ class SearchFailure(Exception):
 
 def region_for(language):
     """Map a launcher language code to a search region."""
+    result = _native_call("websearch_region_for", str(language or ""))
+    if result is not None:
+        return result
     code = str(language or "").strip().lower().replace("_", "-")
     if not code:
         return "us-en"
@@ -73,6 +96,9 @@ def region_for(language):
 
 
 def _plain(value):
+    result = _native_call("websearch_plain", str(value or ""))
+    if result is not None:
+        return result
     text = str(value or "")
     text = _TAGS.sub(" ", text)
     text = html.unescape(text)
@@ -80,6 +106,9 @@ def _plain(value):
 
 
 def _short(value, limit):
+    result = _native_call("websearch_short", str(value or ""), int(limit))
+    if result is not None:
+        return result
     text = _plain(value)
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
@@ -172,6 +201,10 @@ def _bing_search(query, count):
 
 
 def _resolve_link(link, backend):
+    result = _native_call("websearch_resolve_link", str(link or ""),
+                          str(backend or ""))
+    if result is not None:
+        return result
     link = str(link or "").strip()
     if link.startswith("//"):
         link = "https:" + link
@@ -186,6 +219,10 @@ def _resolve_link(link, backend):
 
 
 def _normalize(raw, limit, backend=""):
+    result = _native_call("websearch_normalize", _json.dumps(list(raw or [])),
+                          int(limit), str(backend or ""))
+    if result is not None:
+        return _json.loads(result)
     results = []
     seen = set()
     for item in raw or []:
@@ -216,6 +253,10 @@ def _is_redirect(link):
 
 def _relevant(query, results):
     """Drop results that share no word with the query (Bing's RSS misbehaves)."""
+    result = _native_call("websearch_relevant", str(query or ""),
+                          _json.dumps(list(results or [])))
+    if result is not None:
+        return _json.loads(result)
     words = [word for word in _WORDS.findall(str(query or "").lower())
              if word not in _STOPWORDS]
     if not words:
@@ -250,6 +291,9 @@ def _html_page(url):
 
 
 def _html_text(source):
+    result = _native_call("websearch_html_text", str(source or ""))
+    if result is not None:
+        return result
     text = re.sub(r"<script\b.*?</script>", " ", source,
                   flags=re.IGNORECASE | re.DOTALL)
     text = re.sub(r"<style\b.*?</style>", " ", text,
@@ -349,5 +393,8 @@ def read_page(url, limit=PAGE_CHARS, timeout=PAGE_TIMEOUT):
 
 
 def _cut(text, size):
+    result = _native_call("websearch_cut", str(text or ""), int(size))
+    if result is not None:
+        return result
     text = text.strip()
     return text if len(text) <= size else text[:size - 1].rstrip() + "…"

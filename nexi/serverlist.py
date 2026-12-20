@@ -14,6 +14,26 @@ import socket
 import struct
 import time
 from pathlib import Path
+try:  # Rust ports live in nexi_native.pyd; the Python code below is the fallback.
+    import json as _json
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
+
 
 SERVER_PING_TIMEOUT = 2.5
 STATUS_PROTOCOL = 765
@@ -91,6 +111,9 @@ def _decompress(data):
 
 def read_servers(path) -> list:
     """Return ``[{"name", "ip", "icon"}]`` from servers.dat, or ``[]``."""
+    result = _native_call("serverlist_read_servers", str(path))
+    if result is not None:
+        return _json.loads(result)
     path = Path(path)
     try:
         data = path.read_bytes()
@@ -125,6 +148,9 @@ def read_servers(path) -> list:
 
 
 def _normalize_icon(encoded):
+    result = _native_call("serverlist_normalize_icon", str(encoded or ""))
+    if result is not None:
+        return result
     import base64
     import binascii
     value = str(encoded or "")
@@ -169,6 +195,10 @@ def _compound_payload(entry) -> bytes:
 
 def dumps(entries) -> bytes:
     """Serialize a server list into gzipped NBT."""
+    result = _native_call("serverlist_dumps",
+                          _json.dumps(list(entries or [])))
+    if result is not None:
+        return bytes(result)
     servers = [entry for entry in entries if entry.get("ip")]
     body = b"".join(_compound_payload(entry) for entry in servers)
     list_payload = (struct.pack(">b", 10) + struct.pack(">i", len(servers))
@@ -182,6 +212,10 @@ def dumps(entries) -> bytes:
 
 def write_servers(path, entries) -> None:
     """Replace servers.dat atomically; raises ``OSError`` on failure."""
+    result = _native_call("serverlist_write_servers", str(path),
+                          _json.dumps(list(entries or [])))
+    if result is not None:
+        return None
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(path.name + ".tmp")
@@ -221,6 +255,9 @@ def _read_varint(buffer, offset=0):
 
 def split_address(address):
     """Split ``host[:port]`` (IPv6 in brackets allowed) into host and port."""
+    result = _native_call("extras_serverlist_split_address", str(address or ""))
+    if result is not None:
+        return str(result[0]), int(result[1])
     text = str(address or "").strip()
     if not text or any(ch.isspace() for ch in text):
         return "", 25565
@@ -268,6 +305,10 @@ def _motd_text(description):
 
 def ping(host, port=25565, timeout=SERVER_PING_TIMEOUT):
     """Query one Java server; returns a status dict or ``None``."""
+    result = _native_call("serverlist_ping", str(host or ""), int(port or 0),
+                          int(float(timeout) * 1000))
+    if result is not None:
+        return _json.loads(result)
     host = str(host or "").strip().strip("[]")
     try:
         port = int(port or 25565)

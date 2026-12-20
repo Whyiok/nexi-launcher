@@ -12,12 +12,30 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from .config import MC
+from .config import ARCH, MC, OS_NAME
 from .java_runtime import java_executable
 from .net import download_file, download_with_retry, http_get
 from .util import InstallCancelled
 from .versions import (list_versions, load_version, neoforge_loader_version,
                        neoforge_runtime_paths, version_meta)
+
+try:  # Rust ports live in nexi_native.pyd; the Python code below is the fallback.
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
 
 
 FABRIC_META = "https://meta.fabricmc.net/v2"
@@ -72,6 +90,9 @@ MAX_BUILDS = 20
 
 def maven_path(coordinate: str) -> Path:
     """Relative library path for a Gradle-style coordinate."""
+    result = _native_call("loaders_maven_path", str(coordinate))
+    if result is not None:
+        return Path(result)
     extension = "jar"
     if "@" in coordinate:
         coordinate, extension = coordinate.split("@", 1)
@@ -94,6 +115,11 @@ def _maven_versions(url: str, notify=None):
 
 def _versions_of_game(all_versions, game_version: str):
     """Maven versions whose coordinate embeds the game version."""
+    result = _native_call("loaders_versions_of_game",
+                          [str(item) for item in all_versions],
+                          str(game_version))
+    if result is not None:
+        return list(result)
     direct = [v for v in all_versions
               if v == game_version or v.startswith(game_version + "-")]
     if direct:
@@ -104,6 +130,9 @@ def _versions_of_game(all_versions, game_version: str):
 
 
 def _is_legacy_neoforge(game_version: str) -> bool:
+    result = _native_call("loaders_is_legacy_neoforge", str(game_version))
+    if result is not None:
+        return bool(result)
     base = game_version.split("-")[0].strip()
     return base.startswith(("1.16", "1.17", "1.18", "1.19")) or base == "1.20.1"
 
@@ -111,6 +140,9 @@ def _is_legacy_neoforge(game_version: str) -> bool:
 def neoforge_prefixes(game_version: str):
     """NeoForge release versions are numbered after the game version:
     1.21.1 -> 21.1.x, 1.20.4 -> 20.4.x, 1.21 -> 21.0.x."""
+    result = _native_call("loaders_neoforge_prefixes", str(game_version))
+    if result is not None:
+        return list(result)
     base = game_version.split("-")[0].strip()
     parts = base.split(".")
     if parts[0] == "1" and len(parts) >= 2:
@@ -136,6 +168,10 @@ def prism_neoforge_builds(game_version: str):
             raise ValueError("the Prism NeoForge index is empty")
         _prism_cache["entries"] = entries
         _prism_cache["at"] = now
+    result = _native_call("loaders_prism_filter_builds",
+                          json.dumps(entries), str(game_version))
+    if result is not None:
+        return [(str(version), str(label)) for version, label in result]
     found = []
     for entry in entries:
         requires = entry.get("requires") or []
@@ -155,6 +191,9 @@ def fabric_builds(game_version: str):
     url = (f"{FABRIC_META}/versions/loader/"
            f"{urllib.parse.quote(game_version, safe='')}")
     data = json.loads(http_get(url, timeout=60).decode("utf-8"))
+    result = _native_call("loaders_fabric_parse_builds", json.dumps(data))
+    if result is not None:
+        return [(str(version), str(label)) for version, label in result]
     builds = []
     for entry in data:
         loader = entry.get("loader") or {}
@@ -190,6 +229,9 @@ def quilt_builds(game_version: str):
     url = (f"{QUILT_META}/versions/loader/"
            f"{urllib.parse.quote(game_version, safe='')}")
     data = json.loads(http_get(url, timeout=60).decode("utf-8"))
+    result = _native_call("loaders_quilt_parse_builds", json.dumps(data))
+    if result is not None:
+        return [(str(version), str(label)) for version, label in result]
     builds = []
     for entry in data:
         loader = entry.get("loader") or entry
@@ -247,14 +289,19 @@ def neoforge_builds(game_version: str, notify=None):
             pairs = [(value, value) for value in versions[:MAX_BUILDS]]
         else:
             all_versions = _maven_versions(NEOFORGE_METADATA, notify)
-            for prefix in neoforge_prefixes(game_version):
-                matching = [v for v in all_versions if v.startswith(prefix)]
-                if not matching:
-                    continue
-                stable = [v for v in matching if "-beta" not in v.lower()]
-                pairs = [(value, value) for value in
-                         list(reversed(stable or matching))[:MAX_BUILDS]]
-                break
+            result = _native_call("loaders_neoforge_from_maven",
+                                  json.dumps(all_versions), str(game_version))
+            if result is not None:
+                pairs = [(str(value), str(label)) for value, label in result]
+            else:
+                for prefix in neoforge_prefixes(game_version):
+                    matching = [v for v in all_versions if v.startswith(prefix)]
+                    if not matching:
+                        continue
+                    stable = [v for v in matching if "-beta" not in v.lower()]
+                    pairs = [(value, value) for value in
+                             list(reversed(stable or matching))[:MAX_BUILDS]]
+                    break
     except (OSError, ValueError, ET.ParseError) as exc:
         error = exc
     if pairs:
@@ -279,6 +326,10 @@ def loader_builds(loader_key: str, game_version: str, notify=None):
 
 
 def loader_installer_url(loader_key: str, game_version: str, loader_version: str) -> str:
+    result = _native_call("loaders_installer_url", str(loader_key),
+                          str(game_version), str(loader_version))
+    if result is not None:
+        return result
     if loader_key == "forge":
         version = (loader_version if loader_version.startswith(game_version + "-")
                    else f"{game_version}-{loader_version}")
@@ -294,6 +345,9 @@ def loader_installer_url(loader_key: str, game_version: str, loader_version: str
 def console_java(version: dict) -> str:
     """The console build of Java — installers print progress to stdout."""
     exe = java_executable(version)
+    result = _native_call("loaders_console_java", str(exe))
+    if result is not None:
+        return result
     if exe == "javaw":
         return "java"
     path = Path(exe)
@@ -310,6 +364,9 @@ def installed_version_ids():
 
 def vanilla_versions():
     """Installed versions that are not mod-loader profiles themselves."""
+    result = _native_call("loaders_vanilla_versions", str(MC))
+    if result is not None:
+        return list(result)
     found = []
     for vid, meta in list_versions():
         try:
@@ -478,6 +535,10 @@ def neoforge_runtime_missing(version_id: str) -> list:
     None of them is listed in the version JSON, so the regular file check
     never sees them.
     """
+    result = _native_call("loaders_neoforge_runtime_missing",
+                          str(version_id), str(MC), OS_NAME, ARCH)
+    if result is not None:
+        return [Path(path) for path in result]
     if not neoforge_loader_version(version_id):
         return []
     try:
@@ -519,6 +580,11 @@ def repair_neoforge_runtime(version_id: str, java: str, log,
 
 
 def find_loader_profile(loader_key: str, game_version: str, loader_version: str):
+    result = _native_call("loaders_find_loader_profile", str(loader_key),
+                          str(game_version or ""), str(loader_version or ""),
+                          str(MC), OS_NAME, ARCH)
+    if result is not None:
+        return result or None
     wanted = loader_version.lower()
     wanted_base = str(game_version or "").lower()
     for vid, _meta in list_versions():

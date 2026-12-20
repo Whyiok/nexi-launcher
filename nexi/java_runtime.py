@@ -14,6 +14,24 @@ from .config import ARCH, MC, OS_NAME
 from .net import _download_many, http_get
 from .util import InstallCancelled
 
+try:  # Rust ports live in nexi_native.pyd; the Python code below is the fallback.
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
 
 def _java_runtime_intact(javaw: Path) -> bool:
     """A Mojang runtime is only usable once its lib folder arrived too.
@@ -21,6 +39,10 @@ def _java_runtime_intact(javaw: Path) -> bool:
     ``bin\\javaw.exe`` can be on disk while the download or extraction was cut
     short; Java then dies with "could not open ...\\lib\\jvm.cfg".
     """
+    result = _native_call("java_runtime_is_intact", str(javaw),
+                          "windows" if platform.system() == "Windows" else "other")
+    if result is not None:
+        return bool(result)
     javaw = Path(javaw)
     if not javaw.is_file():
         return False
@@ -35,6 +57,11 @@ def _java_runtime_intact(javaw: Path) -> bool:
 def java_executable(version: dict) -> str:
     if config.JAVA_OVERRIDE:
         return config.JAVA_OVERRIDE
+    result = _native_call("java_runtime_java_executable",
+                          json.dumps(version), str(MC),
+                          str(config.JAVA_OVERRIDE or ""), OS_NAME)
+    if result is not None and result:
+        return result
     component = (version.get("javaVersion") or {}).get("component", "")
     runtime = MC / "runtime" / component
     if component and runtime.is_dir():
@@ -69,6 +96,10 @@ _system_java_major_cache = None
 
 def java_platform_key() -> str:
     """Key into Mojang's java-runtime/all.json for this machine."""
+    result = _native_call("java_runtime_platform_key", OS_NAME, ARCH,
+                          str(platform.machine() or ""))
+    if result is not None:
+        return result
     machine = (platform.machine() or "").lower()
     if OS_NAME == "windows":
         if machine in ("arm64", "aarch64"):
@@ -81,6 +112,10 @@ def java_platform_key() -> str:
 
 def runtime_java_path(version: dict) -> str:
     """Java binary of this version's Mojang runtime, if it is already here."""
+    result = _native_call("java_runtime_runtime_java_path",
+                          json.dumps(version), str(MC), OS_NAME)
+    if result is not None:
+        return result
     component = (version.get("javaVersion") or {}).get("component", "")
     if not component:
         return ""
@@ -100,6 +135,10 @@ def system_java_major() -> int:
     """Major version of the Java on PATH (8 for 1.8), or 0 when there is none."""
     global _system_java_major_cache
     if _system_java_major_cache is not None:
+        return _system_java_major_cache
+    result = _native_call("java_runtime_system_java_major", OS_NAME)
+    if result is not None:
+        _system_java_major_cache = int(result)
         return _system_java_major_cache
     _system_java_major_cache = 0
     exe = shutil.which("java")

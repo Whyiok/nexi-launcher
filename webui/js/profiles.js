@@ -40,6 +40,9 @@ let menuSlug = "";
    the installed files did not change. */
 const paneUpdates = { slug: "", signature: "", map: {}, checked: false,
                       busy: false, pending: false, allBusy: false };
+/* Batch ticks in the installed mods table, keyed by filename. The set belongs
+   to one profile and is pruned whenever the folder is re-read. */
+const modSelection = { slug: "", names: new Set() };
 /* Latest conflict report for the Mods pane, plus the profile it belongs to.
    `signature` lets an automatic check skip work when the jars did not change,
    `visible` keeps the report hidden while the button still shows its state,
@@ -1835,29 +1838,92 @@ function paneSub(count, label) {
   return `${count} ${label}${count === 1 ? "" : "s"} in this profile`;
 }
 
-/* One line of facts under a mod name; rebuilt when the mod is switched. */
-function modMetaText(mod, update) {
-  const filename = String(mod.filename || "").replace(/\.disabled$/i, "");
-  return [mod.version || filename,
-          mod.enabled === false ? "switched off" : "",
-          update && update.update_available
-            ? `update available${update.latest_version
-                ? ` (${update.latest_version})` : ""}` : "",
-          mod.tracked ? "" : "untracked",
+function currentPaneMods() {
+  return (detail.contents && Array.isArray(detail.contents.mods))
+    ? detail.contents.mods : [];
+}
+
+/* Keep the select-all box, the row ticks and the counter in step. The ticked
+   names are tied to one profile and drop out as soon as their file is gone. */
+function syncModSelectionUi(repaintRows = true) {
+  const slug = detail.slug || "";
+  if (modSelection.slug !== slug) {
+    modSelection.slug = slug;
+    modSelection.names.clear();
+  }
+  const list = currentPaneMods();
+  const valid = new Set(list.map((mod) => mod.filename));
+  for (const name of [...modSelection.names]) {
+    if (!valid.has(name)) modSelection.names.delete(name);
+  }
+  const count = modSelection.names.size;
+  const all = $("#pane-mods-select-all");
+  if (all) {
+    all.disabled = !list.length;
+    all.checked = list.length > 0 && count === list.length;
+    all.indeterminate = count > 0 && count < list.length;
+    const label = all.checked ? "Clear selection" : "Select all mods";
+    all.title = label;
+    all.setAttribute("aria-label", label);
+  }
+  if (repaintRows) {
+    for (const row of $$("#pane-mods-list .mod-table-row")) {
+      const name = row.dataset.modFile || "";
+      const on = modSelection.names.has(name);
+      row.classList.toggle("checked", on);
+      const box = row.querySelector(".mod-select-check");
+      if (box && box.checked !== on) box.checked = on;
+    }
+  }
+  syncModsSub();
+}
+
+function toggleAllPaneMods() {
+  const head = $("#pane-mods-select-all");
+  modSelection.slug = detail.slug || "";
+  if (head && head.checked) {
+    for (const mod of currentPaneMods()) modSelection.names.add(mod.filename);
+  } else {
+    modSelection.names.clear();
+  }
+  syncModSelectionUi(true);
+}
+
+function togglePaneModSelection(mod, checked) {
+  modSelection.slug = detail.slug || "";
+  if (checked) modSelection.names.add(mod.filename);
+  else modSelection.names.delete(mod.filename);
+  syncModSelectionUi(true);
+}
+
+function modVersionText(mod) {
+  return mod.version || mod.jar_version || "—";
+}
+
+function modFileText(mod) {
+  return String(mod.filename || "").replace(/\.disabled$/i, "");
+}
+
+function modProjectSub(mod) {
+  const loader = mod.loader
+    ? (LOADER_LABELS[mod.loader] || mod.loader) : "";
+  return [loader, mod.tracked ? "" : "untracked",
           fmtSize(mod.size)].filter(Boolean).join(" · ");
 }
 
 function syncModsSub() {
   const node = $("#pane-mods-sub");
   if (!node) return;
-  const list = (detail.contents && detail.contents.mods) || [];
+  const list = currentPaneMods();
   if (!detail.contents) {
     node.textContent = detail.loading ? "Loading…" : "—";
     return;
   }
   const offCount = list.filter((mod) => mod.enabled === false).length;
+  const selected = modSelection.names.size;
   node.textContent = paneSub(list.length, "mod")
-    + (offCount ? ` · ${offCount} off` : "");
+    + (offCount ? ` · ${offCount} off` : "")
+    + (selected ? ` · ${selected} selected` : "");
 }
 
 /* Update info for a row. Disabled mods are stored as x.jar.disabled while the
@@ -1891,7 +1957,10 @@ function syncUpdateBadge() {
    icon fade, and the pane keeps its scroll position. */
 function paintModRow(mod) {
   const off = mod.enabled === false;
-  if (mod._row) mod._row.classList.toggle("off", off);
+  if (mod._row) {
+    mod._row.classList.toggle("off", off);
+    if (mod.filename) mod._row.dataset.modFile = mod.filename;
+  }
   if (mod._switch) {
     const toggle = mod._switch;
     toggle.classList.toggle("on", !off);
@@ -1899,11 +1968,7 @@ function paintModRow(mod) {
     toggle.title = off ? "Enable this mod" : "Disable this mod";
     toggle.disabled = !!mods.busy;
   }
-  if (mod._meta) {
-    const text = modMetaText(mod, modUpdateFor(mod));
-    if (mod._meta.textContent !== text) mod._meta.textContent = text;
-  }
-  syncModsSub();
+  syncModSelectionUi(false);
   syncUpdateBadge();
 }
 
@@ -1947,7 +2012,9 @@ function reconcileRows(list, rows) {
     if (bind) bind(node);
     return node;
   });
-  let cursor = list.firstElementChild;
+  // A sticky table header, when present, is not a data row and must stay first.
+  const header = list.querySelector(":scope > .mods-table-head");
+  let cursor = header ? header.nextElementSibling : list.firstElementChild;
   for (const node of nodes) {
     if (node === cursor) {
       cursor = cursor.nextElementSibling;
@@ -1964,7 +2031,8 @@ function reconcileRows(list, rows) {
 }
 
 function modRowSignature(mod, update) {
-  return [mod.filename, mod.title, mod.version, mod.size]
+  return [mod.filename, mod.title, mod.version, mod.jar_version || "",
+          mod.loader || "", mod.size]
     .concat([
       mod.enabled === false ? 0 : 1,
       mods.busy ? 1 : 0,
@@ -1977,18 +2045,42 @@ function modRowSignature(mod, update) {
 }
 
 function buildModRow(mod) {
-  const row = elem("div", "pane-row");
+  const row = elem("div", "pane-row mod-table-row");
   row.dataset.modFile = mod.filename;
   if (mod.enabled === false) row.classList.add("off");
-  row.appendChild(modAvatar(mod));
+  const ticked = modSelection.names.has(mod.filename);
+  if (ticked) row.classList.add("checked");
+
+  const checkCell = elem("span", "mods-check-cell");
+  const box = elem("input", "pane-check mod-select-check");
+  box.type = "checkbox";
+  box.checked = ticked;
+  box.title = "Select mod";
+  box.setAttribute("aria-label", `Select ${mod.title || mod.filename}`);
+  box.addEventListener("change", () =>
+    togglePaneModSelection(mod, box.checked));
+  checkCell.appendChild(box);
+  row.appendChild(checkCell);
+
+  const project = elem("div", "mod-table-cell mod-table-project");
+  project.appendChild(modAvatar(mod));
+  const projectText = elem("div", "mod-table-text");
+  projectText.appendChild(elem("span", "pane-row-title mod-table-name",
+                               mod.title));
+  projectText.appendChild(elem("span", "pane-row-meta mod-table-sub",
+                               modProjectSub(mod)));
+  project.appendChild(projectText);
+  row.appendChild(project);
+
+  const version = elem("div", "mod-table-cell mod-table-version");
+  version.appendChild(elem("span", "mod-table-version-name",
+                           modVersionText(mod)));
+  version.appendChild(elem("span", "pane-row-meta mod-table-file",
+                           modFileText(mod)));
+  row.appendChild(version);
+
   const update = modUpdateFor(mod);
-  const text = elem("div", "pane-row-text");
-  text.appendChild(elem("span", "pane-row-title", mod.title));
-  const metaLine = elem("span", "pane-row-meta",
-                        modMetaText(mod, update));
-  text.appendChild(metaLine);
-  row.appendChild(text);
-  const actions = elem("div", "pane-row-actions");
+  const actions = elem("div", "pane-row-actions mod-table-actions");
   if (update && update.update_available) {
     const updateTitle = update.latest_version
       ? `Update to ${update.latest_version}` : "Update this mod";
@@ -2005,6 +2097,8 @@ function buildModRow(mod) {
     () => uninstallPaneMod(mod), true);
   button.disabled = !!mods.busy;
   actions.appendChild(button);
+  // The on/off switch is the row's primary control and stays at the far right,
+  // after the hover-revealed tools.
   const toggle = elem("button",
     "mod-switch" + (mod.enabled === false ? "" : " on"));
   toggle.type = "button";
@@ -2042,7 +2136,7 @@ function renderDetailPanes() {
   const loading = detail.loading && !data;
 
   const modsList = $("#pane-mods-list");
-  syncModsSub();
+  syncModSelectionUi(false);
   syncUpdateBadge();
   renderConflictReport();
   syncConflictButton();
@@ -2066,12 +2160,14 @@ function renderDetailPanes() {
         bind: (node) => {
           mod._row = node;
           mod._switch = node.querySelector(".mod-switch");
-          mod._meta = node.querySelector(".pane-row-meta");
         },
       });
     }
   }
   reconcileRows(modsList, rows);
+  // Reused rows can come from another profile with the same filename, so the
+  // ticks are repainted after reconciliation rather than trusted from the DOM.
+  syncModSelectionUi(true);
 
   renderPackPane("resourcepacks", "pane-rp-list", "pane-rp-sub",
                  data, loading, "No resource packs installed.");
@@ -2237,7 +2333,12 @@ async function togglePaneMod(mod) {
     paneUpdates.map[mod.filename] = paneUpdates.map[oldName];
     delete paneUpdates.map[oldName];
   }
+  if (mod.filename !== oldName
+      && modSelection.names.delete(oldName)) {
+    modSelection.names.add(mod.filename);
+  }
   if (mod.filename !== oldName || mod.enabled !== enabled) paintModRow(mod);
+  if (mod.filename !== oldName) syncModSelectionUi(true);
   setStatus(result.message || "Done.");
   scheduleConflictCheck();
 }

@@ -14,6 +14,26 @@ import time
 from pathlib import Path
 
 from .logging_setup import log
+try:  # Rust ports live in nexi_native.pyd; the Python code below is the fallback.
+    import json as _json
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
+
 
 PROTOCOL = "nexi"
 HOST = "127.0.0.1"
@@ -25,6 +45,10 @@ MAX_URI = 4096
 
 def link_uri_from_args(args):
     """The ``nexi://`` URL passed by the browser, or ""."""
+    result = _native_call("extras_protocol_link_uri_from_args",
+                          [str(arg or "") for arg in (args or [])])
+    if result is not None:
+        return result
     for arg in args:
         value = str(arg or "").strip().strip('"')
         if value.lower().startswith(SCHEMES):

@@ -11,6 +11,25 @@ from .net import _download_many, _download_with_retry, http_get
 from .util import InstallCancelled
 from .versions import (_for_this_machine, client_jar, load_version,
                        neoforge_runtime_paths, rule_allows, version_meta)
+try:  # Rust ports live in nexi_native.pyd; the Python code below is the fallback.
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
+
 
 
 VERSION_MANIFEST_URLS = (
@@ -62,6 +81,14 @@ def manifest_entry(versions, version_id: str):
 
 def _library_downloads(data: dict, with_hash: bool = False):
     """(url, path, size[, sha1]) jobs for every library this machine needs."""
+    result = _native_call("vanilla_library_downloads", json.dumps(data),
+                          str(MC), OS_NAME, ARCH)
+    if result is not None:
+        if with_hash:
+            return [(str(url), Path(target), size, str(sha1))
+                    for url, target, size, sha1 in result]
+        return [(str(url), Path(target), size)
+                for url, target, size, _sha1 in result]
     jobs = []
     for lib in data.get("libraries") or []:
         if not rule_allows(lib.get("rules")) or not _for_this_machine(lib):

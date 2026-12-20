@@ -1,13 +1,15 @@
-# Build the Tauri shell and its Python backend.
+# Build the Tauri shell and its Rust backend, then assemble a complete
+# distributable folder.
 # Usage:  .\tauri\build.ps1 [-ShellOnly]
 #
-# Requires: Rust (rustup; GNU or MSVC toolchain) and, unless -ShellOnly, the
-# same Python environment used by ..\build.ps1.
+# Requires: Rust (rustup; GNU or MSVC toolchain).
 #
 # Output:
-#   tauri\target\release\nexi-launcher.exe   the Tauri window
-#   tauri\target\release\backend\...         the frozen Python backend
-#   _dist\tauri\NexiLauncher\                both, ready to run
+#   tauri\target\release\nexi-launcher.exe    the Tauri window
+#   backend\target\release\nexi-backend.exe   the Rust sidecar
+#   _dist\tauri\NexiLauncher\                 shell + backend + runtime files
+#   _dist\tauri\NexiLauncher.zip              the same folder, zipped
+#   _dist\tauri\SHA256SUMS.txt                checksums of the release files
 param(
     [switch]$ShellOnly
 )
@@ -29,6 +31,12 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
 $ErrorActionPreference = "Continue"
 cargo build --release
 $code = $LASTEXITCODE
+if ($code -eq 0 -and -not $ShellOnly) {
+    Push-Location (Join-Path $root "backend")
+    cargo build --release
+    $code = $LASTEXITCODE
+    Pop-Location
+}
 $ErrorActionPreference = "Stop"
 if ($code -ne 0) { throw "cargo build failed with exit code $code" }
 
@@ -36,17 +44,84 @@ $release = Join-Path $here "target\release"
 $out = Join-Path $root "_dist\tauri\NexiLauncher"
 New-Item -ItemType Directory -Force $out | Out-Null
 Copy-Item (Join-Path $release "nexi-launcher.exe") $out -Force
-
-if (-not $ShellOnly) {
-    python -m PyInstaller "nexi-backend.spec" `
-        --distpath "$here\_dist" --workpath "$here\_work" --noconfirm
-    if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCODE" }
-    $backend = Join-Path $out "backend"
-    if (Test-Path $backend) { Remove-Item $backend -Recurse -Force }
-    Copy-Item (Join-Path $here "_dist\nexi-backend") $backend -Recurse -Force
+$webview2 = Join-Path $release "WebView2Loader.dll"
+if (Test-Path $webview2) {
+    Copy-Item $webview2 $out -Force
 }
 
-& "$root\sign.ps1" -Path @((Join-Path $out "nexi-launcher.exe"))
+if (-not $ShellOnly) {
+    $backend = Join-Path $out "backend"
+    if (Test-Path $backend) { Remove-Item $backend -Recurse -Force }
+    New-Item -ItemType Directory -Force $backend | Out-Null
+    Copy-Item (Join-Path $root "backend\target\release\nexi-backend.exe") $backend -Force
+    # Python plugins are hosted by this script (see backend\src\plugin_host.rs).
+    Copy-Item (Join-Path $root "backend\plugin_host.py") $backend -Force
+
+    # Embeddable CPython runtime: backend\python\python.exe runs plugin_host.py
+    # even on PCs without Python installed. The archive is cached in
+    # _build_tmp so rebuilds do not download it again.
+    $embedVersion = "3.14.6"
+    $embedDir = Join-Path $backend "python"
+    $embedZip = Join-Path $root "_build_tmp\python-$embedVersion-embed-amd64.zip"
+    if ($env:NEXI_EMBED_PYTHON_ZIP) {
+        $embedZip = $env:NEXI_EMBED_PYTHON_ZIP
+    }
+    if (-not (Test-Path $embedZip)) {
+        New-Item -ItemType Directory -Force (Split-Path -Parent $embedZip) | Out-Null
+        $embedUrl = "https://www.python.org/ftp/python/$embedVersion/python-$embedVersion-embed-amd64.zip"
+        Write-Host "Downloading embeddable Python: $embedUrl"
+        try {
+            Invoke-WebRequest -Uri $embedUrl -OutFile $embedZip -UseBasicParsing -TimeoutSec 180
+        } catch {
+            throw "Could not download the embeddable Python runtime ($embedUrl): $($_.Exception.Message). Put the zip at $embedZip or set NEXI_EMBED_PYTHON_ZIP."
+        }
+    }
+    if (Test-Path $embedDir) { Remove-Item $embedDir -Recurse -Force }
+    Expand-Archive -Path $embedZip -DestinationPath $embedDir -Force
+
+    # Runtime files the backend and the Python plugin host read from the
+    # install root: webui/ is served by the shell, nexi/ is the Python package
+    # behind plugin_host.py, and the plugin folders hold the Python plugins.
+    foreach ($folder in @("webui", "nexi", "builtin_plugins", "assets")) {
+        $target = Join-Path $out $folder
+        if (Test-Path $target) { Remove-Item $target -Recurse -Force }
+        Copy-Item (Join-Path $root $folder) $target -Recurse -Force
+    }
+    # __pycache__ folders are machine-specific and not part of a release.
+    Get-ChildItem $out -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    Get-ChildItem $out -Recurse -File -Include "*.pyc", "*.pyo" -ErrorAction SilentlyContinue |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+    Copy-Item (Join-Path $root "LICENSE") $out -Force
+}
+
+$signTargets = @((Join-Path $out "nexi-launcher.exe"))
+if (-not $ShellOnly) {
+    $signTargets += (Join-Path $out "backend\nexi-backend.exe")
+}
+& "$root\sign.ps1" -Path $signTargets
+
+if (-not $ShellOnly) {
+    # Zip the folder so installed copies can be updated from the archive.
+    $zip = Join-Path $root "_dist\tauri\NexiLauncher.zip"
+    if (Test-Path $zip) { Remove-Item $zip -Force }
+    Compress-Archive -Path (Join-Path $out "*") -DestinationPath $zip -CompressionLevel Optimal
+
+    $sums = Join-Path $root "_dist\tauri\SHA256SUMS.txt"
+    $lines = foreach ($item in @(
+            @{ Name = "NexiLauncher\nexi-launcher.exe"; Path = (Join-Path $out "nexi-launcher.exe") },
+            @{ Name = "NexiLauncher\backend\nexi-backend.exe"; Path = (Join-Path $out "backend\nexi-backend.exe") },
+            @{ Name = "NexiLauncher.zip"; Path = $zip }
+        )) {
+        "{0}  {1}" -f (Get-FileHash $item.Path -Algorithm SHA256).Hash.ToLowerInvariant(), $item.Name
+    }
+    Set-Content -Path $sums -Value $lines -Encoding ASCII
+}
 
 Write-Host "Built: $out\nexi-launcher.exe"
-if (-not $ShellOnly) { Write-Host "Built: $out\backend\nexi-backend.exe" }
+if (-not $ShellOnly) {
+    Write-Host "Built: $out\backend\nexi-backend.exe"
+    Write-Host "Built: $out (complete folder)"
+    Write-Host "Built: $root\_dist\tauri\NexiLauncher.zip"
+    Write-Host "Built: $root\_dist\tauri\SHA256SUMS.txt"
+}

@@ -26,6 +26,33 @@ from urllib.parse import urlencode, urljoin, urlparse
 
 from .config import BANNERS_DIR
 from .net import http_get
+try:  # Rust ports live in nexi_native.pyd; the Python code below is the fallback.
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
+
+
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
 
 PATCH_NOTES_URL = "https://launchercontent.mojang.com/v2/javaPatchNotes.json"
 
@@ -85,6 +112,9 @@ def _note_entries():
 
 
 def _suffix(url):
+    result = _native_call("misc_banners_suffix", str(url))
+    if result is not None:
+        return result
     suffix = Path(urlparse(str(url)).path).suffix.lower()
     if suffix == ".jpeg":
         return ".jpg"
@@ -92,6 +122,9 @@ def _suffix(url):
 
 
 def _safe_name(version):
+    result = _native_call("misc_banners_safe_name", str(version or ""))
+    if result is not None:
+        return result
     name = _UNSAFE.sub("_", str(version or "")).strip("._")
     return name[:64] or "minecraft"
 
@@ -139,6 +172,9 @@ def _note_urls(version):
 
 
 def _wiki_title(version):
+    result = _native_call("misc_banners_wiki_title", str(version))
+    if result is not None:
+        return result
     text = str(version).strip()
     match = _PRE_RELEASE.match(text)
     if match:
@@ -179,6 +215,9 @@ def _candidates(version):
 
 def _sniff_suffix(data):
     """The file extension that matches the bytes, or an empty string."""
+    result = _native_call("misc_banners_sniff_suffix", bytes(data))
+    if result is not None:
+        return result
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         return ".png"
     if data.startswith(b"\xff\xd8\xff"):

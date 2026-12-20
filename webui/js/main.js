@@ -557,6 +557,7 @@ function bind() {
     if (tab) setDetailPane(tab.dataset.pane);
   });
   $("#btn-pane-update-all").addEventListener("click", updatePaneMods);
+  $("#pane-mods-select-all").addEventListener("change", toggleAllPaneMods);
   $("#btn-pane-conflicts").addEventListener("click",
     () => checkModConflicts({ manual: true }));
   $("#btn-pane-browse-mods").addEventListener("click", () => openBrowser("mod"));
@@ -1062,6 +1063,10 @@ async function boot() {
     initSegResize();
     initSideResize();
     initPanelResizers();
+    // Start with the compact sidebar navigation before saved settings arrive;
+    // a user who chose the top bar or a wider rail is moved once state loads.
+    applyNavPosition("left");
+    applySideWidth(SIDE_MIN_WIDTH, { sync: false });
 
     // Load UI cache first so we can show cached data immediately.
     await bootTimeout(loadUICache(), 2500);

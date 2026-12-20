@@ -311,6 +311,10 @@ def _native_matches(classifier: str) -> bool:
 def extract_natives(version: dict, version_id: str):
     """Unpack native libraries, supporting both old (natives map) and
     new (natives-<os> classifier library) JSON formats."""
+    result = _native_call("versions_extract_natives", json.dumps(version),
+                          str(version_id), str(MC), OS_NAME, ARCH)
+    if result is not None:
+        return Path(result)
     target = natives_dir(version_id)
     for lib in version.get("libraries", []):
         if not rule_allows(lib.get("rules")):
@@ -394,6 +398,10 @@ def prepare_legacy_assets(version: dict, game_dir: Path) -> Path:
     (``map_to_resources``); 1.6–1.6.4 expect plain asset names in a
     ``virtual/<index>`` folder.
     """
+    result = _native_call("versions_prepare_legacy_assets",
+                          json.dumps(version), str(game_dir), str(MC))
+    if result is not None:
+        return Path(result)
     index_id = ((version.get("assetIndex") or {}).get("id")
                 or version.get("assets") or "")
     if not index_id:

@@ -9,7 +9,7 @@
       type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
-<body class="side-expanded">
+<body class="nav-left">
 <div class="boot-splash" id="boot-splash">
   <div class="boot-splash-inner">
     <img class="boot-splash-logo" src="star_icon.svg" alt="">
@@ -626,7 +626,19 @@
                   </div>
                 </div>
                 <div class="conflict-report hidden" id="pane-conflicts"></div>
-                <div class="pane-scroll" id="pane-mods-list"></div>
+                <div class="mods-table" id="pane-mods-table">
+                  <div class="pane-scroll" id="pane-mods-list" role="table">
+                    <div class="mods-table-head" role="row">
+                      <span class="mods-check-cell">
+                        <input type="checkbox" class="pane-check" id="pane-mods-select-all"
+                               aria-label="Select all mods" title="Select all mods">
+                      </span>
+                      <span class="mods-th mods-th-project" role="columnheader">Project</span>
+                      <span class="mods-th mods-th-version" role="columnheader">Version</span>
+                      <span class="mods-th mods-th-actions" role="columnheader">Actions</span>
+                    </div>
+                  </div>
+                </div>
               </section>
 
               <section class="detail-pane" data-pane="resourcepacks">
@@ -907,6 +919,17 @@
                     <div class="pane-sub path" id="game-logs-sub">logs/latest.log</div>
                   </div>
                   <div class="pane-actions">
+                    <div class="log-filters" role="group" aria-label="Log filter">
+                      <button class="btn ghost sm log-filter on" type="button"
+                              data-log-target="#game-log-console"
+                              data-log-filter="all" aria-pressed="true">All</button>
+                      <button class="btn ghost sm log-filter" type="button"
+                              data-log-target="#game-log-console"
+                              data-log-filter="warn" aria-pressed="false">Warnings</button>
+                      <button class="btn ghost sm log-filter" type="button"
+                              data-log-target="#game-log-console"
+                              data-log-filter="error" aria-pressed="false">Errors</button>
+                    </div>
                     <button class="btn ghost files-tool" id="btn-copy-game-logs"
                             type="button" data-copy-log="#game-log-console"
                             aria-label="Copy logs">
@@ -2336,6 +2359,17 @@
                role="tabpanel">
             <div class="logs-row">
               <span class="count path" id="logs-sub">logs\launcher.log</span>
+              <div class="log-filters" role="group" aria-label="Log filter">
+                <button class="btn ghost sm log-filter on" type="button"
+                        data-log-target="#log-console"
+                        data-log-filter="all" aria-pressed="true">All</button>
+                <button class="btn ghost sm log-filter" type="button"
+                        data-log-target="#log-console"
+                        data-log-filter="warn" aria-pressed="false">Warnings</button>
+                <button class="btn ghost sm log-filter" type="button"
+                        data-log-target="#log-console"
+                        data-log-filter="error" aria-pressed="false">Errors</button>
+              </div>
               <div class="pane-actions">
                 <button class="btn ghost files-tool" id="btn-open-log-file"
                         type="button" aria-label="Open log file">

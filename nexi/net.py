@@ -24,6 +24,25 @@ from pathlib import Path
 
 from .config import MODRINTH_API, USER_AGENT
 from .util import InstallCancelled
+try:  # Rust port lives in nexi_native.pyd; the Python code below is the fallback.
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
+
 
 
 # --- proxy and DNS ----------------------------------------------------------
@@ -44,6 +63,9 @@ def normalize_proxy(value) -> str:
 
     Raises ``ValueError`` for anything that is not an http(s) host:port.
     """
+    result = _native_call("net_normalize_proxy", str(value or ""))
+    if result is not None:
+        return result
     text = str(value or "").strip()
     if not text:
         return ""
@@ -79,6 +101,9 @@ def proxy_url() -> str:
 
 def _host_is_private(host: str) -> bool:
     """Localhost, LAN, link-local and bare hostnames never use the proxy."""
+    result = _native_call("net_host_is_private", str(host or ""))
+    if result is not None:
+        return bool(result)
     host = (host or "").strip().strip("[]").rstrip(".").lower()
     if not host or host == "localhost" \
             or host.endswith((".local", ".lan", ".home", ".internal",
@@ -93,6 +118,9 @@ def _host_is_private(host: str) -> bool:
 
 
 def _url_is_private(url: str) -> bool:
+    result = _native_call("net_url_is_private", str(url or ""))
+    if result is not None:
+        return bool(result)
     try:
         host = urllib.parse.urlsplit(str(url)).hostname or ""
     except ValueError:
@@ -148,6 +176,9 @@ _system_getaddrinfo = socket.getaddrinfo
 
 def parse_dns_servers(value):
     """Normalize a comma/space separated list of resolver IP addresses."""
+    result = _native_call("net_parse_dns_servers", str(value or ""))
+    if result is not None:
+        return tuple(result)
     servers = []
     for part in re.split(r"[,;\s]+", str(value or "").strip()):
         if not part:
@@ -195,6 +226,9 @@ def _dns_skip_name(data, offset):
 
 
 def _dns_answers(data, query_id):
+    result = _native_call("net_dns_answers", bytes(data), int(query_id))
+    if result is not None:
+        return [(str(addr), int(ttl)) for addr, ttl in result]
     if len(data) < 12 or struct.unpack(">H", data[:2])[0] != query_id:
         return []
     questions, answers = struct.unpack(">HH", data[4:8])
@@ -218,6 +252,10 @@ def _dns_answers(data, query_id):
 
 def _dns_query(server, host, timeout=2.0):
     """Ask one resolver for the A records of ``host`` (plain UDP)."""
+    result = _native_call("net_dns_query", str(server), str(host),
+                          int(timeout * 1000))
+    if result is not None:
+        return [(str(addr), int(ttl)) for addr, ttl in result]
     try:
         name = host.rstrip(".").encode("idna").decode("ascii")
     except UnicodeError:
@@ -359,6 +397,9 @@ _network_seq = [0]
 
 def _sanitize_url_for_log(url: str) -> str:
     """Remove query parameters and fragments from URL to prevent token leakage."""
+    result = _native_call("net_sanitize_url_for_log", str(url or ""))
+    if result is not None:
+        return result
     try:
         parsed = urllib.parse.urlparse(url)
         if parsed.query or parsed.fragment:
@@ -397,6 +438,9 @@ def network_event(level: str, message: str) -> None:
 
 
 def _url_host(url: str) -> str:
+    result = _native_call("net_url_host", str(url or ""))
+    if result is not None:
+        return result
     try:
         return (urllib.parse.urlsplit(str(url)).hostname or "").lower()
     except ValueError:

@@ -347,6 +347,8 @@ async function openGameLogs() {
     appendLines(["Waiting for logs/latest.log — the file appears when the "
                  + "game starts."], "line-dim", gameLogs);
   } else {
+    // A freshly opened log follows the tail until the reader scrolls up.
+    gameLogs.stick = true;
     appendText(result.text, undefined, gameLogs);
   }
   if (gameLogs.visible()) startGameLogsTimer();

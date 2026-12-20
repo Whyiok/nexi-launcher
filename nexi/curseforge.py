@@ -16,6 +16,26 @@ import urllib.request
 
 from .config import USER_AGENT
 from .net import network_event, note_failed_host, open_url
+try:  # Rust ports live in nexi_native.pyd; the Python code below is the fallback.
+    import json as _json
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
+
 
 CF_API = "https://api.curseforge.com/v1"
 CF_WIDGET = "https://api.cfwidget.com"
@@ -205,6 +225,9 @@ def _official_version(item, project_id):
 
 
 def _sort_versions(versions):
+    result = _native_call("extras_curseforge_sort_versions", _json.dumps(versions))
+    if result is not None:
+        return _json.loads(result)
     versions.sort(
         key=lambda version: (version.get("version_type") == "release",
                              version.get("date_published", "")),
@@ -400,6 +423,9 @@ def _keyless_hit(project):
 
 def _project_reference(text):
     """True for a pasted project page, a numeric project ID or a site path."""
+    result = _native_call("extras_curseforge_project_reference", str(text or ""))
+    if result is not None:
+        return bool(result)
     value = str(text or "").strip()
     if not value:
         return False
@@ -542,6 +568,10 @@ def curseforge_icon(project_id):
 
 
 def cdn_url(file_id, filename):
+    result = _native_call("extras_curseforge_cdn_url", str(file_id),
+                          str(filename or ""))
+    if result is not None:
+        return result
     try:
         number = int(file_id)
     except (TypeError, ValueError):

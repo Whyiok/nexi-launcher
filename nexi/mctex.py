@@ -23,6 +23,27 @@ from PIL import Image
 from . import config
 from .logging_setup import log
 
+try:  # Rust port lives in nexi_native.pyd; the Python code below is the fallback.
+    import json as _json
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
+
+
 TILE = 16
 # Tiles are upscaled in the atlas so that WebGL mipmaps stay inside a single
 # tile instead of bleeding the neighbouring texture in.
@@ -83,6 +104,9 @@ SIDE_ALIASES = {
 
 
 def _short_name(name: str) -> str:
+    result = _native_call("mctex_short_name", str(name or ""))
+    if result is not None:
+        return result
     return (name or "").split(":")[-1].strip().lower()
 
 
@@ -107,6 +131,10 @@ _JAR_CACHE: dict[str, Path | None] = {}
 
 
 def _find_version_jar(version: str) -> Path | None:
+    result = _native_call("mctex_find_version_jar", str(config.MC),
+                          str(version or ""))
+    if result is not None:
+        return Path(result) if result else None
     versions = config.MC / "versions"
     if version:
         candidates = [versions / version / f"{version}.jar"]
@@ -218,6 +246,13 @@ def build_atlas(version: str, block_names) -> dict:
     Returns ``{"url": path, "tiles": {name: {"top": i, "side": j}}}``. Every
     name gets an entry; blocks without a texture get a generated placeholder.
     """
+    result = _native_call("mctex_build_atlas", str(config.MC),
+                          str(ATLAS_DIR), str(version or ""),
+                          _json.dumps(list(block_names or [])))
+    if result is not None:
+        data = _json.loads(result)
+        data["path"] = Path(data["path"])
+        return data
     names = sorted({_short_name(n) for n in block_names if n})
     ATLAS_DIR.mkdir(parents=True, exist_ok=True)
     key = _palette_key(version, names)
@@ -293,6 +328,9 @@ def build_atlas(version: str, block_names) -> dict:
 
 
 def is_rendered_block(name: str) -> bool:
+    result = _native_call("mctex_is_rendered_block", str(name or ""))
+    if result is not None:
+        return bool(result)
     short = _short_name(name)
     return bool(short) and short not in (
         "air", "cave_air", "void_air", "structure_void", "barrier",

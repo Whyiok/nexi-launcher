@@ -31,6 +31,41 @@ from pathlib import Path
 from . import config, secret_store
 from .logging_setup import log
 from .util import _read_json, atomic_write_text
+try:  # Rust port lives in nexi_native.pyd; the Python code below is the fallback.
+    import json as _json
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
+
+def _json_dumps(value):
+    """Serialize *value* for a native call; None when it is not JSON-safe."""
+    try:
+        return json.dumps(value, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return None
+
+
+def _path_fields(entry):
+    """Turn the native manifest's path fields back into ``pathlib.Path``."""
+    for key in ("_folder", "_python", "_ui", "_avatar"):
+        value = entry.get(key)
+        entry[key] = Path(value) if isinstance(value, str) else None
+    return entry
+
 
 API_VERSION = 1
 MANIFEST_NAME = "plugin.json"
@@ -96,6 +131,10 @@ def default_optional_dir() -> Path:
 
 def _inside(folder: Path, value) -> Path | None:
     """Resolve a manifest-relative path and keep it inside *folder*."""
+    found = _native_call("plugins_inside", str(folder),
+                         value if isinstance(value, str) else None)
+    if found is not None:
+        return Path(found)
     if not isinstance(value, str) or not value.strip():
         return None
     raw = value.strip().replace("\\", "/")
@@ -112,11 +151,19 @@ def _inside(folder: Path, value) -> Path | None:
 
 
 def _text(value, limit=200) -> str:
+    found = _native_call("plugins_text", "" if not value else str(value),
+                         int(limit))
+    if found is not None:
+        return found
     return str(value or "").strip()[:limit]
 
 
 def _image_data_url(path) -> str:
     """Inline data URL for a plugin avatar; avatars are small enough."""
+    found = _native_call("plugins_image_data_url",
+                         str(path) if path is not None else None)
+    if found is not None:
+        return found
     if path is None:
         return ""
     try:
@@ -146,6 +193,12 @@ def _read_i18n(raw) -> dict:
     the whole plugin.
     """
     found = {}
+    encoded = _json_dumps(raw)
+    if encoded is not None:
+        encoded = _native_call("plugins_read_i18n", encoded)
+    if encoded is not None:
+        data = _json.loads(encoded)
+        return data if isinstance(data, dict) else {}
     if not isinstance(raw, dict):
         return found
     for code, table in raw.items():
@@ -223,7 +276,10 @@ class PluginContext:
     def register_action(self, name, func, description=""):
         """Expose ``func(payload)`` to the page as a plugin action."""
         name = str(name or "").strip()
-        if not ACTION_RE.match(name):
+        valid = _native_call("plugins_valid_action", name)
+        if valid is None:
+            valid = bool(ACTION_RE.match(name))
+        if not valid:
             raise ValueError(
                 "Action names use lower-case letters, digits, dots, dashes "
                 "and underscores.")
@@ -287,6 +343,12 @@ def _read_account_types(raw) -> list:
     invalidating the whole plugin: account storage is not worth breaking a
     panel over.
     """
+    encoded = _json_dumps(raw)
+    if encoded is not None:
+        encoded = _native_call("plugins_read_account_types", encoded)
+    if encoded is not None:
+        data = _json.loads(encoded)
+        return data if isinstance(data, list) else []
     if not isinstance(raw, list):
         return []
     found = []
@@ -342,6 +404,11 @@ class PluginManager:
     def _disabled_ids(self) -> set:
         if self._disabled is not None:
             return set(self._disabled)
+        encoded = _native_call("plugins_disabled_ids", str(self.state_path))
+        if encoded is not None:
+            self._disabled = {item for item in _json.loads(encoded)
+                              if isinstance(item, str)}
+            return set(self._disabled)
         data = _read_json(self.state_path)
         raw = data.get("disabled") if isinstance(data, dict) else None
         self._disabled = ({str(item) for item in raw if isinstance(item, str)}
@@ -350,6 +417,9 @@ class PluginManager:
 
     def _write_disabled(self, disabled):
         self._disabled = set(disabled)
+        if _native_call("plugins_write_disabled", str(self.state_path),
+                        _json.dumps(sorted(self._disabled))):
+            return
         data = self._state()
         data["disabled"] = sorted(self._disabled)
         self._write_state(data)
@@ -372,6 +442,12 @@ class PluginManager:
         remembers ids, so a plugin the user deleted or replaced is not put back
         on every start.
         """
+        installed = _native_call("plugins_install_optional",
+                                 str(self.optional_root), str(self.root),
+                                 str(self.state_path))
+        if installed is not None:
+            self._disabled = None
+            return
         if not self.optional_root.is_dir():
             return
         state = self._state()
@@ -425,6 +501,10 @@ class PluginManager:
     # ------------------------------------------------------------ discovery
     def _scan(self, folder: Path) -> list:
         """Manifests inside one plugin folder, sorted by folder name."""
+        encoded = _native_call("plugins_scan", str(folder))
+        if encoded is not None:
+            return [_path_fields(item) for item in _json.loads(encoded)
+                    if isinstance(item, dict)]
         if not folder.is_dir():
             return []
         try:
@@ -442,6 +522,17 @@ class PluginManager:
                 manifests.append(manifest)
         return manifests
 
+    def _register_declared_types(self, found: dict):
+        for ident, manifest in found.items():
+            if not manifest.get("valid"):
+                continue
+            for item in manifest.get("account_types") or []:
+                self._register_account_type(
+                    ident, item.get("id"), item.get("label", ""))
+                if item.get("secret_fields"):
+                    secret_store.register_account_secrets(
+                        item.get("id"), item.get("secret_fields"))
+
     def discover(self) -> dict:
         """Read every manifest without importing plugin code.
 
@@ -449,6 +540,20 @@ class PluginManager:
         their ids, the bundled copy wins and the stray folder is ignored.
         """
         found = {}
+        encoded = _native_call("plugins_discover", str(self.root),
+                               str(self.builtin_root), str(self.optional_root),
+                               str(self.state_path))
+        if encoded is not None:
+            self._disabled = None
+            for manifest in _json.loads(encoded):
+                if not isinstance(manifest, dict):
+                    continue
+                _path_fields(manifest)
+                key = manifest.get("id") or f"?{manifest.get('folder')}"
+                found[key] = manifest
+            self._manifests = found
+            self._register_declared_types(found)
+            return found
         self.ensure_dir()
         self._install_optional()
         for root, builtin in ((self.builtin_root, True), (self.root, False)):
@@ -465,18 +570,14 @@ class PluginManager:
                     continue
                 found[key] = manifest
         self._manifests = found
-        for ident, manifest in found.items():
-            if not manifest.get("valid"):
-                continue
-            for item in manifest.get("account_types") or []:
-                self._register_account_type(
-                    ident, item.get("id"), item.get("label", ""))
-                if item.get("secret_fields"):
-                    secret_store.register_account_secrets(
-                        item.get("id"), item.get("secret_fields"))
+        self._register_declared_types(found)
         return found
 
     def _read_manifest(self, folder: Path) -> dict | None:
+        encoded = _native_call("plugins_read_manifest", str(folder))
+        if encoded is not None:
+            entry = _json.loads(encoded)
+            return _path_fields(entry) if isinstance(entry, dict) else None
         path = folder / MANIFEST_NAME
         if not path.is_file():
             return None
@@ -560,6 +661,20 @@ class PluginManager:
     # --------------------------------------------------------------- loading
     def _public(self, manifest: dict) -> dict:
         ident = manifest.get("id") or ""
+        payload = dict(manifest)
+        for key in ("_folder", "_python", "_ui", "_avatar"):
+            value = payload.get(key)
+            payload[key] = str(value) if value is not None else None
+        actions = {name: (details.get("description") or "")
+                   for name, details in (self._actions.get(ident) or {}).items()}
+        encoded = _json_dumps(payload)
+        encoded = None if encoded is None else _native_call(
+            "plugins_public", encoded, _json.dumps(sorted(self._disabled_ids())),
+            _json.dumps(actions), self._errors.get(ident) or "")
+        if encoded is not None:
+            entry = _json.loads(encoded)
+            if isinstance(entry, dict):
+                return entry
         entry = {
             "id": ident,
             "name": manifest.get("name") or manifest.get("folder") or "",
@@ -608,6 +723,9 @@ class PluginManager:
 
     def _remove_avatar_files(self, ident):
         """Drop avatar images older launcher versions copied to the data dir."""
+        if _native_call("plugins_remove_avatar_files", str(self.avatars_root),
+                        str(ident)) is not None:
+            return
         try:
             for old in self.avatars_root.glob(f"{ident}.*"):
                 if old.is_file() and old.suffix.lower() in AVATAR_SUFFIXES:
@@ -653,6 +771,11 @@ class PluginManager:
         A ``data`` folder kept inside the plugin by older versions is copied
         over once.
         """
+        found = _native_call("plugins_builtin_data_dir", str(config.DATA_DIR),
+                             str(ident),
+                             str(folder) if folder is not None else None)
+        if found is not None:
+            return Path(found)
         target = config.DATA_DIR / "plugin-data" / ident
         try:
             if not target.exists() and folder is not None:
@@ -853,7 +976,10 @@ class PluginManager:
 
     def _register_account_type(self, ident, kind, label=""):
         kind = str(kind or "").strip().lower()
-        if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,31}", kind):
+        valid = _native_call("plugins_valid_account_kind", kind)
+        if valid is None:
+            valid = bool(re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,31}", kind))
+        if not valid:
             raise ValueError(
                 "Account types use lower-case letters, digits, dots, dashes "
                 "and underscores.")
@@ -962,7 +1088,17 @@ class PluginManager:
             try:
                 if path.stat().st_size > SCRIPT_MAX_BYTES:
                     return {"ok": False, "error": "The UI script is too large."}
-                source = path.read_text(encoding="utf-8-sig")
+                natively = _native_call("plugins_read_script", str(path),
+                                        int(SCRIPT_MAX_BYTES))
+                if natively is not None:
+                    data = _json.loads(natively)
+                    if not data.get("ok"):
+                        return {"ok": False,
+                                "error": data.get("error")
+                                or "Could not read the script."}
+                    source = data.get("js") or ""
+                else:
+                    source = path.read_text(encoding="utf-8-sig")
             except OSError as exc:
                 return {"ok": False, "error": f"Could not read the script: {exc}"}
             return {"ok": True, "js": source,

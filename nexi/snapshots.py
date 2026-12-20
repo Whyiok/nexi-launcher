@@ -22,6 +22,26 @@ from pathlib import Path
 
 from .logging_setup import log
 from .util import atomic_write_text, safe_filename
+try:  # Rust port lives in nexi_native.pyd; the Python code below is the fallback.
+    import json as _json
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
+
 
 VCS_DIR_NAME = ".nexigit"
 OBJECTS_DIR = "objects"
@@ -92,6 +112,9 @@ def _empty_index() -> dict:
 
 
 def read_index(root) -> dict:
+    result = _native_call("snapshots_read_index", str(root))
+    if result is not None:
+        return _json.loads(result)
     data = _read_json(_index_path(root), {})
     if not isinstance(data, dict):
         data = {}
@@ -132,6 +155,10 @@ def _write_index(root, index: dict) -> None:
 
 
 def read_manifest(root, snapshot_id: str):
+    result = _native_call("snapshots_read_manifest", str(root),
+                          str(snapshot_id or ""))
+    if result is not None:
+        return None if result == "None" else _json.loads(result)
     snapshot_id = str(snapshot_id or "")
     if not SNAPSHOT_ID_RE.match(snapshot_id):
         return None
@@ -211,6 +238,10 @@ def iter_tracked(root):
 
 def collect_files(root, use_cache=True) -> dict:
     """relative path -> {"hash", "size"} for the current working tree."""
+    result = _native_call("snapshots_collect_files", str(root),
+                          bool(use_cache))
+    if result is not None:
+        return _json.loads(result)
     cache = _read_cache(root) if use_cache else {}
     files = {}
     changed_cache = not use_cache
@@ -305,6 +336,10 @@ def _new_id() -> str:
 
 def create_snapshot(root, message: str = "") -> dict:
     """Store the working tree as a new snapshot and make it the head."""
+    result = _native_call("snapshots_create_snapshot", str(root),
+                          str(message or ""))
+    if result is not None:
+        return _json.loads(result)
     root = _root(root)
     index = read_index(root)
     previous = read_manifest(root, index["head"]) if index["head"] else None
@@ -390,6 +425,9 @@ def _changed_entries(root, base_files: dict, limit: int = 300):
 
 
 def status(root, base_id: str = "") -> dict:
+    result = _native_call("snapshots_status", str(root), str(base_id or ""))
+    if result is not None:
+        return _json.loads(result)
     if not base_id:
         return {"total": 0, "counts": {"added": 0, "modified": 0,
                                        "removed": 0}, "files": [],
@@ -410,6 +448,11 @@ def diff_snapshots(root, base_id: str, target_id: str,
     ``git diff HEAD HEAD``. Missing manifests raise ``ValueError`` so the API
     can report which side could not be read.
     """
+    result = _native_call("snapshots_diff_snapshots", str(root),
+                          str(base_id or ""), str(target_id or ""),
+                          int(limit))
+    if result is not None:
+        return _json.loads(result)
     base = read_manifest(root, base_id)
     if base is None:
         raise ValueError("The base version was not found.")
@@ -421,6 +464,10 @@ def diff_snapshots(root, base_id: str, target_id: str,
 
 
 def state(root, include_status: bool = True) -> dict:
+    result = _native_call("snapshots_state", str(root),
+                          bool(include_status))
+    if result is not None:
+        return _json.loads(result)
     index = read_index(root)
     payload = {
         "head": index["head"],
@@ -508,6 +555,10 @@ def _clear_untracked(root, tracked: dict) -> int:
 
 def restore_snapshot(root, snapshot_id: str) -> dict:
     """Put the tracked files and profile settings back to a snapshot."""
+    result = _native_call("snapshots_restore_snapshot", str(root),
+                          str(snapshot_id or ""))
+    if result is not None:
+        return _json.loads(result)
     root = _root(root)
     manifest = read_manifest(root, snapshot_id)
     if manifest is None:
@@ -598,6 +649,10 @@ def _gc(root) -> int:
 
 
 def delete_snapshot(root, snapshot_id: str) -> dict:
+    result = _native_call("snapshots_delete_snapshot", str(root),
+                          str(snapshot_id or ""))
+    if result is not None:
+        return _json.loads(result)
     snapshot_id = str(snapshot_id or "")
     if not SNAPSHOT_ID_RE.match(snapshot_id):
         raise ValueError("Invalid version id.")
@@ -635,6 +690,10 @@ def _copy_manifest(root, target_root, manifest: dict) -> bool:
 
 
 def push_to_folder(root, folder, slug: str = "") -> dict:
+    result = _native_call("snapshots_push_to_folder", str(root),
+                          str(folder), str(slug or ""))
+    if result is not None:
+        return _json.loads(result)
     source = _root(root)
     if not Path(folder).is_dir():
         raise ValueError("The sync folder is not available.")
@@ -671,6 +730,10 @@ def push_to_folder(root, folder, slug: str = "") -> dict:
 
 
 def pull_from_folder(root, folder, slug: str = "") -> dict:
+    result = _native_call("snapshots_pull_from_folder", str(root),
+                          str(folder), str(slug or ""))
+    if result is not None:
+        return _json.loads(result)
     target = _root(root)
     if not Path(folder).is_dir():
         raise ValueError("The sync folder is not available.")

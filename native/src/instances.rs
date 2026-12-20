@@ -5,13 +5,14 @@
 use crate::text_utils::safe_filename;
 use base64::Engine;
 use regex::Regex;
+use chrono::{DateTime, Local};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Cursor, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 use zip::ZipArchive;
 
 const JAVA_ARG_MAX: usize = 40;
@@ -298,7 +299,7 @@ fn json_object_text(bytes: &[u8]) -> Option<Map<String, Value>> {
 }
 
 #[allow(clippy::too_many_lines)]
-pub fn jar_mod_meta(path: &str) -> String {
+fn jar_mod_meta_value(path: &Path) -> Value {
     let mut info = json!({
         "id": "",
         "name": "",
@@ -641,5 +642,598 @@ pub fn jar_mod_meta(path: &str) -> String {
         .unwrap_or(false);
     let library = info["library"].as_bool().unwrap_or(false);
     info["broken"] = json!(!has_id && !has_provides && !has_loader && !library);
-    info.to_string()
+    info
+}
+
+pub fn jar_mod_meta(path: &str) -> String {
+    jar_mod_meta_value(Path::new(path)).to_string()
+}
+
+fn read_object_file(path: &Path) -> Map<String, Value> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|data| data.as_object().cloned())
+        .unwrap_or_default()
+}
+
+fn read_mods_state(root: &Path) -> Map<String, Value> {
+    read_object_file(&root.join("installed_mods.json"))
+}
+
+fn read_modrinth_cache(root: &Path) -> Value {
+    let mut data = read_object_file(&root.join("modrinth_cache.json"));
+    for key in ["projects", "files", "jars"] {
+        let replace = !data.get(key).map(Value::is_object).unwrap_or(false);
+        if replace {
+            data.insert(key.to_string(), Value::Object(Map::new()));
+        }
+    }
+    Value::Object(data)
+}
+
+fn read_packs_state(root: &Path) -> Map<String, Value> {
+    read_object_file(&root.join("installed_packs.json"))
+}
+
+fn system_time_of(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).ok().and_then(|meta| meta.modified().ok())
+}
+
+fn mtime_label(path: &Path) -> String {
+    let Some(time) = system_time_of(path) else {
+        return String::new();
+    };
+    let datetime: DateTime<Local> = time.into();
+    datetime.format("%Y-%m-%d %H:%M").to_string()
+}
+
+fn mtime_value(path: &Path) -> i64 {
+    system_time_of(path)
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn mtime_nanos(path: &Path) -> i64 {
+    system_time_of(path)
+        .map(|time| match time.duration_since(UNIX_EPOCH) {
+            Ok(duration) => duration.as_nanos() as i64,
+            Err(error) => -(error.duration().as_nanos() as i64),
+        })
+        .unwrap_or(0)
+}
+
+fn file_size(path: &Path) -> u64 {
+    fs::metadata(path).map(|meta| meta.len()).unwrap_or(0)
+}
+
+fn walk_dir_size(folder: &Path, total: &mut u64, count: &mut usize, limit: usize) {
+    if *count >= limit {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.filter_map(|item| item.ok()) {
+        if *count >= limit {
+            return;
+        }
+        let path = entry.path();
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        if meta.is_dir() {
+            walk_dir_size(&path, total, count, limit);
+        } else if meta.is_file() {
+            *count += 1;
+            *total += meta.len();
+        }
+    }
+}
+
+fn dir_size(path: &Path, limit: usize) -> u64 {
+    let mut total = 0u64;
+    let mut count = 0usize;
+    walk_dir_size(path, &mut total, &mut count, limit);
+    total
+}
+
+fn sorted_children(folder: &Path) -> Vec<(PathBuf, String)> {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut items: Vec<(PathBuf, String)> = entries
+        .filter_map(|item| item.ok())
+        .map(|entry| {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            (path, name)
+        })
+        .collect();
+    items.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+    items
+}
+
+fn pack_entries(folder: &Path, tracked: Option<&Value>) -> Vec<Value> {
+    let mut items = Vec::new();
+    if !folder.is_dir() {
+        return items;
+    }
+    let mut by_filename: HashMap<String, Map<String, Value>> = HashMap::new();
+    if let Some(Value::Object(state)) = tracked {
+        for entry in state.values() {
+            if let Some(entry_obj) = entry.as_object() {
+                if let Some(filename) = entry_obj.get("filename").filter(|v| truthy(Some(v))) {
+                    by_filename.insert(safe_filename(&py_str(Some(filename))), entry_obj.clone());
+                }
+            }
+        }
+    }
+    for (path, name) in sorted_children(folder) {
+        let empty = Map::new();
+        let entry = by_filename.get(&name).unwrap_or(&empty);
+        let entry_title = truthy_str(entry.get("title"));
+        if path.is_dir() {
+            items.push(json!({
+                "name": name,
+                "title": name,
+                "kind": "folder",
+                "filename": name,
+                "size": dir_size(&path, 5000),
+                "modified": mtime_label(&path),
+                "icon_url": "",
+                "project_id": "",
+                "slug": "",
+                "source": "",
+            }));
+        } else if path.is_file() {
+            let suffix = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            if suffix == "zip" || suffix == "jar" {
+                let stem = path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or("")
+                    .to_string();
+                let title = if entry_title.is_empty() {
+                    stem
+                } else {
+                    entry_title
+                };
+                let source = {
+                    let raw = truthy_str(entry.get("source"));
+                    if raw.is_empty() { "modrinth".to_string() } else { raw }
+                };
+                items.push(json!({
+                    "name": title,
+                    "title": title,
+                    "kind": "file",
+                    "filename": name,
+                    "size": file_size(&path),
+                    "modified": mtime_label(&path),
+                    "icon_url": truthy_str(entry.get("icon_url")),
+                    "project_id": truthy_str(entry.get("project_id")),
+                    "slug": truthy_str(entry.get("slug")),
+                    "source": source,
+                }));
+            }
+        }
+    }
+    items
+}
+
+fn truthy_str(value: Option<&Value>) -> String {
+    if truthy(value) {
+        py_str(value)
+    } else {
+        String::new()
+    }
+}
+
+const IMAGE_SUFFIXES: [&str; 7] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "tga"];
+
+pub fn screenshot_entries(game: &Path) -> Vec<Value> {
+    let shots = game.join("screenshots");
+    if !shots.is_dir() {
+        return Vec::new();
+    }
+    let mut files: Vec<(PathBuf, String, f64)> = Vec::new();
+    let Ok(entries) = fs::read_dir(&shots) else {
+        return Vec::new();
+    };
+    for entry in entries.filter_map(|item| item.ok()) {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let suffix = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        if !IMAGE_SUFFIXES.contains(&suffix.as_str()) {
+            continue;
+        }
+        let mtime = system_time_of(&path)
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|duration| duration.as_secs_f64())
+            .unwrap_or(0.0);
+        files.push((path, entry.file_name().to_string_lossy().into_owned(), mtime));
+    }
+    files.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+    files
+        .into_iter()
+        .map(|(path, name, _)| {
+            json!({
+                "name": name,
+                "path": path_str(&path),
+                "size": file_size(&path),
+                "modified": mtime_label(&path),
+            })
+        })
+        .collect()
+}
+
+fn cached_jar_meta(path: &Path, jars: &mut Map<String, Value>) -> Value {
+    let name = path
+        .file_name()
+        .and_then(|part| part.to_str())
+        .unwrap_or("")
+        .to_string();
+    let size = file_size(path);
+    let nanos = mtime_nanos(path);
+    let signature = format!("meta9:{size}:{nanos}");
+    if let Some(entry) = jars.get(&name) {
+        if entry.is_object() && entry.get("signature").and_then(Value::as_str) == Some(&signature) {
+            return entry.clone();
+        }
+    }
+    let mut meta = jar_mod_meta_value(path);
+    if let Some(obj) = meta.as_object_mut() {
+        obj.insert("signature".to_string(), json!(signature));
+    } else {
+        meta = json!({ "signature": signature });
+    }
+    jars.insert(name, meta.clone());
+    meta
+}
+
+fn value_str_or_default(obj: &Map<String, Value>, key: &str, default: &str) -> String {
+    match obj.get(key) {
+        Some(value) => py_str(Some(value)),
+        None => default.to_string(),
+    }
+}
+
+fn value_list(obj: &Map<String, Value>, key: &str) -> Vec<Value> {
+    obj.get(key)
+        .filter(|value| truthy(Some(value)))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn value_dict(obj: &Map<String, Value>, key: &str) -> Value {
+    obj.get(key)
+        .filter(|value| truthy(Some(value)))
+        .cloned()
+        .unwrap_or_else(|| json!({}))
+}
+
+fn instance_contents_value(root: &Path) -> Value {
+    let game = root.join("minecraft");
+    let state = read_mods_state(root);
+    let mut tracked: HashMap<String, (String, Map<String, Value>)> = HashMap::new();
+    for (pid, entry) in &state {
+        let Some(entry_obj) = entry.as_object() else {
+            continue;
+        };
+        if !truthy(entry_obj.get("filename")) {
+            continue;
+        }
+        let name = safe_filename(&py_str(entry_obj.get("filename")));
+        tracked.insert(name.clone(), (pid.clone(), entry_obj.clone()));
+        tracked.insert(format!("{name}.disabled"), (pid.clone(), entry_obj.clone()));
+    }
+
+    let cache = read_modrinth_cache(root);
+    let cache_obj = cache.as_object().cloned().unwrap_or_default();
+    let projects = cache_obj
+        .get("projects")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let file_projects = cache_obj
+        .get("files")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut jar_cache = cache_obj
+        .get("jars")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let projects_len = projects.len();
+    let files_len = file_projects.len();
+    let jars_before = jar_cache.clone();
+
+    let mods_dir = game.join("mods");
+    let mut mods: Vec<Value> = Vec::new();
+    if mods_dir.is_dir() {
+        for (path, name) in sorted_children(&mods_dir) {
+            let lowered = name.to_lowercase();
+            if !path.is_file()
+                || !(lowered.ends_with(".jar") || lowered.ends_with(".jar.disabled"))
+            {
+                continue;
+            }
+            let enabled = lowered.ends_with(".jar");
+            let (mut pid, entry) = match tracked.get(&name) {
+                Some((pid, entry)) => (pid.clone(), entry.clone()),
+                None => (String::new(), Map::new()),
+            };
+            let meta = cached_jar_meta(&path, &mut jar_cache);
+            let meta_obj = meta.as_object().cloned().unwrap_or_default();
+            if pid.is_empty() {
+                pid = truthy_str(file_projects.get(&name));
+            }
+            let project = if pid.is_empty() {
+                Map::new()
+            } else {
+                projects
+                    .get(&pid)
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            let title = {
+                let from_project = truthy_str(project.get("title"));
+                if !from_project.is_empty() {
+                    from_project
+                } else {
+                    let from_entry = truthy_str(entry.get("title"));
+                    if !from_entry.is_empty() {
+                        from_entry
+                    } else {
+                        let from_meta = truthy_str(meta_obj.get("name"));
+                        if !from_meta.is_empty() {
+                            from_meta
+                        } else {
+                            path.file_stem()
+                                .and_then(|stem| stem.to_str())
+                                .unwrap_or("")
+                                .to_string()
+                        }
+                    }
+                }
+            };
+            let slug = {
+                let from_entry = truthy_str(entry.get("slug"));
+                if !from_entry.is_empty() {
+                    from_entry
+                } else {
+                    truthy_str(project.get("slug"))
+                }
+            };
+            let source = {
+                let from_entry = truthy_str(entry.get("source"));
+                if from_entry.is_empty() { "modrinth".to_string() } else { from_entry }
+            };
+            mods.push(json!({
+                "filename": name,
+                "project_id": pid,
+                "slug": slug,
+                "title": title,
+                "version": value_str_or_default(&entry, "version_number", ""),
+                "jar_version": truthy_str(meta_obj.get("version")),
+                "version_id": value_str_or_default(&entry, "version_id", ""),
+                "source": source,
+                "tracked": !entry.is_empty(),
+                "enabled": enabled,
+                "mod_id": truthy_str(meta_obj.get("id")),
+                "loader": truthy_str(meta_obj.get("loader")),
+                "minecraft": value_list(&meta_obj, "minecraft"),
+                "depends": value_list(&meta_obj, "depends"),
+                "depends_versions": value_dict(&meta_obj, "depends_versions"),
+                "loader_range": value_list(&meta_obj, "loader_range"),
+                "provides": value_list(&meta_obj, "provides"),
+                "library": truthy(meta_obj.get("library")),
+                "broken": truthy(meta_obj.get("broken")),
+                "size": file_size(&path),
+                "mtime": mtime_value(&path),
+                "modified": mtime_label(&path),
+                "icon": truthy_str(meta_obj.get("icon")),
+                "icon_url": truthy_str(project.get("icon_url")),
+            }));
+        }
+    }
+    let present: HashSet<String> = mods
+        .iter()
+        .filter_map(|item| item.get("filename").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect();
+    jar_cache.retain(|name, _| present.contains(name));
+    if (projects_len, files_len, &jar_cache) != (projects.len(), file_projects.len(), &jars_before) {
+        let mut out = cache_obj.clone();
+        out.insert("jars".to_string(), Value::Object(jar_cache.clone()));
+        if let Ok(text) = serde_json::to_string(&Value::Object(out)) {
+            let _ = crate::text_utils::atomic_write_text(
+                &path_str(&root.join("modrinth_cache.json")),
+                &text,
+            );
+        }
+    }
+
+    let pack_state = read_packs_state(root);
+    let mut worlds = Vec::new();
+    let saves = game.join("saves");
+    if saves.is_dir() {
+        for (path, name) in sorted_children(&saves) {
+            if !path.is_dir() {
+                continue;
+            }
+            let level = path.join("level.dat");
+            let icon = path.join("icon.png");
+            let mut world = json!({
+                "name": name,
+                "size": dir_size(&path, 5000),
+                "modified": if level.is_file() { mtime_label(&level) } else { mtime_label(&path) },
+                "icon": "",
+            });
+            if icon.is_file() {
+                if let Some(obj) = world.as_object_mut() {
+                    obj.insert("_world_icon".to_string(), json!(path_str(&icon)));
+                }
+            }
+            worlds.push(world);
+        }
+    }
+
+    let screenshots = screenshot_entries(&game);
+    let pack_truthy = |key: &str| -> Value {
+        pack_state
+            .get(key)
+            .filter(|value| truthy(Some(value)))
+            .cloned()
+            .unwrap_or_else(|| json!({}))
+    };
+    let mut datapacks = pack_entries(&game.join("datapacks"), Some(&pack_truthy("datapack")));
+    let disabled: HashSet<String> = pack_state
+        .get("disabled_datapacks")
+        .filter(|value| truthy(Some(value)))
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| safe_filename(&py_str(Some(item))))
+                .collect()
+        })
+        .unwrap_or_default();
+    for entry in &mut datapacks {
+        if let Some(obj) = entry.as_object_mut() {
+            let filename = obj
+                .get("filename")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            obj.insert("enabled".to_string(), json!(!disabled.contains(&filename)));
+        }
+    }
+
+    let resourcepacks = pack_entries(&game.join("resourcepacks"), Some(&pack_truthy("resourcepack")));
+    let shaderpacks = pack_entries(&game.join("shaderpacks"), Some(&pack_truthy("shader")));
+    let counts = json!({
+        "mods": mods.len(),
+        "resourcepacks": resourcepacks.len(),
+        "shaderpacks": shaderpacks.len(),
+        "datapacks": datapacks.len(),
+        "worlds": worlds.len(),
+        "screenshots": screenshots.len(),
+    });
+    json!({
+        "mods": mods,
+        "resourcepacks": resourcepacks,
+        "shaderpacks": shaderpacks,
+        "datapacks": datapacks,
+        "worlds": worlds,
+        "screenshots": screenshots,
+        "counts": counts,
+    })
+}
+
+pub fn instance_contents(root: &str) -> String {
+    instance_contents_value(Path::new(root)).to_string()
+}
+
+pub fn installed_mod_entry(root: &str, project_id: &str, slug: &str) -> String {
+    let root = Path::new(root);
+    let mods_dir = root.join("minecraft").join("mods");
+    let state = read_mods_state(root);
+    if let Some(entry) = state.get(project_id) {
+        if let Some(obj) = entry.as_object() {
+            if truthy(obj.get("filename")) {
+                let filename = py_str(obj.get("filename"));
+                if !resolve_mod_file(&path_str(&mods_dir), &filename).is_empty() {
+                    return entry.to_string();
+                }
+            }
+        }
+    }
+    let slug = slug.trim().to_lowercase();
+    if !slug.is_empty() && mods_dir.is_dir() {
+        let pattern = format!(
+            r"^{}(?:-(?:fabric|forge|neoforge|quilt|common)|[-_]\d)",
+            regex::escape(&slug)
+        );
+        if let Ok(re) = Regex::new(&pattern) {
+            for (path, name) in sorted_children(&mods_dir) {
+                if !path.is_file() || !name.to_lowercase().ends_with(".jar") {
+                    continue;
+                }
+                if re.is_match(&name.to_lowercase()) {
+                    return json!({
+                        "filename": name,
+                        "version_id": "",
+                        "version_number": "",
+                        "slug": slug,
+                    })
+                    .to_string();
+                }
+            }
+        }
+    }
+    "{}".to_string()
+}
+
+pub fn installed_pack_entry(root: &str, kind: &str, project_id: &str, slug: &str) -> String {
+    let root = Path::new(root);
+    let folder_name = match kind {
+        "shader" => "shaderpacks",
+        "datapack" => "datapacks",
+        _ => "resourcepacks",
+    };
+    let folder = root.join("minecraft").join(folder_name);
+    let state = read_packs_state(root);
+    if let Some(bucket) = state.get(kind).and_then(Value::as_object) {
+        if let Some(entry) = bucket.get(project_id) {
+            if let Some(obj) = entry.as_object() {
+                if truthy(obj.get("filename")) {
+                    let filename = safe_filename(&py_str(obj.get("filename")));
+                    if folder.join(&filename).is_file() {
+                        return entry.to_string();
+                    }
+                }
+            }
+        }
+    }
+    let slug = slug.trim().to_lowercase();
+    if !slug.is_empty() && folder.is_dir() {
+        let pattern = format!(r"^{}(?:[-_]\d|\.(?:zip|jar)$)", regex::escape(&slug));
+        if let Ok(re) = Regex::new(&pattern) {
+            for (path, name) in sorted_children(&folder) {
+                if !path.is_file() {
+                    continue;
+                }
+                let suffix = path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                if (suffix == "zip" || suffix == "jar") && re.is_match(&name.to_lowercase()) {
+                    return json!({
+                        "filename": name,
+                        "version_id": "",
+                        "version_number": "",
+                        "slug": slug,
+                    })
+                    .to_string();
+                }
+            }
+        }
+    }
+    "{}".to_string()
 }

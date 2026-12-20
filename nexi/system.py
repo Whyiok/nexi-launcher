@@ -2,6 +2,26 @@
 
 import ctypes
 import os
+try:  # Rust ports live in nexi_native.pyd; the Python code below is the fallback.
+    import json as _json
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
+
 
 
 class _MemoryStatusEx(ctypes.Structure):
@@ -40,6 +60,10 @@ def total_memory_gb() -> float:
 
 def recommend_setup(total_gb, ram_min=1, ram_max=16) -> dict:
     """RAM and game options that suit a machine with this much memory."""
+    result = _native_call("extras_system_recommend_setup",
+                          _json.dumps(total_gb), int(ram_min), int(ram_max))
+    if result is not None:
+        return _json.loads(result)
     total = max(0.0, float(total_gb or 0))
     if total <= 0:
         ram = 4

@@ -5,6 +5,25 @@ import urllib.request
 
 from .config import MODRINTH_API, USER_AGENT
 from .net import network_event, note_failed_host, open_url
+try:  # Rust ports live in nexi_native.pyd; the Python code below is the fallback.
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
+
 
 
 def modrinth_get(path: str, params=None, timeout: float = 45):
@@ -59,6 +78,9 @@ def mod_versions(project_id: str, game_version: str, loader: str,
         params["loaders"] = json.dumps([loader])
     versions = modrinth_get(f"/project/{project_id}/version", params,
                             timeout=timeout)
+    result = _native_call("misc_mod_versions_sort", json.dumps(versions))
+    if result is not None:
+        return json.loads(result)
     versions.sort(
         key=lambda v: (v.get("version_type") == "release", v.get("date_published", "")),
         reverse=True,
@@ -82,6 +104,9 @@ def projects_info(project_ids, timeout: float = 30):
 
 
 def primary_file(version: dict):
+    result = _native_call("misc_modrinth_primary_file", json.dumps(version))
+    if result is not None:
+        return None if result == "None" else json.loads(result)
     files = version.get("files") or []
     for file in files:
         if file.get("primary"):
@@ -93,6 +118,9 @@ def primary_file(version: dict):
 
 
 def required_dependencies(version: dict):
+    result = _native_call("misc_modrinth_required_dependencies", json.dumps(version))
+    if result is not None:
+        return json.loads(result)
     return [dep for dep in version.get("dependencies") or []
             if dep.get("dependency_type") == "required"]
 

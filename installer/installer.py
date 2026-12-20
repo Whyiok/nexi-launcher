@@ -1,4 +1,4 @@
-﻿"""NEXI Launcher setup and uninstaller.
+"""NEXI Launcher setup and uninstaller.
 
 The file is built into a single self-contained ``NEXILauncher-Setup.exe`` that
 carries the folder build of the launcher inside it (see
@@ -48,7 +48,7 @@ LEGACY_APP_NAME = "Nexi Launcher"
 # File name (and therefore the label) of the shortcuts. The launcher's
 # wordmark is uppercase, and the setup keeps the shortcut in the same case.
 SHORTCUT_NAME = "NEXI Launcher"
-VERSION = "1.1.0-beta"
+VERSION = "1.2.0-beta"
 EXE_NAME = "NEXILauncher.exe"
 # Older setups installed these names; they are removed on upgrade so a folder
 # does not end up with two launchers in it.
@@ -161,9 +161,20 @@ def start_menu_shortcut() -> Path:
     return _known_folder(CSIDL_PROGRAMS) / f"{SHORTCUT_NAME}.lnk"
 
 
+def _same_path(first: Path, second: Path) -> bool:
+    """Windows paths compare case-insensitively, including shortcut names."""
+    return os.path.normcase(os.path.abspath(str(first))) == os.path.normcase(
+        os.path.abspath(str(second)))
+
+
 def legacy_shortcuts(desktop: bool = True) -> tuple[Path, ...]:
-    """Shortcut files written by versions that used the mixed-case name."""
-    if SHORTCUT_NAME == LEGACY_APP_NAME:
+    """Shortcut files written by versions that used the mixed-case name.
+
+    The comparison must ignore case: ``NEXI Launcher.lnk`` and
+    ``Nexi Launcher.lnk`` are the same file on Windows, so treating them as
+    different used to make the installer delete the shortcut it just created.
+    """
+    if os.path.normcase(SHORTCUT_NAME) == os.path.normcase(LEGACY_APP_NAME):
         return ()
     links = []
     if desktop:
@@ -350,7 +361,22 @@ def _com_release(interface) -> None:
         pass
 
 
+def _notify_shell(link: Path) -> None:
+    """Tell Explorer about a new shortcut so Start menu search sees it at once."""
+    try:
+        shell32 = ctypes.windll.shell32
+        shell32.SHChangeNotify.argtypes = [
+            wintypes.LONG, wintypes.UINT, ctypes.c_void_p, ctypes.c_void_p]
+        shell32.SHChangeNotify.restype = None
+        text = ctypes.c_wchar_p(str(link))
+        shell32.SHChangeNotify(0x00000002, 0x0005, text, None)  # CREATE, PATHW|FLUSH
+        shell32.SHChangeNotify(0x08000000, 0x0000, None, None)  # ASSOCCHANGED, IDLIST
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
 def _write_shortcut(link: Path, target: Path) -> None:
+    link.parent.mkdir(parents=True, exist_ok=True)
     ole32 = ctypes.WinDLL("ole32", use_last_error=True)
     ole32.CoCreateInstance.argtypes = [
         ctypes.POINTER(_GUID), ctypes.c_void_p, wintypes.DWORD,
@@ -405,6 +431,9 @@ def _write_shortcut(link: Path, target: Path) -> None:
         if hr < 0:
             raise InstallerError(
                 f"Could not save the shortcut (0x{hr & 0xFFFFFFFF:08x}).")
+        if not link.is_file():
+            raise InstallerError(
+                f"The shortcut {link.name} was not written to disk.")
     finally:
         if persist:
             _com_release(persist)
@@ -415,11 +444,23 @@ def _write_shortcut(link: Path, target: Path) -> None:
 
 
 def create_shortcut(link: Path, target: Path) -> None:
-    try:
-        _write_shortcut(Path(link), Path(target))
-    except OSError as exc:
-        raise InstallerError(
-            f"Could not create the shortcut {Path(link).name}: {exc}") from exc
+    """Write a shortcut, retrying transient COM/shell failures."""
+    link = Path(link)
+    last_error: Exception | None = None
+    for attempt in range(3):
+        try:
+            _write_shortcut(link, Path(target))
+            _notify_shell(link)
+            return
+        except (InstallerError, OSError) as exc:
+            last_error = exc
+            log(f"shortcut attempt {attempt + 1} for {link} failed: {exc}")
+            if attempt < 2:
+                time.sleep(0.3)
+    if isinstance(last_error, InstallerError):
+        raise last_error
+    raise InstallerError(
+        f"Could not create the shortcut {link.name}: {last_error}")
 
 
 # ------------------------------------------------------------------- processes
@@ -515,35 +556,46 @@ def install(target: Path, desktop: bool, launch: bool,
         except OSError as exc:
             log(f"could not remove the old launcher copy: {exc}")
 
-    _progress(progress, 45)
-    shutil.copy2(_uninstaller_source(), target / UNINSTALLER_NAME)
-
-    warnings: list[str] = []
-    _progress(progress, 70)
-    if desktop:
-        try:
-            create_shortcut(desktop_shortcut(), destination)
-        except InstallerError as exc:
-            warnings.append(str(exc))
-            log(str(exc))
     try:
-        create_shortcut(start_menu_shortcut(), destination)
-    except InstallerError as exc:
-        warnings.append(str(exc))
-        log(str(exc))
+        desktop_link = desktop_shortcut()
+    except InstallerError:
+        desktop_link = None
+    try:
+        start_link = start_menu_shortcut()
+    except InstallerError:
+        start_link = None
 
-    # Older setups named the shortcut "Nexi Launcher"; drop those files so the
-    # upgrade leaves a single, uppercased shortcut behind.
+    # Older setups named the shortcut "Nexi Launcher"; drop those files first
+    # (and only if they really are different files from today's shortcuts) so
+    # the upgrade leaves a single, uppercased shortcut behind and can never
+    # delete the shortcut that was just written.
     try:
         stale = legacy_shortcuts(desktop=desktop)
     except InstallerError as exc:
         log(f"could not resolve the old shortcut folders: {exc}")
         stale = ()
+    current = [path for path in (desktop_link, start_link) if path is not None]
     for link in stale:
+        if any(_same_path(link, path) for path in current):
+            continue
         try:
             link.unlink(missing_ok=True)
         except OSError as exc:
             log(f"could not remove the old shortcut {link}: {exc}")
+
+    warnings: list[str] = []
+    _progress(progress, 70)
+    if desktop:
+        try:
+            create_shortcut(desktop_link or desktop_shortcut(), destination)
+        except InstallerError as exc:
+            warnings.append(str(exc))
+            log(str(exc))
+    try:
+        create_shortcut(start_link or start_menu_shortcut(), destination)
+    except InstallerError as exc:
+        warnings.append(str(exc))
+        log(str(exc))
 
     _progress(progress, 88)
     write_registry(target)

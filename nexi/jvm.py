@@ -34,6 +34,25 @@ G1_FLAGS = [
     "-XX:+DisableExplicitGC",
 ]
 
+try:  # Rust ports live in nexi_native.pyd; the Python code below is the fallback.
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
+
 JVM_PRESETS = {
     "aikar": {
         "label": "Aikar's flags",
@@ -57,11 +76,17 @@ JVM_PRESETS = {
 
 def preset_args(name):
     """Extra JVM arguments for a preset id (``[]`` for the default)."""
+    result = _native_call("misc_jvm_preset_args", str(name or ""))
+    if result is not None:
+        return list(result)
     preset = JVM_PRESETS.get(str(name or "").lower())
     return list(preset["args"]) if preset else []
 
 
 def preset_label(name):
+    result = _native_call("misc_jvm_preset_label", str(name or ""))
+    if result is not None:
+        return result
     preset = JVM_PRESETS.get(str(name or "").lower())
     return preset["label"] if preset else "Custom"
 
@@ -69,6 +94,9 @@ def preset_label(name):
 def preset_id_for(args):
     """The preset id whose flags match ``args``, or ``""`` for a custom list."""
     stored = [str(item) for item in (args or [])]
+    result = _native_call("misc_jvm_preset_id_for", stored)
+    if result is not None:
+        return result
     for name, preset in JVM_PRESETS.items():
         if stored == preset["args"]:
             return name
@@ -81,6 +109,11 @@ def recommended_ram(mod_count, total_gb, ram_min=1, ram_max=16):
     Vanilla runs in 2 GB, every 50 mods add one more (up to 8 GB), and the
     result never exceeds half of the physical memory.
     """
+    result = _native_call("misc_jvm_recommended_ram", str(mod_count),
+                          str(total_gb if total_gb is not None else "0"),
+                          int(ram_min), int(ram_max))
+    if result is not None:
+        return int(result)
     try:
         mods = max(0, int(mod_count))
     except (TypeError, ValueError):

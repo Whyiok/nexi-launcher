@@ -25,6 +25,26 @@ from pathlib import Path
 
 from .config import DATA_DIR
 from .logging_setup import log
+try:  # Rust ports live in nexi_native.pyd; the Python code below is the fallback.
+    import json as _json
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
+
 
 PREFIX = "enc:v1:"
 
@@ -61,6 +81,10 @@ STORE_SECRET_FIELDS = (("curseforge", "api_key"),)
 
 
 def is_encrypted(value):
+    if isinstance(value, str):
+        result = _native_call("extras_secret_store_is_encrypted", value)
+        if result is not None:
+            return bool(result)
     return isinstance(value, str) and value.startswith(PREFIX)
 
 

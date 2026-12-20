@@ -3027,6 +3027,140 @@ button.pane-row:hover { background-color: var(--surface-3); border-color: var(--
   gap: 6px;
   flex: none;
 }
+
+/* Installed mods table: project, version and actions line up under a sticky
+   header, with a batch checkbox column on the left. */
+.mods-table {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.mods-table-head,
+.pane-row.mod-table-row {
+  display: grid;
+  /* Every row uses the same tracks, so the version and action columns line up
+     with each other and with the header whether or not a row has an update. */
+  grid-template-columns: 20px minmax(0, 1.35fr) minmax(0, 1fr) 150px;
+  align-items: center;
+  column-gap: 12px;
+}
+/* The header lives inside the scrolling list and sticks to its top: both it
+   and the rows share the same width, including the scrollbar's gutter. */
+.mods-table-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex: none;
+  padding: 8px 15px 8px 13px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 11px 11px 0 0;
+  background: color-mix(in srgb, var(--surface-3) 50%, var(--surface-2));
+}
+.mods-th {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  text-align: left;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.mods-check-cell {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.mods-check-cell input[type="checkbox"] { width: 16px; height: 16px; margin: 0; }
+.mods-table-head .m3-check,
+.pane-row.mod-table-row .m3-check {
+  width: 18px;
+  height: 18px;
+  --md-checkbox-container-size: 18px;
+}
+#pane-mods-list { gap: 0; padding-right: 0; }
+.pane-row.mod-table-row {
+  /* Keep the header's 12px column gap; only the rows touch vertically. */
+  row-gap: 0;
+  padding: 9px 15px 9px 13px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  border-radius: 0;
+  background-color: transparent;
+  transition: background-color .16s var(--ease);
+}
+.pane-row.mod-table-row:last-child { border-bottom: 0; }
+.pane-row.mod-table-row:hover {
+  border-color: var(--line-soft);
+  background-color: color-mix(in srgb, var(--surface-3) 65%, transparent);
+}
+.pane-row.mod-table-row.checked,
+.pane-row.mod-table-row.checked:hover {
+  border-color: var(--line-soft);
+  background-color: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.mod-table-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.pane-row.mod-table-row .mod-table-project .pane-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+.mod-table-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.mod-table-name { font-size: 12.5px; font-weight: 600; }
+.mod-table-sub,
+.mod-table-file { font-size: 10.5px; }
+.mod-table-version {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.mod-table-version-name {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color .24s var(--ease);
+}
+.pane-row.off .mod-table-version-name { color: var(--faint); }
+.pane-row.off .mod-table-project .pane-icon { opacity: .45; }
+.pane-row.off .mod-table-sub,
+.pane-row.off .mod-table-file { opacity: .8; }
+.mod-table-actions {
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+.mod-table-actions .row-act {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 8px;
+}
+.mod-table-actions .mod-switch { margin: 0 0 0 4px; }
 /* Row actions stay hidden until the row is hovered: the mod list reads as
    name + switch, and the extra tools appear on demand. */
 .pane-row-actions .row-act {
@@ -13175,3 +13309,49 @@ body.skin-edit-open { overflow: hidden; }
   .plugin-row { flex-direction: column; }
   .plugin-row-actions { align-self: flex-end; }
 }
+
+/* Log severity filters and stable scrolling ------------------------------- */
+
+/* Appending lines must never make the browser shift the viewport on its own;
+   snapshots decide when to follow the tail and when to keep the reader's spot. */
+.log.console { overflow-anchor: none; }
+
+.log-filters {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex: none;
+}
+.pane-actions .log-filters { margin-left: 0; }
+.log-filter { color: var(--dim); }
+.log-filter.on {
+  background-color: var(--accent-soft);
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+.log[data-log-filter="warn"] .log-line:not(.line-warn):not(.line-error),
+.log[data-log-filter="error"] .log-line:not(.line-error) {
+  display: none;
+}
+
+/* Content lists keep their scrollbars; the navigation rail stays clean ----- */
+
+/* Sidebar buttons and build cards never show a scrollbar, including when the
+   builds rail is moved into the Profiles screen. Everything with real content
+   (mods, files, logs, settings, dialogs) keeps the regular scrollbar. */
+.side,
+.side *,
+.builds-rail,
+.builds-rail * {
+  scrollbar-width: none;
+}
+.side::-webkit-scrollbar,
+.side *::-webkit-scrollbar,
+.builds-rail::-webkit-scrollbar,
+.builds-rail *::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+

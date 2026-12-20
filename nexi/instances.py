@@ -724,6 +724,9 @@ def _pack_entries(folder: Path, tracked=None) -> list:
 
 def screenshot_entries(game: Path) -> list:
     """Screenshots of a profile, newest first (the file system path included)."""
+    result = _native_call("instances_screenshot_entries", str(game))
+    if result is not None:
+        return [json.loads(item) for item in result]
     entries = []
     shots = Path(game) / "screenshots"
     if not shots.is_dir():
@@ -750,6 +753,14 @@ def screenshot_entries(game: Path) -> list:
 
 def instance_contents(root: Path) -> dict:
     """Mods, packs, worlds and screenshots of one isolated profile."""
+    result = _native_call("instances_instance_contents", str(Path(root)))
+    if result is not None:
+        data = json.loads(result)
+        for world in data.get("worlds", []):
+            marker = world.pop("_world_icon", None)
+            if marker is not None:
+                world["icon"] = url_for(marker)
+        return data
     root = Path(root)
     game = instance_game_dir(root)
     state = read_mods_state(root)
@@ -875,6 +886,10 @@ def instance_contents(root: Path) -> dict:
 
 def installed_mod_entry(root: Path, project_id: str, slug: str = "") -> dict:
     """Recorded install for a project, or a best guess from the file name."""
+    result = _native_call("instances_installed_mod_entry", str(Path(root)),
+                          str(project_id), str(slug or ""))
+    if result is not None:
+        return json.loads(result)
     root = Path(root)
     mods_dir = instance_mods_dir(root)
     entry = read_mods_state(root).get(str(project_id))
@@ -1053,6 +1068,10 @@ def instance_pack_dir(root: Path, kind: str) -> Path:
 def installed_pack_entry(root: Path, kind: str, project_id: str,
                          slug: str = "") -> dict:
     """Recorded install for a resource/shader pack, or a file-name guess."""
+    result = _native_call("instances_installed_pack_entry", str(Path(root)),
+                          str(kind), str(project_id), str(slug or ""))
+    if result is not None:
+        return json.loads(result)
     root = Path(root)
     folder = instance_pack_dir(root, kind)
     state = read_packs_state(root)

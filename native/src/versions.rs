@@ -748,6 +748,281 @@ pub fn game_version_of(meta_path: &str) -> String {
     stem
 }
 
+
+fn native_classifier_matches(classifier: &str, os_name: &str, arch: &str) -> bool {
+    let Some(rest) = classifier.strip_prefix("natives-") else {
+        return false;
+    };
+    let mut os_part = rest.split('-').next().unwrap_or("");
+    if os_part == "macos" {
+        os_part = "osx";
+    }
+    if os_part != os_name {
+        return false;
+    }
+    if os_name == "windows" {
+        let tail = &rest["natives-windows".len().min(rest.len())..];
+        return if arch == "x64" {
+            tail.is_empty() || tail == "-x64"
+        } else {
+            tail.is_empty() || tail == "-x86"
+        };
+    }
+    if os_name == "linux" {
+        let tail = &rest["natives-linux".len().min(rest.len())..];
+        return if arch == "x64" {
+            tail.is_empty() || tail == "-x64"
+        } else {
+            tail.is_empty() || tail == "-x86"
+        };
+    }
+    true
+}
+
+fn extract_zip_safely(jar: &Path, target: &Path, exclude: &[String]) {
+    let Ok(file) = fs::File::open(jar) else {
+        return;
+    };
+    let Ok(mut archive) = zip::ZipArchive::new(file) else {
+        return;
+    };
+    let names: Vec<String> = archive.file_names().map(str::to_string).collect();
+    for member in names {
+        if member.ends_with('/') || member.starts_with("META-INF") {
+            continue;
+        }
+        if exclude.iter().any(|prefix| member.starts_with(prefix)) {
+            continue;
+        }
+        let mut parts: Vec<&str> = Vec::new();
+        let mut unsafe_path = false;
+        for part in member.split(['/', '\\']) {
+            if part.is_empty() || part == "." || part == ".." {
+                continue;
+            }
+            if part.contains(':') {
+                unsafe_path = true;
+                break;
+            }
+            parts.push(part);
+        }
+        if unsafe_path || parts.is_empty() {
+            continue;
+        }
+        let mut destination = target.to_path_buf();
+        for part in &parts {
+            destination.push(part);
+        }
+        let Some(parent) = destination.parent() else {
+            continue;
+        };
+        if fs::create_dir_all(parent).is_err() {
+            continue;
+        }
+        let Ok(mut handle) = archive.by_name(&member) else {
+            continue;
+        };
+        let mut buffer = Vec::new();
+        if std::io::Read::read_to_end(&mut handle, &mut buffer).is_err() {
+            continue;
+        }
+        let _ = fs::write(&destination, buffer);
+    }
+}
+
+pub fn extract_natives(
+    version_json: &str,
+    version_id: &str,
+    mc_root: &str,
+    os_name: &str,
+    arch: &str,
+) -> String {
+    let root = Path::new(mc_root);
+    let target = root.join("versions").join(version_id).join("natives");
+    let _ = fs::create_dir_all(&target);
+    let Ok(version) = parse_json(version_json) else {
+        return path_str(&target);
+    };
+    let arch_bits = if arch == "x64" { "64" } else { "32" };
+    let libraries = version
+        .get("libraries")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for lib in &libraries {
+        if !rule_allows_value(lib.get("rules"), None, os_name, arch) {
+            continue;
+        }
+        let Some(lib_obj) = lib.as_object() else {
+            continue;
+        };
+        let name = lib_obj
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let class = classifier(lib);
+        let mut jar: Option<PathBuf> = None;
+        if !class.is_empty() && native_classifier_matches(&class, os_name, arch) {
+            let artifact_path = lib_obj
+                .get("downloads")
+                .and_then(|d| d.get("artifact"))
+                .and_then(|a| a.get("path"))
+                .filter(|p| truthy(Some(p)))
+                .map(|p| py_str(Some(p)));
+            if let Some(rel) = artifact_path {
+                jar = Some(root.join("libraries").join(rel));
+            } else if !name.is_empty() {
+                jar = Some(library_path_buf(&name, mc_root));
+            }
+        } else {
+            let native_cls = lib_obj
+                .get("natives")
+                .and_then(Value::as_object)
+                .and_then(|map| map.get(os_name))
+                .filter(|v| truthy(Some(v)))
+                .map(|v| py_str(Some(v)));
+            let Some(native_cls) = native_cls else {
+                continue;
+            };
+            let native_cls = native_cls.replace("${arch}", arch_bits);
+            let classified_path = lib_obj
+                .get("downloads")
+                .and_then(|d| d.get("classifiers"))
+                .and_then(Value::as_object)
+                .and_then(|map| map.get(&native_cls))
+                .filter(|v| truthy(Some(v)))
+                .and_then(|v| v.get("path"))
+                .filter(|p| truthy(Some(p)))
+                .map(|p| py_str(Some(p)));
+            if let Some(rel) = classified_path {
+                jar = Some(root.join("libraries").join(rel));
+            } else if !name.is_empty() {
+                jar = Some(library_path_buf(&format!("{name}:{native_cls}"), mc_root));
+            }
+        }
+        let Some(jar) = jar else {
+            continue;
+        };
+        if !jar.is_file() {
+            continue;
+        }
+        let exclude: Vec<String> = lib_obj
+            .get("extract")
+            .and_then(|e| e.get("exclude"))
+            .and_then(Value::as_array)
+            .map(|items| items.iter().map(|item| py_str(Some(item))).collect())
+            .unwrap_or_default();
+        extract_zip_safely(&jar, &target, &exclude);
+    }
+    path_str(&target)
+}
+
+fn materialize_assets(objects: &Map<String, Value>, root: &Path, mc_root: &Path) {
+    for (name, obj) in objects {
+        let parts: Vec<&str> = name
+            .split(['/', '\\'])
+            .filter(|part| !part.is_empty() && *part != ".")
+            .collect();
+        if parts.is_empty() || parts.iter().any(|part| *part == "..") {
+            continue;
+        }
+        let digest = obj
+            .get("hash")
+            .filter(|v| truthy(Some(v)))
+            .map(|v| py_str(Some(v)))
+            .unwrap_or_default();
+        if digest.chars().count() < 2 {
+            continue;
+        }
+        let size_value = obj.get("size").filter(|v| truthy(Some(v))).cloned().unwrap_or(Value::from(0));
+        let parsed_size: i64 = match &size_value {
+            Value::Number(number) => number.as_i64().unwrap_or_else(|| number.as_f64().map(|f| f as i64).unwrap_or(0)),
+            Value::String(text) => match text.trim().parse::<i64>() {
+                Ok(value) => value,
+                Err(_) => continue,
+            },
+            Value::Bool(flag) => i64::from(*flag),
+            Value::Null => 0,
+            other => match py_str(Some(other)).trim().parse::<i64>() {
+                Ok(value) => value,
+                Err(_) => continue,
+            },
+        };
+        let source = mc_root
+            .join("assets")
+            .join("objects")
+            .join(&digest[..2])
+            .join(&digest);
+        let mut target = root.to_path_buf();
+        for part in &parts {
+            target.push(part);
+        }
+        if target.is_file() {
+            if let Ok(meta) = fs::metadata(&target) {
+                if meta.len() == parsed_size as u64 {
+                    continue;
+                }
+            }
+        }
+        let Some(parent) = target.parent() else {
+            continue;
+        };
+        if fs::create_dir_all(parent).is_err() {
+            continue;
+        }
+        let _ = fs::copy(&source, &target);
+    }
+}
+
+pub fn prepare_legacy_assets(version_json: &str, game_dir: &str, mc_root: &str) -> String {
+    let mc = Path::new(mc_root);
+    let assets = mc.join("assets");
+    let Ok(version) = parse_json(version_json) else {
+        return path_str(&assets);
+    };
+    let index_id = {
+        let from_index = version
+            .get("assetIndex")
+            .and_then(Value::as_object)
+            .and_then(|map| map.get("id"))
+            .filter(|v| truthy(Some(v)))
+            .map(|v| py_str(Some(v)));
+        match from_index {
+            Some(text) if !text.is_empty() => text,
+            _ => version
+                .get("assets")
+                .filter(|v| truthy(Some(v)))
+                .map(|v| py_str(Some(v)))
+                .unwrap_or_default(),
+        }
+    };
+    if index_id.is_empty() {
+        return path_str(&assets);
+    }
+    let index_path = assets.join("indexes").join(format!("{index_id}.json"));
+    let Ok(text) = fs::read_to_string(&index_path) else {
+        return path_str(&assets);
+    };
+    let Ok(index) = parse_json(&text) else {
+        return path_str(&assets);
+    };
+    let objects = index.get("objects").and_then(Value::as_object);
+    let Some(objects) = objects.filter(|map| !map.is_empty()) else {
+        return path_str(&assets);
+    };
+    if truthy(index.get("map_to_resources")) {
+        materialize_assets(objects, &Path::new(game_dir).join("resources"), mc);
+        return path_str(&assets);
+    }
+    if truthy(index.get("virtual")) {
+        let virtual_root = assets.join("virtual").join(&index_id);
+        materialize_assets(objects, &virtual_root, mc);
+        return path_str(&virtual_root);
+    }
+    path_str(&assets)
+}
+
 pub fn detect_loader(version_json: &str) -> String {
     let Ok(version) = parse_json(version_json) else {
         return "any".to_string();
@@ -775,4 +1050,9 @@ pub fn detect_loader(version_json: &str) -> String {
         }
     }
     "any".to_string()
+}
+
+pub fn lib_allowed(lib: &Value, os_name: &str, arch: &str) -> bool {
+    rule_allows_value(lib.get("rules"), None, os_name, arch)
+        && for_this_machine(lib, os_name, arch)
 }

@@ -30,6 +30,26 @@ from .logging_setup import log
 from .net import open_url
 from .util import InstallCancelled
 from .version import VERSION
+try:  # Rust ports live in nexi_native.pyd; the Python code below is the fallback.
+    import json as _json
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
+
 
 RELEASE_REPO = "Whyiok/nexi-launcher"
 LATEST_RELEASE_API = (
@@ -89,6 +109,9 @@ class UpdateError(Exception):
 
 def version_tuple(value: str) -> tuple:
     """``v1.5.0`` -> ``(1, 5, 0)``; non-numeric parts are ignored."""
+    result = _native_call("extras_update_version_tuple", str(value or ""))
+    if result is not None:
+        return tuple(int(part) for part in result)
     match = re.match(r"^\s*[vV]?(\d+(?:\.\d+)*)", str(value or ""))
     if not match:
         return ()
@@ -96,6 +119,9 @@ def version_tuple(value: str) -> tuple:
 
 
 def is_newer(candidate: str, current: str = VERSION) -> bool:
+    result = _native_call("extras_update_is_newer", str(candidate or ""), str(current or ""))
+    if result is not None:
+        return bool(result)
     newer = version_tuple(candidate)
     if not newer:
         return False

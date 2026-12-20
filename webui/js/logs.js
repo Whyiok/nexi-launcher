@@ -7,8 +7,8 @@ function canvasText(text) {
 }
 
 function lineClass(line) {
-  if (/\/ERROR\]|\/FATAL\]/.test(line) || /^(Error:|Exception)/.test(line)) return "line-error";
-  if (/\/WARN\]/.test(line) || /^WARNING/.test(line)) return "line-warn";
+  if (/\b(ERROR|FATAL)\b/.test(line) || /^(Error:|Exception)/.test(line)) return "line-error";
+  if (/\bWARN(?:ING)?\b/.test(line) || /^WARNING/.test(line)) return "line-warn";
   return "";
 }
 
@@ -25,6 +25,11 @@ function appendLines(lines, cls, state = logs) {
   if (!lines.length) return;
   const consoleEl = $(state.el);
   if (!consoleEl) return;
+  // The launcher log keeps the reader's scroll position when new lines
+  // arrive; only the in-profile game log follows the tail. `overflow-anchor`
+  // is disabled in CSS so the browser does not shift the viewport on its own.
+  const keepPosition = state === logs;
+  const previousTop = consoleEl.scrollTop;
   const fragment = document.createDocumentFragment();
   for (const line of lines) {
     const clean = line.replace(/\r$/, "");
@@ -33,17 +38,27 @@ function appendLines(lines, cls, state = logs) {
     fragment.appendChild(span);
   }
   consoleEl.appendChild(fragment);
-  trimBuffer(state, consoleEl);
-  if (state.visible() && state.stick) {
+  const removed = trimBuffer(state, consoleEl);
+  if (keepPosition) {
+    // Removing old lines above the viewport would pull the text up; put that
+    // height back so the visible lines stay exactly where they were.
+    if (removed > 0) {
+      consoleEl.scrollTop = Math.max(0, previousTop - removed);
+    }
+  } else if (state.visible() && state.stick) {
     consoleEl.scrollTop = consoleEl.scrollHeight;
   }
 }
 
 function trimBuffer(state, consoleEl) {
+  let removed = 0;
   while (state.buffer.length > 2000) {
     const old = state.buffer.shift();
-    if (old && old.parentNode) old.parentNode.removeChild(old);
+    if (!old || !old.parentNode) continue;
+    if (consoleEl) removed += old.offsetHeight;
+    old.parentNode.removeChild(old);
   }
+  return removed;
 }
 
 function clearLogsView(state = logs) {
@@ -52,6 +67,29 @@ function clearLogsView(state = logs) {
   const consoleEl = $(state.el);
   if (consoleEl) consoleEl.replaceChildren();
 }
+
+/* Severity filters for the log viewers: All / Warnings / Errors. The lines
+   stay in the DOM and are hidden with CSS, so switching the filter is instant
+   and does not interrupt tailing or the reader's scroll position. */
+function applyLogFilter(target, level) {
+  const consoleEl = $(target);
+  if (!consoleEl) return;
+  const value = level === "warn" || level === "error" ? level : "all";
+  if (value === "all") delete consoleEl.dataset.logFilter;
+  else consoleEl.dataset.logFilter = value;
+  document.querySelectorAll(`[data-log-filter][data-log-target="${target}"]`)
+    .forEach((button) => {
+      const on = button.dataset.logFilter === value;
+      button.classList.toggle("on", on);
+      button.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+}
+
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-log-filter]");
+  if (!button) return;
+  applyLogFilter(button.dataset.logTarget || "", button.dataset.logFilter || "all");
+});
 
 async function shareLogOnMclogs(kind, button, slug) {
   if (!button || button.dataset.shareBusy === "1") return;
@@ -84,7 +122,7 @@ async function shareLogOnMclogs(kind, button, slug) {
 async function openLogs() {
   stopLogsTimer();
   clearLogsView(logs);
-  logs.stick = true;
+  logs.stick = false;
   const result = await call("logs_open");
   const sub = $("#logs-sub");
   sub.dataset.path = result.path || "";

@@ -344,6 +344,18 @@ fn backend_command() -> Command {
                 .expect("tauri/ must live inside the repository")
                 .to_path_buf()
         });
+    if cfg!(debug_assertions) {
+        for profile in ["debug", "release"] {
+            let candidate = root
+                .join("backend")
+                .join("target")
+                .join(profile)
+                .join(exe_name);
+            if candidate.is_file() {
+                return Command::new(candidate);
+            }
+        }
+    }
     let python = std::env::var("NEXI_PYTHON").unwrap_or_else(|_| "python".to_string());
     let mut command = Command::new(python);
     command.args(["-m", "nexi.tauri"]).current_dir(root);

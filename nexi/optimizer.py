@@ -14,6 +14,24 @@ from concurrent.futures import ThreadPoolExecutor
 
 from .modrinth import mod_versions, primary_file
 
+try:  # Rust ports live in nexi_native.pyd; the Python code below is the fallback.
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
 # A mod is offered only when its real Modrinth page has a file for the
 # profile's version and loader; everything else is reported as skipped.
 CATALOG = (
@@ -120,6 +138,11 @@ def optimized_ram(mod_count, total_gb, ram_min=1, ram_max=16):
     more (up to eight), and the result never exceeds half of the physical
     memory so Windows keeps room to breathe.
     """
+    result = _native_call("misc_optimizer_optimized_ram", str(mod_count),
+                          str(total_gb if total_gb is not None else "0"),
+                          int(ram_min), int(ram_max))
+    if result is not None:
+        return int(result)
     try:
         mods = max(0, int(mod_count))
     except (TypeError, ValueError):

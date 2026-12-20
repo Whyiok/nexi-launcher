@@ -1,0 +1,31 @@
+[package]
+name = "nexi-backend"
+version = "0.1.0"
+edition = "2021"
+description = "Rust backend for Nexi Launcher (sidecar for the Tauri shell)"
+license = "GPL-3.0-or-later"
+
+[[bin]]
+name = "nexi-backend"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.11"
+sha2 = "0.10"
+flate2 = "1"
+html-escape = "0.2"
+rayon = "1.10"
+regex = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+toml = "0.8"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+ureq = { version = "2", features = ["json", "gzip"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

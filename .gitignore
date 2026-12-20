@@ -17,7 +17,11 @@ authlib-injector-*.jar
 
 # Rust accelerators: cargo output and the copied extension module
 native/target/
+backend/target/
 nexi/*.pyd
+
+# Copied next to the Tauri shell during local builds
+WebView2Loader.dll
 
 # Runtime data (may contain account tokens!)
 settings.json

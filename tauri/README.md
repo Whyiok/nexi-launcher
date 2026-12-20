@@ -104,6 +104,15 @@ The release shell looks for the backend in this order:
 `backend\nexi-backend.exe`, `resources\backend\nexi-backend.exe`, and only then
 falls back to `python -m nexi.tauri` in the repository.
 
+Besides the two executables, the build stages everything the release needs into
+`..\_dist\tauri\NexiLauncher\`: `backend\plugin_host.py`, an embeddable Python
+runtime in `backend\python\`, `webui\`, `nexi\`, `builtin_plugins\`, `assets\`
+and `LICENSE`. It also writes `..\_dist\tauri\NexiLauncher.zip` and
+`..\_dist\tauri\SHA256SUMS.txt`. The backend runs plugins with the bundled
+`backend\python\python.exe` first, so Python does not need to be installed on
+the PC; a system Python (or `NEXI_PYTHON`) is only a fallback if the bundled
+runtime is missing.
+
 ## Configuration notes
 
 * `tauri/tauri.conf.json` — `withGlobalTauri: true` (no JS bundler needed),

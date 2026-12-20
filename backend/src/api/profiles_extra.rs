@@ -1,0 +1,1508 @@
+//! Profile extras: optimization, deletion, pack/mod artwork, screenshots
+//! clipboard, profile icons/banners and `.mrpack` export
+//! (port of the remaining methods of ``ProfilesApi`` in
+//! ``nexi/api/profiles.py``).
+
+use std::collections::{BTreeSet, HashMap};
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Map, Value};
+use sha1::{Digest as _, Sha1};
+use sha2::{Digest as _, Sha512};
+
+use super::arg_str;
+use crate::config;
+use crate::instances;
+use crate::logging;
+use crate::misc;
+use crate::net;
+use crate::state::{self, AppState};
+use crate::system;
+use crate::text_utils::safe_filename;
+use crate::util;
+
+// Python's ``instances.py`` constants (slightly different from config.rs:
+// icons accept BMP on top of the config list; banners include videos).
+const PY_ICON_SUFFIXES: [&str; 6] = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"];
+const PY_BANNER_SUFFIXES: [&str; 7] = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm"];
+const PY_BANNER_VIDEO_SUFFIXES: [&str; 2] = [".mp4", ".webm"];
+const PY_IMAGE_SUFFIXES: [&str; 7] = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tga"];
+const ICON_MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+fn game_dir(root: &Path) -> PathBuf {
+    root.join("minecraft")
+}
+
+fn mods_dir(root: &Path) -> PathBuf {
+    game_dir(root).join("mods")
+}
+
+fn active_root(app: &Arc<AppState>) -> Option<PathBuf> {
+    let core = app.core.lock().unwrap();
+    let index = core.active_instance_index()?;
+    Some(PathBuf::from(util::str_of(core.instances[index].get("_root"))))
+}
+
+fn refreshed_state(app: &Arc<AppState>) -> Value {
+    let mut core = app.core.lock().unwrap();
+    let keep = core.selected_slug.clone();
+    core.refresh_instances(Some(keep));
+    super::profiles::build_state(&core)
+}
+
+/// ``entry.get(key)`` as a Python ``str(... or "")``.
+fn field_str(entry: &Value, key: &str) -> String {
+    match entry.get(key) {
+        Some(value) if util::truthy(Some(value)) => util::str_of(Some(value)),
+        _ => String::new(),
+    }
+}
+
+fn file_name_of(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+// ---------------------------------------------------------------- optimize
+
+pub fn instance_optimize(app: &Arc<AppState>) -> Result<Value, String> {
+    let (name, ram, mod_count) = {
+        let mut core = app.core.lock().unwrap();
+        let Some(index) = core.active_instance_index() else {
+            let state_value = super::profiles::build_state(&core);
+            return Ok(json!({"ok": false, "error": "Select a profile first.", "state": state_value}));
+        };
+        let root = PathBuf::from(util::str_of(core.instances[index].get("_root")));
+        let folder = mods_dir(&root);
+        let mut mod_count: i64 = 0;
+        if folder.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(&folder) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file()
+                        && entry.file_name().to_string_lossy().to_lowercase().ends_with(".jar")
+                    {
+                        mod_count += 1;
+                    }
+                }
+            }
+        }
+        let ram = misc::jvm_recommended_ram(
+            &mod_count.to_string(),
+            &system::total_memory_gb().to_string(),
+            config::RAM_MIN,
+            config::RAM_MAX,
+        );
+        let args = misc::jvm_preset_args("aikar");
+        let name = match core.instances[index].get("name") {
+            Some(value) => util::str_of(Some(value)),
+            None => "This profile".to_string(),
+        };
+        let slug = util::str_of(core.instances[index].get("_slug"));
+        if let Value::Object(map) = &mut core.instances[index] {
+            map.insert("java_args".into(), json!(args));
+            map.insert("ram".into(), json!(ram));
+        }
+        state::write_instance(&root, &core.instances[index]);
+        core.ram = ram;
+        core.save();
+        let _ = slug;
+        (name, ram, mod_count)
+    };
+    logging::info(
+        "profiles",
+        &format!("Profile optimized: mods={mod_count} ram={ram}"),
+    );
+    let message = format!(
+        "\"{name}\" optimized: {ram} GB and Aikar's flags for {mod_count} mods."
+    );
+    let state_value = super::profiles::state(app);
+    Ok(json!({"ok": true, "message": message, "state": state_value}))
+}
+
+// ------------------------------------------------------------------ delete
+
+fn remove_dir_all_ignore(path: &Path) {
+    let _ = std::fs::remove_dir_all(path);
+}
+
+pub fn delete(app: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let slug = arg_str(args, 0);
+    let outcome = {
+        let mut core = app.core.lock().unwrap();
+        let found = core
+            .instances
+            .iter()
+            .find(|item| util::str_of(item.get("_slug")) == slug)
+            .cloned();
+        let Some(instance) = found else {
+            let state_value = super::profiles::build_state(&core);
+            return Ok(json!({"state": state_value}));
+        };
+        let name = match instance.get("name") {
+            Some(value) => util::str_of(Some(value)),
+            None => slug.clone(),
+        };
+        let root = PathBuf::from(util::str_of(instance.get("_root")));
+        remove_dir_all_ignore(&root);
+        if core.selected_slug == slug {
+            core.selected_slug.clear();
+        }
+        core.refresh_instances(Some(String::new()));
+        core.save();
+        let state_value = super::profiles::build_state(&core);
+        (state_value, name)
+    };
+    let (state_value, name) = outcome;
+    Ok(json!({"state": state_value, "message": format!("Deleted \"{name}\"")}))
+}
+
+// ---------------------------------------------------- pack / mod artwork
+
+fn read_packs_state(root: &Path) -> Map<String, Value> {
+    match util::read_json(&root.join("installed_packs.json")) {
+        Some(Value::Object(map)) => map,
+        _ => Map::new(),
+    }
+}
+
+fn write_packs_state(root: &Path, data: &Value) {
+    if let Ok(text) = serde_json::to_string_pretty(data) {
+        let _ = std::fs::write(root.join("installed_packs.json"), text);
+    }
+}
+
+fn curseforge_icon(project_id: &str) -> String {
+    if project_id.is_empty() || !project_id.chars().all(|c| c.is_ascii_digit()) {
+        return String::new();
+    }
+    let url = format!("https://api.cfwidget.com/{project_id}");
+    match net::http_get_json(&url, 30) {
+        Ok(value) => util::str_of(value.get("thumbnail")),
+        Err(_) => String::new(),
+    }
+}
+
+pub fn resolve_pack_icons(app: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let instance_slug = arg_str(args, 0);
+    let root = {
+        let core = app.core.lock().unwrap();
+        let instance = if !instance_slug.is_empty() {
+            core.instances
+                .iter()
+                .find(|item| util::str_of(item.get("_slug")) == instance_slug)
+                .cloned()
+        } else {
+            core.active_instance_index().map(|index| core.instances[index].clone())
+        };
+        let Some(instance) = instance else {
+            return Ok(json!({"ok": false, "error": "Select a profile first."}));
+        };
+        PathBuf::from(util::str_of(instance.get("_root")))
+    };
+    let packs_state = read_packs_state(&root);
+    let mut resolved = Map::new();
+    // (kind, project_id, filename, title, icon_url)
+    let mut updates: Vec<(String, String, String, String, String)> = Vec::new();
+    let mut changed = false;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    for kind in ["resourcepack", "shader"] {
+        let Some(Value::Object(bucket)) = packs_state.get(kind) else {
+            continue;
+        };
+        let folder = game_dir(&root).join(if kind == "resourcepack" {
+            "resourcepacks"
+        } else {
+            "shaderpacks"
+        });
+        for (project_id, entry) in bucket {
+            if !entry.is_object() {
+                continue;
+            }
+            let filename = field_str(entry, "filename");
+            if filename.is_empty() || !folder.join(&filename).is_file() {
+                continue;
+            }
+            let mut icon_url = field_str(entry, "icon_url");
+            let mut title = field_str(entry, "title");
+            let source = {
+                let raw = field_str(entry, "source");
+                if raw.is_empty() { "modrinth".to_string() } else { raw }
+            };
+            if icon_url.is_empty()
+                && !project_id.is_empty()
+                && Instant::now() < deadline
+            {
+                if source == "curseforge" {
+                    icon_url = curseforge_icon(project_id);
+                } else {
+                    let url = format!("{}/project/{project_id}", config::MODRINTH_API);
+                    if let Ok(project) = net::http_get_json(&url, 8) {
+                        let fetched_icon = util::str_of(project.get("icon_url"));
+                        let fetched_title = util::str_of(project.get("title"));
+                        icon_url = fetched_icon;
+                        if !fetched_title.is_empty() {
+                            title = fetched_title;
+                        }
+                    }
+                }
+            }
+            if !title.is_empty() && entry.get("title") != Some(&Value::String(title.clone())) {
+                changed = true;
+            }
+            if !icon_url.is_empty()
+                && entry.get("icon_url") != Some(&Value::String(icon_url.clone()))
+            {
+                changed = true;
+            }
+            updates.push((
+                kind.to_string(),
+                project_id.clone(),
+                filename.clone(),
+                title.clone(),
+                icon_url.clone(),
+            ));
+            resolved.insert(filename, json!({"title": title, "icon_url": icon_url}));
+        }
+    }
+    if changed {
+        let mut latest = read_packs_state(&root);
+        for (kind, project_id, filename, title, icon_url) in &updates {
+            let Some(Value::Object(bucket)) = latest.get_mut(kind.as_str()) else {
+                continue;
+            };
+            let Some(Value::Object(entry)) = bucket.get_mut(project_id.as_str()) else {
+                continue;
+            };
+            if util::str_of(entry.get("filename")) != *filename {
+                continue;
+            }
+            if !title.is_empty() {
+                entry.insert("title".into(), json!(title));
+            }
+            if !icon_url.is_empty() {
+                entry.insert("icon_url".into(), json!(icon_url));
+            }
+        }
+        write_packs_state(&root, &Value::Object(latest));
+    }
+    Ok(json!({"ok": true, "packs": Value::Object(resolved)}))
+}
+
+// -------------------------------------------------------------- mod icons
+
+fn file_sha1(path: &Path) -> String {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return String::new();
+    };
+    let mut hasher = Sha1::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        let Ok(read) = file.read(&mut buffer) else {
+            return String::new();
+        };
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn hash_file_sha1_sha512(path: &Path) -> std::io::Result<(String, String)> {
+    let mut file = std::fs::File::open(path)?;
+    let mut sha1 = Sha1::new();
+    let mut sha512 = Sha512::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        sha1.update(&buffer[..read]);
+        sha512.update(&buffer[..read]);
+    }
+    let hex = |bytes: &[u8]| -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    };
+    Ok((hex(&sha1.finalize()), hex(&sha512.finalize())))
+}
+
+fn is_http_error(error: &str) -> bool {
+    error.starts_with("HTTP ")
+}
+
+pub fn resolve_mod_icons(app: &Arc<AppState>) -> Result<Value, String> {
+    let Some(root) = active_root(app) else {
+        return Ok(json!({"ok": false, "error": "Select a profile first."}));
+    };
+    let contents_text = instances::instance_contents(&root.to_string_lossy());
+    let data: Value = match serde_json::from_str(&contents_text) {
+        Ok(value) => value,
+        Err(error) => return Ok(json!({"ok": false, "error": error.to_string()})),
+    };
+    let cache_path = root.join("modrinth_cache.json");
+    let mut cache = match util::read_json(&cache_path) {
+        Some(Value::Object(map)) => map,
+        _ => Map::new(),
+    };
+    for key in ["projects", "files", "jars"] {
+        if !matches!(cache.get(key), Some(Value::Object(_))) {
+            cache.insert(key.into(), json!({}));
+        }
+    }
+    let mut projects = cache
+        .get("projects")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut files = cache
+        .get("files")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let folder = mods_dir(&root);
+    let mut resolved = Map::new();
+    let mut offline = false;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mods = data
+        .get("mods")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for item in &mods {
+        let filename = field_str(item, "filename");
+        let mut pid = field_str(item, "project_id");
+        if pid.is_empty() && !filename.is_empty() {
+            if let Some(value) = files.get(&filename) {
+                pid = util::str_of(Some(value));
+            }
+        }
+        if pid.is_empty() && !filename.is_empty() {
+            if offline || Instant::now() > deadline {
+                continue;
+            }
+            let sha1 = file_sha1(&folder.join(&filename));
+            if sha1.is_empty() {
+                continue;
+            }
+            let url = format!("{}/version_file/{sha1}", config::MODRINTH_API);
+            match net::http_get_json(&url, 15) {
+                Ok(version) => {
+                    pid = util::str_of(version.get("project_id"));
+                    if !pid.is_empty() {
+                        files.insert(filename.clone(), json!(pid));
+                    }
+                }
+                Err(error) => {
+                    if !is_http_error(&error) {
+                        offline = true;
+                    }
+                    continue;
+                }
+            }
+        }
+        if pid.is_empty() {
+            continue;
+        }
+        let mut info = projects.get(&pid).cloned();
+        let has_icon = info
+            .as_ref()
+            .and_then(|value| value.get("icon_url"))
+            .map(|value| util::truthy(Some(value)))
+            .unwrap_or(false);
+        if !info.as_ref().map(Value::is_object).unwrap_or(false) || !has_icon {
+            if offline || Instant::now() > deadline {
+                continue;
+            }
+            let url = format!("{}/project/{pid}", config::MODRINTH_API);
+            match net::http_get_json(&url, 15) {
+                Ok(project) => {
+                    let fresh = json!({
+                        "title": util::str_of(project.get("title")),
+                        "slug": util::str_of(project.get("slug")),
+                        "icon_url": util::str_of(project.get("icon_url")),
+                    });
+                    projects.insert(pid.clone(), fresh.clone());
+                    info = Some(fresh);
+                }
+                Err(error) => {
+                    if !is_http_error(&error) {
+                        offline = true;
+                    }
+                    continue;
+                }
+            }
+        }
+        if let Some(Value::Object(info_map)) = info {
+            if !info_map.is_empty() {
+                let mut entry = info_map;
+                entry.insert("project_id".into(), json!(pid));
+                resolved.insert(filename, Value::Object(entry));
+            }
+        }
+    }
+    cache.insert("projects".into(), Value::Object(projects));
+    cache.insert("files".into(), Value::Object(files));
+    if let Ok(text) = serde_json::to_string(&Value::Object(cache)) {
+        let _ = util::atomic_write(&cache_path, &text);
+    }
+    Ok(json!({
+        "ok": true,
+        "projects": Value::Object(resolved),
+        "error": if offline {
+            "Modrinth is unreachable — showing names from the mod files."
+        } else {
+            ""
+        },
+    }))
+}
+
+// ---------------------------------------------------------- screenshot copy
+
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut parts: Vec<Component> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                let can_pop = matches!(
+                    parts.last(),
+                    Some(Component::Normal(_))
+                );
+                if can_pop {
+                    parts.pop();
+                } else if !matches!(
+                    parts.last(),
+                    Some(Component::RootDir) | Some(Component::Prefix(_))
+                ) {
+                    parts.push(component);
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    let mut out = PathBuf::new();
+    for part in parts {
+        out.push(part.as_os_str());
+    }
+    out
+}
+
+fn is_strictly_inside(base: &Path, target: &Path) -> bool {
+    let mut current = target.parent();
+    while let Some(dir) = current {
+        if dir == base {
+            return true;
+        }
+        current = dir.parent();
+    }
+    false
+}
+
+#[cfg(windows)]
+fn copy_image_to_clipboard(path: &Path) -> bool {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    let escaped = path.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "Add-Type -AssemblyName System.Windows.Forms;\
+         Add-Type -AssemblyName System.Drawing;\
+         $img=[System.Drawing.Image]::FromFile('{escaped}');\
+         $bmp=New-Object System.Drawing.Bitmap $img;\
+         $ok=$false;\
+         for($i=0;$i -lt 12 -and -not $ok;$i++){{\
+         try{{[System.Windows.Forms.Clipboard]::SetImage($bmp);$ok=$true}}\
+         catch{{Start-Sleep -Milliseconds 80}}}};\
+         if($ok){{[System.Windows.Forms.Clipboard]::Flush()}};\
+         $bmp.Dispose();$img.Dispose();\
+         if(-not $ok){{exit 1}}"
+    );
+    let mut command = Command::new("powershell");
+    command
+        .args(["-NoProfile", "-STA", "-Command", &script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(0x0800_0000);
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(_) => return false,
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn copy_image_to_clipboard(_path: &Path) -> bool {
+    false
+}
+
+pub fn screenshot_copy(app: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let Some(root) = active_root(app) else {
+        return Ok(json!({"ok": false, "error": "Select a profile first."}));
+    };
+    let name = arg_str(args, 0);
+    let folder = game_dir(&root).join("screenshots");
+    let base = std::fs::canonicalize(&folder).unwrap_or_else(|_| lexical_normalize(&folder));
+    let raw_target = base.join(&name);
+    let target = std::fs::canonicalize(&raw_target).unwrap_or_else(|_| lexical_normalize(&raw_target));
+    let inside = is_strictly_inside(&base, &target);
+    let suffix = util::suffix_lower(&target);
+    if !inside || !PY_IMAGE_SUFFIXES.contains(&suffix.as_str()) {
+        return Ok(json!({"ok": false, "error": "That screenshot is not valid."}));
+    }
+    if !target.is_file() {
+        return Ok(json!({"ok": false, "error": "That screenshot no longer exists."}));
+    }
+    if !copy_image_to_clipboard(&target) {
+        return Ok(json!({"ok": false, "error": "Could not copy the screenshot."}));
+    }
+    Ok(json!({"ok": true, "message": "Screenshot copied to the clipboard."}))
+}
+
+// ------------------------------------------------------- icons and banners
+
+fn remove_matching_files(root: &Path, prefix: &str, suffixes: &[&str], skip: Option<&Path>) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if !name.starts_with(prefix) {
+            continue;
+        }
+        let suffix = util::suffix_lower(&path);
+        if !suffixes.contains(&suffix.as_str()) {
+            continue;
+        }
+        if let Some(skip_path) = skip {
+            let resolved = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            if resolved == skip_path {
+                continue;
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+fn apply_profile_icon(app: &Arc<AppState>, root: &Path, source: &Path) -> Result<Value, String> {
+    let suffix = util::suffix_lower(source);
+    if !PY_ICON_SUFFIXES.contains(&suffix.as_str()) {
+        return Ok(json!({
+            "ok": false,
+            "error": "Choose a PNG, JPG, WEBP, GIF or BMP image."
+        }));
+    }
+    if !source.is_file() {
+        return Ok(json!({"ok": false, "error": "That image no longer exists."}));
+    }
+    let size = match std::fs::metadata(source) {
+        Ok(meta) => meta.len(),
+        Err(error) => {
+            return Ok(json!({
+                "ok": false,
+                "error": format!("Could not set the icon: {error}")
+            }));
+        }
+    };
+    if size > ICON_MAX_BYTES {
+        return Ok(json!({"ok": false, "error": "That image is larger than 4 MB."}));
+    }
+    let result = (|| -> Result<(), std::io::Error> {
+        let target = root.join(format!("icon{suffix}"));
+        let source_path = std::fs::canonicalize(source)?;
+        remove_matching_files(root, "icon.", &PY_ICON_SUFFIXES, Some(&source_path));
+        let target_path = std::fs::canonicalize(&target).unwrap_or_else(|_| {
+            let root_resolved =
+                std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+            root_resolved.join(format!("icon{suffix}"))
+        });
+        if source_path != target_path {
+            std::fs::copy(source, &target)?;
+            let root_resolved =
+                std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+            if source_path.parent() == Some(root_resolved.as_path())
+                && file_name_of(&source_path).to_lowercase().starts_with("icon.")
+            {
+                let _ = std::fs::remove_file(&source_path);
+            }
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        return Ok(json!({
+            "ok": false,
+            "error": format!("Could not set the icon: {error}")
+        }));
+    }
+    let Some(mut data) = state::read_instance(root) else {
+        return Ok(json!({"ok": false, "error": "The profile could not be read."}));
+    };
+    if let Value::Object(map) = &mut data {
+        map.insert("icon".into(), json!(format!("icon{suffix}")));
+    }
+    state::write_instance(root, &data);
+    Ok(json!({"ok": true, "state": refreshed_state(app)}))
+}
+
+pub fn set_profile_icon(app: &Arc<AppState>) -> Result<Value, String> {
+    let Some(root) = active_root(app) else {
+        return Ok(json!({"ok": false, "error": "Select a profile first."}));
+    };
+    if !cfg!(windows) {
+        return Ok(json!({"ok": false, "error": "The image picker needs Windows."}));
+    }
+    let picked = match crate::dialog::pick_file(
+        "Select a profile icon",
+        &[
+            ("Images", "*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp"),
+            ("All files", "*.*"),
+        ],
+        "",
+    ) {
+        Ok(path) => path,
+        Err(error) => {
+            return Ok(json!({
+                "ok": false,
+                "error": format!("Could not open the file picker: {error}")
+            }));
+        }
+    };
+    if picked.is_empty() {
+        return Ok(json!({"ok": false, "cancelled": true}));
+    }
+    apply_profile_icon(app, &root, Path::new(&picked))
+}
+
+pub fn clear_profile_icon(app: &Arc<AppState>) -> Result<Value, String> {
+    let Some(root) = active_root(app) else {
+        return Ok(json!({"ok": false, "error": "Select a profile first."}));
+    };
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if path.is_file()
+                && name.starts_with("icon.")
+                && PY_ICON_SUFFIXES.contains(&util::suffix_lower(&path).as_str())
+            {
+                if let Err(error) = std::fs::remove_file(&path) {
+                    return Ok(json!({
+                        "ok": false,
+                        "error": format!("Could not remove the icon: {error}")
+                    }));
+                }
+            }
+        }
+    }
+    if let Some(mut data) = state::read_instance(&root) {
+        if let Value::Object(map) = &mut data {
+            map.remove("icon");
+        }
+        state::write_instance(&root, &data);
+    }
+    Ok(json!({"ok": true, "state": refreshed_state(app)}))
+}
+
+fn apply_profile_banner(app: &Arc<AppState>, root: &Path, source: &Path) -> Result<Value, String> {
+    let suffix = util::suffix_lower(source);
+    if !PY_BANNER_SUFFIXES.contains(&suffix.as_str()) {
+        return Ok(json!({
+            "ok": false,
+            "error": "Choose a PNG, JPG, WEBP, GIF, MP4 or WebM file."
+        }));
+    }
+    let video = PY_BANNER_VIDEO_SUFFIXES.contains(&suffix.as_str());
+    let result = (|| -> Result<(), (String, bool)> {
+        // bool: true when the message is already a user-facing error
+        if !source.is_file() {
+            return Err(("That file no longer exists.".to_string(), true));
+        }
+        let size = std::fs::metadata(source)
+            .map_err(|error| (format!("Could not set the banner: {error}"), false))?
+            .len();
+        if size > if video {
+            config::BANNER_VIDEO_MAX_BYTES
+        } else {
+            config::BANNER_MAX_BYTES
+        } {
+            return Err((
+                if video {
+                    "That video is larger than 50 MB.".to_string()
+                } else {
+                    "That image is larger than 20 MB.".to_string()
+                },
+                true,
+            ));
+        }
+        let target = root.join(format!("banner{suffix}"));
+        let source_path = std::fs::canonicalize(source)
+            .map_err(|error| (format!("Could not set the banner: {error}"), false))?;
+        remove_matching_files(root, "banner.", &PY_BANNER_SUFFIXES, Some(&source_path));
+        let target_path = std::fs::canonicalize(&target).unwrap_or_else(|_| {
+            let root_resolved =
+                std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+            root_resolved.join(format!("banner{suffix}"))
+        });
+        if source_path != target_path {
+            std::fs::copy(source, &target)
+                .map_err(|error| (format!("Could not set the banner: {error}"), false))?;
+        }
+        Ok(())
+    })();
+    if let Err((text, _)) = result {
+        return Ok(json!({"ok": false, "error": text}));
+    }
+    let Some(mut data) = state::read_instance(root) else {
+        return Ok(json!({"ok": false, "error": "The profile could not be read."}));
+    };
+    if let Value::Object(map) = &mut data {
+        map.insert("banner".into(), json!(format!("banner{suffix}")));
+    }
+    state::write_instance(root, &data);
+    Ok(json!({"ok": true, "state": refreshed_state(app)}))
+}
+
+pub fn set_profile_banner(app: &Arc<AppState>) -> Result<Value, String> {
+    let Some(root) = active_root(app) else {
+        return Ok(json!({"ok": false, "error": "Select a profile first."}));
+    };
+    if !cfg!(windows) {
+        return Ok(json!({"ok": false, "error": "The image picker needs Windows."}));
+    }
+    let picked = match crate::dialog::pick_file(
+        "Select a build banner",
+        &[
+            (
+                "Images and videos",
+                "*.png;*.jpg;*.jpeg;*.webp;*.gif;*.mp4;*.webm",
+            ),
+            ("Images", "*.png;*.jpg;*.jpeg;*.webp;*.gif"),
+            ("Video", "*.mp4;*.webm"),
+            ("All files", "*.*"),
+        ],
+        "",
+    ) {
+        Ok(path) => path,
+        Err(error) => {
+            return Ok(json!({
+                "ok": false,
+                "error": format!("Could not open the file picker: {error}")
+            }));
+        }
+    };
+    if picked.is_empty() {
+        return Ok(json!({"ok": false, "cancelled": true}));
+    }
+    apply_profile_banner(app, &root, Path::new(&picked))
+}
+
+pub fn clear_profile_banner(app: &Arc<AppState>) -> Result<Value, String> {
+    let Some(root) = active_root(app) else {
+        return Ok(json!({"ok": false, "error": "Select a profile first."}));
+    };
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if path.is_file()
+                && name.starts_with("banner.")
+                && PY_BANNER_SUFFIXES.contains(&util::suffix_lower(&path).as_str())
+            {
+                if let Err(error) = std::fs::remove_file(&path) {
+                    return Ok(json!({
+                        "ok": false,
+                        "error": format!("Could not remove the banner: {error}")
+                    }));
+                }
+            }
+        }
+    }
+    if let Some(mut data) = state::read_instance(&root) {
+        if let Value::Object(map) = &mut data {
+            // Remember that the banner was removed on purpose so legacy
+            // backfill does not bring a default one back on the next start.
+            map.insert("banner".into(), json!(""));
+        }
+        state::write_instance(&root, &data);
+    }
+    Ok(json!({"ok": true, "state": refreshed_state(app)}))
+}
+
+pub fn pick_image(args: &[Value]) -> Result<Value, String> {
+    // Python: ``kind="icon"`` only when the argument is omitted; anything
+    // other than the exact string "icon" selects the banner picker.
+    let kind = match args.first() {
+        None => "icon".to_string(),
+        Some(value) => util::str_of(Some(value)),
+    };
+    if !cfg!(windows) {
+        return Ok(json!({"ok": false, "error": "The image picker needs Windows."}));
+    }
+    let (title, filters): (&str, Vec<(&str, &str)>) = if kind == "icon" {
+        (
+            "Select a profile icon",
+            vec![
+                ("Images", "*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp"),
+                ("All files", "*.*"),
+            ],
+        )
+    } else {
+        (
+            "Select a build banner",
+            vec![
+                (
+                    "Images and videos",
+                    "*.png;*.jpg;*.jpeg;*.webp;*.gif;*.mp4;*.webm",
+                ),
+                ("Images", "*.png;*.jpg;*.jpeg;*.webp;*.gif"),
+                ("Video", "*.mp4;*.webm"),
+                ("All files", "*.*"),
+            ],
+        )
+    };
+    let picked = match crate::dialog::pick_file(title, &filters, "") {
+        Ok(path) => path,
+        Err(error) => {
+            return Ok(json!({
+                "ok": false,
+                "error": format!("Could not open the file picker: {error}")
+            }));
+        }
+    };
+    if picked.is_empty() {
+        return Ok(json!({"ok": false, "cancelled": true}));
+    }
+    Ok(json!({"ok": true, "path": picked}))
+}
+
+// ------------------------------------------------------------ save dialog
+
+#[cfg(windows)]
+mod save_dialog {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use std::ptr;
+    use std::sync::Mutex;
+
+    type HWND = *mut core::ffi::c_void;
+    type HINSTANCE = *mut core::ffi::c_void;
+
+    #[repr(C)]
+    struct OpenFileNameW {
+        lStructSize: u32,
+        hwndOwner: HWND,
+        hInstance: HINSTANCE,
+        lpstrFilter: *const u16,
+        lpstrCustomFilter: *mut u16,
+        nMaxCustFilter: u32,
+        nFilterIndex: u32,
+        lpstrFile: *mut u16,
+        nMaxFile: u32,
+        lpstrFileTitle: *mut u16,
+        nMaxFileTitle: u32,
+        lpstrInitialDir: *const u16,
+        lpstrTitle: *const u16,
+        Flags: u32,
+        nFileOffset: u16,
+        nFileExtension: u16,
+        lpstrDefExt: *const u16,
+        lCustData: isize,
+        lpfnHook: *mut core::ffi::c_void,
+        lpTemplateName: *const u16,
+        pvReserved: *mut core::ffi::c_void,
+        dwReserved: u32,
+        FlagsEx: u32,
+    }
+
+    #[link(name = "comdlg32")]
+    extern "system" {
+        fn GetSaveFileNameW(info: *mut OpenFileNameW) -> i32;
+        fn CommDlgExtendedError() -> u32;
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetForegroundWindow() -> HWND;
+    }
+
+    #[link(name = "ole32")]
+    extern "system" {
+        fn CoInitializeEx(reserved: *mut core::ffi::c_void, flags: u32) -> i32;
+        fn CoUninitialize();
+    }
+
+    const OFN_OVERWRITEPROMPT: u32 = 0x0000_0002;
+    const OFN_HIDEREADONLY: u32 = 0x0000_0004;
+    const OFN_NOCHANGEDIR: u32 = 0x0000_0008;
+    const OFN_PATHMUSTEXIST: u32 = 0x0000_0800;
+    const OFN_EXPLORER: u32 = 0x0008_0000;
+    const OFN_DONTADDTORECENT: u32 = 0x0200_0000;
+
+    static SAVE_LOCK: Mutex<()> = Mutex::new(());
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn dialog_filter(filters: &[(&str, &str)]) -> Vec<u16> {
+        let mut out: Vec<u16> = Vec::new();
+        for (label, pattern) in filters {
+            out.extend(format!("{label} ({pattern})").encode_utf16());
+            out.push(0);
+            out.extend(pattern.encode_utf16());
+            out.push(0);
+        }
+        out.push(0);
+        out
+    }
+
+    unsafe fn run_dialog(
+        title: &str,
+        filters: &[(&str, &str)],
+        default_ext: &str,
+        initial_name: &str,
+        initial_dir: &str,
+    ) -> Result<String, String> {
+        let mut buffer = vec![0u16; 32768];
+        for (slot, unit) in initial_name.encode_utf16().take(buffer.len() - 1).enumerate() {
+            buffer[slot] = unit;
+        }
+        let filter_text = dialog_filter(filters);
+        let title_w = wide(title);
+        let ext_w = if default_ext.is_empty() {
+            None
+        } else {
+            Some(wide(default_ext))
+        };
+        let dir_w = if initial_dir.is_empty() {
+            None
+        } else {
+            Some(wide(initial_dir))
+        };
+        let mut info: OpenFileNameW = std::mem::zeroed();
+        info.lStructSize = std::mem::size_of::<OpenFileNameW>() as u32;
+        info.hwndOwner = GetForegroundWindow();
+        info.lpstrFilter = filter_text.as_ptr();
+        info.nFilterIndex = 1;
+        info.lpstrFile = buffer.as_mut_ptr();
+        info.nMaxFile = buffer.len() as u32;
+        info.lpstrTitle = title_w.as_ptr();
+        info.lpstrDefExt = ext_w.as_ref().map(|value| value.as_ptr()).unwrap_or(ptr::null());
+        info.lpstrInitialDir = dir_w.as_ref().map(|value| value.as_ptr()).unwrap_or(ptr::null());
+        info.Flags = OFN_EXPLORER
+            | OFN_OVERWRITEPROMPT
+            | OFN_PATHMUSTEXIST
+            | OFN_NOCHANGEDIR
+            | OFN_HIDEREADONLY
+            | OFN_DONTADDTORECENT;
+        if GetSaveFileNameW(&mut info) != 0 {
+            let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+            let text = OsString::from_wide(&buffer[..len])
+                .to_string_lossy()
+                .to_string();
+            return Ok(text);
+        }
+        let error = CommDlgExtendedError();
+        if error != 0 {
+            return Err(format!("the file dialog failed (code {error})"));
+        }
+        Ok(String::new())
+    }
+
+    pub fn pick_save(
+        title: &str,
+        filters: &[(&str, &str)],
+        default_ext: &str,
+        initial_name: &str,
+        initial_dir: &str,
+    ) -> Result<String, String> {
+        let _guard = SAVE_LOCK.lock().unwrap();
+        unsafe {
+            let init = CoInitializeEx(ptr::null_mut(), 2);
+            let initialised = init >= 0;
+            let result = run_dialog(title, filters, default_ext, initial_name, initial_dir);
+            if initialised {
+                CoUninitialize();
+            }
+            result
+        }
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn pick_save(
+    title: &str,
+    filters: &[(&str, &str)],
+    default_ext: &str,
+    initial_name: &str,
+    initial_dir: &str,
+) -> Result<String, String> {
+    save_dialog::pick_save(title, filters, default_ext, initial_name, initial_dir)
+}
+
+#[cfg(not(windows))]
+fn pick_save(
+    _title: &str,
+    _filters: &[(&str, &str)],
+    _default_ext: &str,
+    _initial_name: &str,
+    _initial_dir: &str,
+) -> Result<String, String> {
+    Ok(String::new())
+}
+
+// ---------------------------------------------------------------- export
+
+fn percent_encode(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+fn export_versions(version_ids: &[String]) -> HashMap<String, Value> {
+    let ids: BTreeSet<String> = version_ids
+        .iter()
+        .filter(|item| !item.is_empty())
+        .cloned()
+        .collect();
+    let ids: Vec<String> = ids.into_iter().collect();
+    let mut found = HashMap::new();
+    for chunk in ids.chunks(100) {
+        let listed: Vec<String> = chunk
+            .iter()
+            .map(|id| serde_json::to_string(id).unwrap_or_else(|_| format!("\"{id}\"")))
+            .collect();
+        let payload = format!("[{}]", listed.join(", "));
+        let url = format!(
+            "{}/versions?ids={}",
+            config::MODRINTH_API,
+            percent_encode(&payload)
+        );
+        match net::http_get_json(&url, 30) {
+            Ok(Value::Array(items)) => {
+                for item in items {
+                    let version_id = util::str_of(item.get("id"));
+                    if !version_id.is_empty() {
+                        found.insert(version_id, item);
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(error) => {
+                logging::warn(
+                    "profiles",
+                    &format!("Export: Modrinth lookup failed: {error}"),
+                );
+            }
+        }
+    }
+    found
+}
+
+fn modrinth_primary_file(version: &Value) -> Option<Value> {
+    let text = misc::modrinth_primary_file(&version.to_string());
+    if text == "None" {
+        return None;
+    }
+    serde_json::from_str(&text).ok()
+}
+
+fn collect_extra_files(game: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if !game.is_dir() {
+        return out;
+    }
+    fn walk(game: &Path, dir: &Path, top_level: bool, out: &mut Vec<PathBuf>) {
+        const SKIP: [&str; 7] = [
+            "mods",
+            "saves",
+            "screenshots",
+            "logs",
+            "crash-reports",
+            "debug",
+            ".mixin.out",
+        ];
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        let mut files: Vec<(PathBuf, String)> = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.to_lowercase().starts_with(".nexi") {
+                continue;
+            }
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.is_file() {
+                files.push((path, name));
+            }
+        }
+        dirs.sort_by_key(|path| file_name_of(path).to_lowercase());
+        files.sort_by_key(|(_, name)| name.to_lowercase());
+        for (path, _) in files {
+            out.push(path);
+        }
+        for child in dirs {
+            let name = file_name_of(&child).to_lowercase();
+            // A skipped top-level folder is never entered.
+            if top_level && SKIP.contains(&name.as_str()) {
+                continue;
+            }
+            walk(game, &child, false, out);
+        }
+    }
+    walk(game, game, true, &mut out);
+    out
+}
+
+fn relative_posix(base: &Path, path: &Path) -> String {
+    let relative = path.strip_prefix(base).unwrap_or(path);
+    relative
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(part) => Some(part.to_string_lossy().to_string()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+pub fn export_profile(app: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let (root, name, summary) = {
+        let core = app.core.lock().unwrap();
+        let Some(index) = core.active_instance_index() else {
+            return Ok(json!({"ok": false, "error": "Select a profile first."}));
+        };
+        let instance = core.instances[index].clone();
+        let root = PathBuf::from(util::str_of(instance.get("_root")));
+        let raw_name = util::str_of(instance.get("name"));
+        let name = if raw_name.is_empty() {
+            file_name_of(&root)
+        } else {
+            raw_name
+        };
+        let summary = super::profiles::summarize(&core, &instance);
+        (root, name, summary)
+    };
+    let mut path = arg_str(args, 0);
+    if path.is_empty() {
+        let default_name = format!("{}.mrpack", safe_filename(&name));
+        let home = config::home_dir();
+        let downloads = home.join("Downloads");
+        let initial = if downloads.is_dir() { downloads } else { home };
+        let picked = match pick_save(
+            "Export profile",
+            &[
+                ("Modrinth modpack", "*.mrpack"),
+                ("Zip archive", "*.zip"),
+                ("All files", "*.*"),
+            ],
+            "mrpack",
+            &default_name,
+            &initial.to_string_lossy(),
+        ) {
+            Ok(value) => value,
+            Err(error) => {
+                return Ok(json!({
+                    "ok": false,
+                    "error": format!("Could not open the save dialog: {error}")
+                }));
+            }
+        };
+        if picked.is_empty() {
+            return Ok(json!({"ok": false, "cancelled": true}));
+        }
+        path = picked;
+    }
+    let mut target = PathBuf::from(&path);
+    let suffix = util::suffix_lower(&target);
+    if suffix != ".mrpack" && suffix != ".zip" {
+        target = target.with_extension("mrpack");
+    }
+
+    let game = game_dir(&root);
+    let folder = mods_dir(&root);
+    let mut tracked: HashMap<String, Value> = HashMap::new();
+    if let Some(Value::Object(state_map)) = util::read_json(&root.join("installed_mods.json")) {
+        for (_project_id, entry) in state_map {
+            if entry.is_object() && util::truthy(entry.get("filename")) {
+                let filename = safe_filename(&util::str_of(entry.get("filename")));
+                tracked.insert(filename, entry);
+            }
+        }
+    }
+
+    let mut jars: Vec<PathBuf> = Vec::new();
+    if folder.is_dir() {
+        if let Ok(entries) = std::fs::read_dir(&folder) {
+            let mut found: Vec<PathBuf> = entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    if !path.is_file() {
+                        return false;
+                    }
+                    let lower = file_name_of(path).to_lowercase();
+                    lower.ends_with(".jar") || lower.ends_with(".jar.disabled")
+                })
+                .collect();
+            found.sort_by_key(|path| file_name_of(path).to_lowercase());
+            jars = found;
+        }
+    }
+
+    let mut entries: Vec<(PathBuf, Value)> = Vec::new();
+    let mut bundled_mods: Vec<PathBuf> = Vec::new();
+    let mut version_ids: Vec<String> = Vec::new();
+    for jar in jars {
+        let jar_name = file_name_of(&jar);
+        if jar_name.to_lowercase().ends_with(".jar.disabled") {
+            bundled_mods.push(jar);
+            continue;
+        }
+        let Some(entry) = tracked.get(&jar_name) else {
+            continue;
+        };
+        let source = {
+            let raw = util::str_of(entry.get("source"));
+            if raw.is_empty() { "modrinth".to_string() } else { raw }
+        };
+        if source != "modrinth" {
+            continue;
+        }
+        let version_id = util::str_of(entry.get("version_id"));
+        if !version_id.is_empty() {
+            version_ids.push(version_id);
+        }
+        entries.push((jar, entry.clone()));
+    }
+    let versions = export_versions(&version_ids);
+
+    let mut files: Vec<Value> = Vec::new();
+    for (jar, entry) in &entries {
+        let jar_name = file_name_of(jar);
+        let version_id = util::str_of(entry.get("version_id"));
+        let version = versions.get(&version_id);
+        let mut remote: Option<Value> = None;
+        if let Some(version) = version {
+            let remote_files = version
+                .get("files")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            remote = remote_files
+                .into_iter()
+                .find(|item| util::str_of(item.get("filename")) == jar_name)
+                .or_else(|| modrinth_primary_file(version));
+        }
+        let url = remote
+            .as_ref()
+            .map(|item| util::str_of(item.get("url")))
+            .unwrap_or_default();
+        if url.is_empty() {
+            bundled_mods.push(jar.clone());
+            continue;
+        }
+        let (sha1, sha512) = match hash_file_sha1_sha512(jar) {
+            Ok(hashes) => hashes,
+            Err(error) => {
+                logging::warn(
+                    "profiles",
+                    &format!("Export: cannot hash {jar_name}: {error}"),
+                );
+                bundled_mods.push(jar.clone());
+                continue;
+            }
+        };
+        let size = std::fs::metadata(jar).map(|meta| meta.len()).unwrap_or(0);
+        files.push(json!({
+            "path": format!("mods/{jar_name}"),
+            "hashes": {"sha1": sha1, "sha512": sha512},
+            "env": {"client": "required", "server": "required"},
+            "downloads": [url],
+            "fileSize": size,
+        }));
+    }
+
+    let base = util::str_of(summary.get("base"));
+    let loader = {
+        let raw = util::str_of(summary.get("loader"));
+        if raw.is_empty() { "any".to_string() } else { raw }
+    };
+    let loader_version = util::str_of(summary.get("loader_version"));
+    let loader_label = util::str_of(summary.get("loader_label"));
+    let summary_text: String = format!(
+        "Minecraft {} · {}",
+        if base.is_empty() { "?" } else { &base },
+        if loader_label.is_empty() { "vanilla" } else { &loader_label }
+    )
+    .chars()
+    .take(256)
+    .collect();
+    let title: String = name.chars().take(64).collect();
+    let mut index = json!({
+        "formatVersion": 1,
+        "game": "minecraft",
+        "versionId": "1.0.0",
+        "name": title,
+        "summary": summary_text,
+        "files": files,
+    });
+    let mut dependencies = Map::new();
+    if !base.is_empty() {
+        dependencies.insert("minecraft".into(), json!(base));
+    }
+    if ["fabric", "quilt", "forge", "neoforge"].contains(&loader.as_str())
+        && !loader_version.is_empty()
+    {
+        let key = if loader == "fabric" || loader == "quilt" {
+            format!("{loader}-loader")
+        } else {
+            loader.clone()
+        };
+        dependencies.insert(key, json!(loader_version));
+    }
+    if !dependencies.is_empty() {
+        index["dependencies"] = Value::Object(dependencies);
+    }
+
+    let target_name = file_name_of(&target);
+    let partial_name = format!("{target_name}.part");
+    let partial = target.with_file_name(partial_name);
+    if let Some(parent) = target.parent() {
+        if let Err(error) = std::fs::create_dir_all(parent) {
+            return Ok(json!({
+                "ok": false,
+                "error": format!("Could not write the modpack: {error}")
+            }));
+        }
+    }
+    let mut copied: usize = 0;
+    let write_result = (|| -> Result<(), String> {
+        let file = std::fs::File::create(&partial).map_err(|error| error.to_string())?;
+        let mut archive = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        let index_text = serde_json::to_string_pretty(&index).map_err(|error| error.to_string())?;
+        archive
+            .start_file("modrinth.index.json", options)
+            .map_err(|error| error.to_string())?;
+        archive
+            .write_all(index_text.as_bytes())
+            .map_err(|error| error.to_string())?;
+        for jar in &bundled_mods {
+            let jar_name = file_name_of(jar);
+            archive
+                .start_file(format!("overrides/mods/{jar_name}"), options)
+                .map_err(|error| error.to_string())?;
+            let mut source = std::fs::File::open(jar).map_err(|error| error.to_string())?;
+            std::io::copy(&mut source, &mut archive).map_err(|error| error.to_string())?;
+            copied += 1;
+        }
+        for extra in collect_extra_files(&game) {
+            let relative = relative_posix(&game, &extra);
+            archive
+                .start_file(format!("overrides/{relative}"), options)
+                .map_err(|error| error.to_string())?;
+            let mut source = std::fs::File::open(&extra).map_err(|error| error.to_string())?;
+            std::io::copy(&mut source, &mut archive).map_err(|error| error.to_string())?;
+            copied += 1;
+        }
+        archive.finish().map_err(|error| error.to_string())?;
+        if target.exists() {
+            std::fs::remove_file(&target).map_err(|error| error.to_string())?;
+        }
+        if let Err(error) = std::fs::rename(&partial, &target) {
+            // On some filesystems the rename fails across handles; fall back to
+            // a plain copy before removing the partial file.
+            if std::fs::copy(&partial, &target).is_err() {
+                return Err(error.to_string());
+            }
+            let _ = std::fs::remove_file(&partial);
+        }
+        Ok(())
+    })();
+    if let Err(error) = write_result {
+        let _ = std::fs::remove_file(&partial);
+        return Ok(json!({
+            "ok": false,
+            "error": format!("Could not write the modpack: {error}")
+        }));
+    }
+    let slug = util::str_of(summary.get("slug"));
+    logging::info(
+        "profiles",
+        &format!(
+            "Profile exported: slug=\"{slug}\" path=\"{}\" downloads={} bundled={copied}",
+            target.to_string_lossy(),
+            files.len()
+        ),
+    );
+    let _ = app;
+    Ok(json!({
+        "ok": true,
+        "message": format!(
+            "Exported \"{name}\": {} downloads and {copied} bundled files.",
+            files.len()
+        ),
+        "path": target.to_string_lossy(),
+    }))
+}
+
+// --------------------------------------------------------------- dispatch
+
+pub fn dispatch(
+    state: &Arc<AppState>,
+    method: &str,
+    args: &[Value],
+) -> Option<Result<Value, String>> {
+    match method {
+        "instance_optimize" => Some(instance_optimize(state)),
+        "delete" => Some(delete(state, args)),
+        "resolve_pack_icons" => Some(resolve_pack_icons(state, args)),
+        "screenshot_copy" => Some(screenshot_copy(state, args)),
+        "resolve_mod_icons" => Some(resolve_mod_icons(state)),
+        "set_profile_icon" => Some(set_profile_icon(state)),
+        "clear_profile_icon" => Some(clear_profile_icon(state)),
+        "set_profile_banner" => Some(set_profile_banner(state)),
+        "clear_profile_banner" => Some(clear_profile_banner(state)),
+        "pick_image" => Some(pick_image(args)),
+        "export_profile" => Some(export_profile(state, args)),
+        _ => None,
+    }
+}

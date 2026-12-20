@@ -7,6 +7,26 @@ inside the game (controls, sound, packs, …) is left exactly as it is.
 """
 
 from pathlib import Path
+try:  # Rust ports live in nexi_native.pyd; the Python code below is the fallback.
+    import json as _json
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
+
 
 # Launcher-facing value -> options.txt key. Values are in the units the UI
 # shows (degrees, percent, chunks, …), not raw options.txt numbers.
@@ -37,6 +57,10 @@ LIMITS = {
 
 def normalize_defaults(values) -> dict:
     """Known keys only, integers clamped to the UI ranges."""
+    result = _native_call("extras_game_options_normalize",
+                          _json.dumps(values if isinstance(values, dict) else {}))
+    if result is not None:
+        return _json.loads(result)
     data = dict(DEFAULTS)
     if isinstance(values, dict):
         data["apply_on_launch"] = values.get("apply_on_launch") is not False
@@ -53,6 +77,10 @@ def normalize_defaults(values) -> dict:
 
 def options_for(values) -> dict:
     """options.txt entries that represent the launcher defaults."""
+    result = _native_call("extras_game_options_for",
+                          _json.dumps(values if isinstance(values, dict) else {}))
+    if result is not None:
+        return _json.loads(result)
     data = normalize_defaults(values)
     options = {
         "guiScale": str(data["gui_scale"]),
@@ -81,6 +109,9 @@ def read_game_options(game_dir) -> dict:
                              errors="replace").splitlines()
     except OSError:
         return {}
+    result = _native_call("extras_game_options_read_text", "\n".join(raw))
+    if result is not None:
+        return _json.loads(result)
     stored = {}
     for line in raw:
         if ":" not in line:
@@ -119,6 +150,15 @@ def write_game_options(game_dir, values) -> dict:
                              errors="replace").splitlines()
     except OSError:
         raw = []
+    result = _native_call("extras_game_options_merge_text", "\n".join(raw),
+                          _json.dumps(data))
+    if result is not None:
+        text, updates_json = result
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_name(path.name + ".tmp")
+        part.write_text(text, encoding="utf-8")
+        part.replace(path)
+        return _json.loads(updates_json)
 
     keys = {line.split(":", 1)[0] for line in raw if ":" in line}
     # Versions before 1.16 call the frame cap fpsLimit instead of maxFps.

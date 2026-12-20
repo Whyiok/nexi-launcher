@@ -16,6 +16,33 @@ import urllib.request
 from .config import USER_AGENT
 from .logging_setup import log
 from .net import network_event, open_url
+try:  # Rust ports live in nexi_native.pyd; the Python code below is the fallback.
+    from . import nexi_native as _native
+except ImportError:  # pragma: no cover - extension not built
+    _native = None
+
+
+def _native_call(name, *args):
+    """Call a Rust helper, returning None when it is unavailable or fails."""
+    if _native is None:
+        return None
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
+
+
+
+    func = getattr(_native, name, None)
+    if func is None:
+        return None
+    try:
+        return func(*args)
+    except Exception:  # noqa: BLE001 - fall back to the Python implementation
+        return None
 
 MCLOGS_API = "https://api.mclo.gs/1/log"
 # mclo.gs accepts logs up to 10 MB; keep a little headroom for the form body.
@@ -23,6 +50,9 @@ MAX_UPLOAD_BYTES = 9_500_000
 
 
 def _trim_to_limit(text: str) -> str:
+    result = _native_call("misc_mclogs_trim_to_limit", str(text))
+    if result is not None:
+        return result
     raw = text.encode("utf-8", "replace")
     if len(raw) <= MAX_UPLOAD_BYTES:
         return text
