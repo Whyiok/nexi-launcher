@@ -1,13 +1,14 @@
 """NEXI Launcher setup and uninstaller.
 
-The file is built into a single self-contained ``NEXILauncher-Setup.exe`` that
-carries the folder build of the launcher inside it (see
+The file is built into a single self-contained ``NexiLauncher-Setup.exe`` that
+carries the Tauri build of the launcher inside it (see
 ``build_installer.ps1``). It installs the launcher per user, so no
 administrator rights are needed:
 
     %LOCALAPPDATA%\\Programs\\NEXI Launcher\\
-        NEXILauncher.exe
-        _internal\\          (the runtime files beside the exe)
+        nexi-launcher.exe
+        backend\\             (nexi-backend.exe, plugin_host.py, python\\)
+        webui\\ nexi\\ builtin_plugins\\ assets\\
         Uninstall.exe        a copy of this setup exe
 
 A Start Menu shortcut is always created, a desktop shortcut is optional, and an
@@ -49,10 +50,10 @@ LEGACY_APP_NAME = "Nexi Launcher"
 # wordmark is uppercase, and the setup keeps the shortcut in the same case.
 SHORTCUT_NAME = "NEXI Launcher"
 VERSION = "1.2.0-beta"
-EXE_NAME = "NEXILauncher.exe"
-# Older setups installed these names; they are removed on upgrade so a folder
-# does not end up with two launchers in it.
-LEGACY_EXE_NAMES = ("NexiLauncher.exe", "Nexi-Portable.exe")
+EXE_NAME = "nexi-launcher.exe"
+# Older setups installed the Python/PyInstaller builds; they are removed on
+# upgrade so a folder does not end up with two launchers in it.
+LEGACY_EXE_NAMES = ("NEXILauncher.exe", "NexiLauncher.exe", "NEXI-Portable.exe")
 UNINSTALLER_NAME = "Uninstall.exe"
 UNINSTALL_KEY = (r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
                  r"\NexiLauncher")
@@ -117,10 +118,11 @@ def _project_root() -> Path:
 
 
 def _payload_dir() -> Path:
-    """Folder build of the launcher bundled with this setup."""
+    """Tauri folder build of the launcher bundled with this setup."""
     for candidate in (_bundle_dir() / "app",
-                      _project_root() / "_dist" / "NEXILauncher"):
-        if (candidate / EXE_NAME).is_file():
+                      _project_root() / "_dist" / "tauri" / "NexiLauncher"):
+        if ((candidate / EXE_NAME).is_file()
+                and (candidate / "backend" / "nexi-backend.exe").is_file()):
             return candidate
     raise InstallerError("The launcher files are missing from the setup "
                          "bundle.")
@@ -465,10 +467,17 @@ def create_shortcut(link: Path, target: Path) -> None:
 
 # ------------------------------------------------------------------- processes
 
+def _installed_executables(target: Path) -> tuple[Path, ...]:
+    """Executables that keep an installation running (current and legacy)."""
+    target = Path(target)
+    paths = [target / EXE_NAME, target / "backend" / "nexi-backend.exe"]
+    paths.extend(target / name for name in LEGACY_EXE_NAMES)
+    return tuple(paths)
+
+
 def launcher_running(target: Path) -> bool:
     """True when the installed launcher (any build) is running."""
-    for name in (EXE_NAME, *LEGACY_EXE_NAMES):
-        exe = Path(target) / name
+    for exe in _installed_executables(target):
         if not exe.is_file():
             continue
         try:
@@ -482,7 +491,8 @@ def launcher_running(target: Path) -> bool:
 
 
 def kill_launcher() -> None:
-    for name in (EXE_NAME, *LEGACY_EXE_NAMES):
+    names = (EXE_NAME, "nexi-backend.exe", *LEGACY_EXE_NAMES)
+    for name in names:
         subprocess.run(["taskkill", "/IM", name, "/F"],
                        creationflags=CREATE_NO_WINDOW, capture_output=True)
 
@@ -555,6 +565,13 @@ def install(target: Path, desktop: bool, launch: bool,
             legacy.unlink()
         except OSError as exc:
             log(f"could not remove the old launcher copy: {exc}")
+    # The old Python/PyInstaller folder build kept its runtime in _internal.
+    legacy_runtime = target / "_internal"
+    if legacy_runtime.is_dir():
+        shutil.rmtree(legacy_runtime, ignore_errors=True)
+
+    _progress(progress, 45)
+    shutil.copy2(_uninstaller_source(), target / UNINSTALLER_NAME)
 
     try:
         desktop_link = desktop_shortcut()
