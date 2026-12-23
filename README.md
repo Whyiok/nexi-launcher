@@ -71,6 +71,14 @@ Microsoft Edge WebView2 Runtime (в Windows 11 он уже есть).
   контекста, подтверждение опасных действий (с опцией «Всегда разрешать») и
   восстановление незавершённого хода после перезапуска. Ключ API и модель
   задаются в настройках плагина.
+- **Плагины**: расширения ставятся и управляются в «Настройки → Плагины» —
+  установка из папки или архива, включение/выключение, перезагрузка, открытие
+  панели и удаление. Плагин состоит из манифеста `plugin.json`, Python-части
+  (`setup(api)` с действиями, событиями, доступом к состоянию лаунчера и своей
+  папке данных) и необязательной JS-панели; можно добавлять собственные типы
+  аккаунтов и способы запуска игры. Встроенные плагины — Discord Rich Presence,
+  Axi AI и Prism — поставляются с лаунчером, включаются и выключаются, но не
+  удаляются. Документация и примеры: [`docs/plugins.md`](docs/plugins.md).
 - **Серверы**: список любимых серверов с проверкой онлайна, числом игроков и
   MOTD прямо в списке.
 - **Ресурспаки, шейдеры, датапаки и модпаки**: паки работают и на ванильных
@@ -230,6 +238,7 @@ git:
 - `accounts.json` — список аккаунтов и их refresh-токены Microsoft;
 - `logs\launcher.log` — ротируемый диагностический лог;
 - `skins\` — PNG-скины, выбранные на экране скинов;
+- `plugin-data\<id>\` — данные плагинов (настройки, история, ключи);
 - `instances\` — каждый профиль (свои моды, миры, конфиги и игровая папка).
 
 Старые версии хранили настройки, логи, скины и профили в другом месте (рядом с
@@ -336,6 +345,14 @@ and the Microsoft Edge WebView2 Runtime are required (Windows 11 includes it).
   plan, long-term memory, context compression, confirmation for destructive
   actions (with an "Always allow" option) and restoring an unfinished turn after
   a restart. The API key and model are set in the plugin settings.
+- **Plugins**: extensions are installed and managed in Settings → Plugins —
+  install from a folder or archive, enable/disable, reload, open the panel and
+  remove. A plugin consists of a `plugin.json` manifest, a Python part
+  (`setup(api)` with actions, events, access to launcher state and its own data
+  folder) and an optional JS panel; plugins can also add custom account types
+  and launch auth providers. Built-in plugins — Discord Rich Presence, Axi AI
+  and Prism — ship with the launcher, can be toggled but not deleted. Docs and
+  examples: [`docs/plugins.md`](docs/plugins.md).
 - **Servers**: a favourites list with online checks, player counts and the
   server MOTD shown right in the list.
 - **Resource packs, shaders, datapacks and modpacks**: packs work on vanilla
@@ -495,6 +512,7 @@ are excluded from git:
 - `accounts.json` — the account list and its Microsoft refresh tokens;
 - `logs\launcher.log` — rotating diagnostic log;
 - `skins\` — PNG skins picked in the Skins screen;
+- `plugin-data\<id>\` — plugin data (settings, history, keys);
 - `instances\` — every profile (its own mods, worlds, configs and game dir).
 
 Older versions wrote the settings, logs, skins and profiles somewhere else
