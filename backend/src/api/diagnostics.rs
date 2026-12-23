@@ -236,6 +236,33 @@ pub fn set_proxy(app: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
     Ok(json!({"ok": true, "proxy": proxy_url, "state": state_value}))
 }
 
+pub fn set_modrinth_mirror(app: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let enabled = args
+        .first()
+        .map(|value| match value {
+            Value::Bool(flag) => *flag,
+            other => crate::util::truthy(Some(other)),
+        })
+        .unwrap_or(false);
+    {
+        let mut core = app.core.lock().unwrap();
+        core.modrinth_mirror = enabled;
+        core.save();
+    }
+    net::set_modrinth_mirror(enabled);
+    net::reset_host_state();
+    logging::info(
+        "net",
+        if enabled {
+            "Modrinth: MCIM mirror enabled"
+        } else {
+            "Modrinth: official API"
+        },
+    );
+    let state_value = profiles::state(app);
+    Ok(json!({"ok": true, "modrinth_mirror": enabled, "state": state_value}))
+}
+
 pub fn set_dns(app: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
     let mut text = crate::util::str_of(arg(args, 0)).trim().to_string();
     if ["auto", "system", "off", "none"].contains(&text.to_lowercase().as_str()) {

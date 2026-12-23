@@ -49,6 +49,216 @@ function contentNoticeTitle(kind, action) {
   return pair[action] || pair.installed;
 }
 
+/* ------------------------------------------------ download queue monitor */
+
+/* Every content download — a single card click, the Install button, a batch or
+   an update from any screen — registers a task here. The dialog reuses the
+   optimisation progress window styling and stays visible while anything is
+   still queued or running. */
+const downloadMonitor = {
+  tasks: [], seq: 0, hideTimer: 0, bound: false, visible: false,
+};
+
+function downloadTaskTerminal(task) {
+  return task.state === "done" || task.state === "failed";
+}
+
+function downloadKindIcon(kind) {
+  if (kind === "resourcepack") return "i-layers";
+  if (kind === "shader") return "i-spark";
+  if (kind === "datapack") return "i-file";
+  if (kind === "modpack") return "i-archive";
+  return "i-mods";
+}
+
+function downloadModalHide(force = false) {
+  const tasks = downloadMonitor.tasks;
+  if (!force && tasks.some((task) => !downloadTaskTerminal(task))) return;
+  if (downloadMonitor.hideTimer) {
+    window.clearTimeout(downloadMonitor.hideTimer);
+    downloadMonitor.hideTimer = 0;
+  }
+  downloadMonitor.tasks = [];
+  downloadMonitor.visible = false;
+  const modal = $("#download-modal");
+  if (modal) modal.classList.add("hidden");
+}
+
+function bindDownloadModal() {
+  if (downloadMonitor.bound) return;
+  const modal = $("#download-modal");
+  if (!modal) return;
+  downloadMonitor.bound = true;
+  const done = $("#btn-download-done");
+  if (done) done.addEventListener("click", () => downloadModalHide());
+  const close = $("#btn-download-close");
+  if (close) close.addEventListener("click", () => downloadModalHide());
+  modal.addEventListener("click", (event) => {
+    if (event.target.hasAttribute("data-download-close")) downloadModalHide();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !modal.classList.contains("hidden")) {
+      downloadModalHide();
+    }
+  });
+}
+
+function downloadTaskAdd(context, hit, action = "install") {
+  bindDownloadModal();
+  const tasks = downloadMonitor.tasks;
+  if (tasks.length && tasks.every(downloadTaskTerminal)) {
+    tasks.length = 0;
+    downloadMonitor.visible = false;
+  }
+  if (downloadMonitor.hideTimer) {
+    window.clearTimeout(downloadMonitor.hideTimer);
+    downloadMonitor.hideTimer = 0;
+  }
+  const id = ++downloadMonitor.seq;
+  const title = String(
+    (hit && (hit.title || hit.slug || hit.project_id)) || "Content");
+  tasks.push({
+    id,
+    title,
+    action,
+    kind: (context && context.kind) || "mod",
+    state: "queued",
+    detail: "",
+  });
+  renderDownloadMonitor();
+  return id;
+}
+
+function downloadTaskUpdate(id, state, detail = "") {
+  const task = downloadMonitor.tasks.find((item) => item.id === id);
+  if (!task) return;
+  task.state = state;
+  if (detail) task.detail = detail;
+  renderDownloadMonitor();
+}
+
+function downloadTaskFinish(id, result, detail = "") {
+  const ok = !!(result && result.ok);
+  const error = result && (result.error || result.message);
+  downloadTaskUpdate(id, ok ? "done" : "failed",
+    detail || (ok ? "" : String(error || "Failed")));
+}
+
+function downloadTaskMeta(task) {
+  if (task.state === "queued") return "Queued";
+  if (task.state === "active") {
+    return task.action === "update" ? "Updating…" : "Downloading…";
+  }
+  if (task.state === "done") {
+    return task.detail || (task.action === "update" ? "Updated" : "Installed");
+  }
+  return task.detail || "Failed";
+}
+
+function renderDownloadMonitor() {
+  const modal = $("#download-modal");
+  if (!modal) return;
+  const tasks = downloadMonitor.tasks;
+  if (!tasks.length) {
+    downloadMonitor.visible = false;
+    modal.classList.add("hidden");
+    return;
+  }
+  // A lone download stays unobtrusive in the status bar; the window is only
+  // for a real queue or several parallel downloads. Once shown, it stays up
+  // until the whole queue settles.
+  if (!downloadMonitor.visible) {
+    const live = tasks.some((task) => !downloadTaskTerminal(task));
+    if (tasks.length < 2 || !live) {
+      modal.classList.add("hidden");
+      if (!live) {
+        tasks.length = 0;
+        if (downloadMonitor.hideTimer) {
+          window.clearTimeout(downloadMonitor.hideTimer);
+          downloadMonitor.hideTimer = 0;
+        }
+      }
+      return;
+    }
+    downloadMonitor.visible = true;
+  }
+  modal.classList.remove("hidden");
+  const card = $("#download-card");
+  const badge = $("#download-badge-icon");
+  const title = $("#download-title");
+  const text = $("#download-text");
+  const caption = $("#download-progress-caption");
+  const count = $("#download-progress-count");
+  const track = $("#download-progress-track");
+  const fill = $("#download-progress-fill");
+  const list = $("#download-step-list");
+  const total = tasks.length;
+  const finished = tasks.filter(downloadTaskTerminal).length;
+  const failed = tasks.filter((task) => task.state === "failed").length;
+  const active = tasks.filter((task) => task.state === "active");
+  const queued = tasks.filter((task) => task.state === "queued").length;
+  const allDone = finished === total;
+  const ok = allDone && failed === 0;
+  const pct = allDone ? 100 : Math.max(8, Math.min(96,
+    Math.round(((finished + active.length * 0.35) / total) * 100)));
+  if (card) {
+    card.classList.toggle("running", !allDone);
+    card.classList.toggle("done", ok);
+    card.classList.toggle("failed", allDone && !ok);
+  }
+  if (badge) {
+    badge.setAttribute("href",
+      allDone ? (ok ? "#i-check" : "#i-x") : "#i-archive");
+  }
+  if (title) {
+    title.textContent = allDone
+      ? (ok ? "Downloads complete" : "Downloads finished with issues")
+      : "Downloading content";
+  }
+  if (text) {
+    if (allDone) {
+      text.textContent = ok
+        ? `${total} ${total === 1 ? "item" : "items"} installed.`
+        : `${finished - failed} installed, ${failed} failed.`;
+    } else if (active.length) {
+      text.textContent = active.length === 1
+        ? "Downloading…"
+        : `Downloading ${active.length} items`
+          + (queued ? ` — ${queued} queued` : "") + "…";
+    } else {
+      text.textContent = queued
+        ? `${queued} ${queued === 1 ? "item" : "items"} queued…`
+        : "Preparing downloads…";
+    }
+  }
+  if (caption) {
+    caption.textContent = allDone
+      ? (ok ? "Completed" : "Completed with issues") : "Downloading";
+  }
+  if (count) count.textContent = `${finished} / ${total}`;
+  if (fill) fill.style.width = `${pct}%`;
+  if (track) track.setAttribute("aria-valuenow", String(pct));
+  // The window stays anonymous: only aggregate progress, never the mod list.
+  if (list) {
+    list.replaceChildren();
+    list.classList.add("hidden");
+  }
+  if (allDone) {
+    if (downloadMonitor.hideTimer) {
+      window.clearTimeout(downloadMonitor.hideTimer);
+      downloadMonitor.hideTimer = 0;
+    }
+    if (ok) {
+      downloadMonitor.hideTimer = window.setTimeout(() => {
+        downloadMonitor.hideTimer = 0;
+        if (downloadMonitor.tasks.every(downloadTaskTerminal)) {
+          downloadModalHide(true);
+        }
+      }, 1800);
+    }
+  }
+}
+
 function captureInstallContext() {
   const instance = S.instance;
   const instanceSlug = instance ? String(instance.slug || "") : "";
@@ -67,8 +277,27 @@ function captureInstallContext() {
   };
 }
 
-function setInstallBusy(context, busy) {
-  const key = context.operationKey;
+/* Installs are tracked per item, not per whole browser context, so a download
+   of one mod never disables the Install button of another mod. */
+function installItemKey(context, hit) {
+  const id = hit && hit.project_id ? String(hit.project_id) : "";
+  return `${context.operationKey}|${id}`;
+}
+
+function itemIsInstalling(context, hit) {
+  return mods.installing.has(installItemKey(context, hit));
+}
+
+function contextIsInstalling(context) {
+  const prefix = `${context.operationKey}|`;
+  for (const key of mods.installing.keys()) {
+    if (key.startsWith(prefix)) return true;
+  }
+  return false;
+}
+
+function setInstallBusy(context, busy, hit) {
+  const key = installItemKey(context, hit);
   const count = mods.installing.get(key) || 0;
   if (busy) mods.installing.set(key, count + 1);
   else if (count <= 1) mods.installing.delete(key);
@@ -539,7 +768,13 @@ function syncBatch() {
   // installs the item whose details are open.
   button.textContent = count > 0
     ? `Install selected (${count})` : meta.install;
-  button.disabled = !!mods.busy || mods.installing.has(context.operationKey);
+  const hit = mods.hits[mods.selected];
+  const busy = count > 0
+    ? contextIsInstalling(context)
+    : (mods.kind === "modpack"
+      ? contextIsInstalling(context)
+      : Boolean(hit && itemIsInstalling(context, hit)));
+  button.disabled = !!mods.busy || busy;
 }
 
 /* ------------------------------------------------ actions on content cards */
@@ -672,7 +907,9 @@ function paintRowActions(row, hit) {
   const holder = row.querySelector(".mod-row-actions");
   if (!holder) return;
   const context = captureInstallContext();
-  const busy = mods.busy || mods.installing.has(context.operationKey);
+  const busy = mods.busy || (mods.kind === "modpack"
+    ? contextIsInstalling(context)
+    : itemIsInstalling(context, hit));
   const status = rowStatusFor(hit);
   const update = mods.rowUpdates
     ? mods.rowUpdates.get(String(hit.project_id)) : null;
@@ -729,7 +966,12 @@ async function afterRowAction(hit, context) {
 
 async function installRowHit(hit) {
   const context = captureInstallContext();
-  if (mods.busy || mods.installing.has(context.operationKey)) return;
+  if (mods.busy) return;
+  if (context.kind === "modpack") {
+    if (contextIsInstalling(context)) return;
+  } else if (itemIsInstalling(context, hit)) {
+    return;
+  }
   if (context.kind === "modpack") {
     const index = mods.hits.indexOf(hit);
     if (index >= 0) {
@@ -748,7 +990,9 @@ async function installRowHit(hit) {
       + "to use mods.", true);
     return;
   }
-  setInstallBusy(context, true);
+  setInstallBusy(context, true, hit);
+  const taskId = downloadTaskAdd(context, hit, "install");
+  downloadTaskUpdate(taskId, "active");
   if (installContextIsCurrent(context)) {
     screenStatus("mods", `Preparing ${hit.title}…`);
     updateRowActions();
@@ -756,14 +1000,15 @@ async function installRowHit(hit) {
   let result;
   try {
     result = await installContent(context, hit);
+  } catch (error) {
+    result = { ok: false, error: error && error.message
+      ? error.message : String(error) };
   } finally {
-    setInstallBusy(context, false);
+    setInstallBusy(context, false, hit);
     if (installContextIsCurrent(context)) updateRowActions();
   }
+  downloadTaskFinish(taskId, result);
   if (result.ok) {
-    showNotice(hit.title, {
-      title: contentNoticeTitle(context.kind, "installed"),
-    });
     if (!installContextIsCurrent(context)) return;
     screenStatus("mods", result.message || "Done.");
     await afterRowAction(hit, context);
@@ -778,8 +1023,10 @@ async function installRowHit(hit) {
 async function updateRowHit(hit, status) {
   const context = captureInstallContext();
   if (!context.instanceSlug || mods.busy
-      || mods.installing.has(context.operationKey)) return;
-  setInstallBusy(context, true);
+      || itemIsInstalling(context, hit)) return;
+  setInstallBusy(context, true, hit);
+  const taskId = downloadTaskAdd(context, hit, "update");
+  downloadTaskUpdate(taskId, "active");
   if (installContextIsCurrent(context)) {
     screenStatus("mods", `Updating ${hit.title}…`);
     updateRowActions();
@@ -789,14 +1036,16 @@ async function updateRowHit(hit, status) {
     result = await call("content_update", context.kind, hit.project_id,
       context.loader, hit.slug || "", context.game,
       hit.source || context.source, context.instanceSlug);
+  } catch (error) {
+    result = { ok: false, error: error && error.message
+      ? error.message : String(error) };
   } finally {
-    setInstallBusy(context, false);
+    setInstallBusy(context, false, hit);
     if (installContextIsCurrent(context)) updateRowActions();
   }
+  downloadTaskFinish(taskId, result,
+    result && result.ok && result.unchanged ? "Up to date" : "");
   if (result.ok) {
-    showNotice(hit.title, {
-      title: result.unchanged ? "Up to date" : "Mod updated",
-    });
     if (!installContextIsCurrent(context)) return;
     screenStatus("mods", result.message || "Done.");
     await afterRowAction(hit, context);
@@ -811,9 +1060,9 @@ async function updateRowHit(hit, status) {
 async function uninstallRowHit(hit, status) {
   const context = captureInstallContext();
   if (!context.instanceSlug || mods.busy
-      || mods.installing.has(context.operationKey)) return;
+      || itemIsInstalling(context, hit)) return;
   const filename = status ? status.filename : "";
-  setInstallBusy(context, true);
+  setInstallBusy(context, true, hit);
   if (installContextIsCurrent(context)) {
     screenStatus("mods", `Removing ${hit.title}…`);
     updateRowActions();
@@ -823,13 +1072,10 @@ async function uninstallRowHit(hit, status) {
     result = await call("content_uninstall", context.kind, hit.project_id,
       filename, context.instanceSlug);
   } finally {
-    setInstallBusy(context, false);
+    setInstallBusy(context, false, hit);
     if (installContextIsCurrent(context)) updateRowActions();
   }
   if (result.ok) {
-    showNotice(hit.title, {
-      title: contentNoticeTitle(context.kind, "removed"),
-    });
     if (!installContextIsCurrent(context)) return;
     screenStatus("mods", result.message || "Done.");
     await afterRowAction(hit, context);
@@ -1471,7 +1717,9 @@ function syncFullPageActions() {
     return;
   }
   const context = captureInstallContext();
-  const busy = mods.busy || mods.installing.has(context.operationKey);
+  const busy = mods.busy || (mods.kind === "modpack"
+    ? contextIsInstalling(context)
+    : itemIsInstalling(context, hit));
   const status = rowStatusFor(hit);
   const update = mods.rowUpdates
     ? mods.rowUpdates.get(String(hit.project_id)) : null;
@@ -1841,10 +2089,15 @@ async function refreshModStatus() {
 
 function syncMods() {
   const context = captureInstallContext();
-  const busy = mods.busy || mods.statusLoading
-    || mods.installing.has(context.operationKey);
-  const hasHit = mods.selected >= 0 && !!mods.hits[mods.selected];
+  const selectedHit = mods.selected >= 0 ? mods.hits[mods.selected] : null;
+  const hasHit = !!selectedHit;
   const batch = mods.kind !== "modpack" && mods.checked.size > 0;
+  const busy = mods.busy || mods.statusLoading;
+  const selectedBusy = hasHit && (mods.kind === "modpack"
+    ? contextIsInstalling(context)
+    : itemIsInstalling(context, selectedHit));
+  const installBusy = busy || (batch
+    ? contextIsInstalling(context) : selectedBusy);
   const hasTarget = hasHit || batch;
   const installed = hasHit && !!mods.installed && mods.kind !== "modpack";
   const needsProfile = mods.kind !== "modpack";
@@ -1860,12 +2113,12 @@ function syncMods() {
   $("#mod-manage").classList.toggle("hidden",
     mods.kind === "modpack" || !installed);
   const install = $("#btn-mod-install");
-  install.disabled = busy;
+  install.disabled = installBusy;
   gateControl(install, mods.kind === "mod" && !modsAllowed()
     ? "This profile is vanilla — install Fabric, Forge or NeoForge to use mods."
     : (!hasTarget ? "Choose a mod first." : ""));
   const uninstall = $("#btn-mod-uninstall");
-  uninstall.disabled = busy;
+  uninstall.disabled = busy || selectedBusy;
   gateControl(uninstall, !installed ? "Choose an installed mod first." : "");
   const openPage = $("#btn-mod-open-page");
   if (openPage) openPage.classList.toggle("hidden", !hasHit);
@@ -1875,7 +2128,7 @@ function syncMods() {
 
 async function installMod() {
   const context = captureInstallContext();
-  if (mods.busy || mods.installing.has(context.operationKey)) return;
+  if (mods.busy) return;
   // Ticked boxes turn the same button into "Install all".
   if (context.kind !== "modpack" && mods.checked.size) {
     await installSelected();
@@ -1884,7 +2137,11 @@ async function installMod() {
   if (!context.instanceSlug && context.kind !== "modpack") return;
   const hit = mods.hits[mods.selected];
   if (!hit) return;
-  setInstallBusy(context, true);
+  if (context.kind === "modpack"
+    ? contextIsInstalling(context) : itemIsInstalling(context, hit)) return;
+  setInstallBusy(context, true, hit);
+  const taskId = downloadTaskAdd(context, hit, "install");
+  downloadTaskUpdate(taskId, "active");
   if (installContextIsCurrent(context)) {
     screenStatus("mods", context.kind === "modpack"
       ? `Preparing ${hit.title} — this can take a while…`
@@ -1894,20 +2151,22 @@ async function installMod() {
   let result;
   try {
     result = await installContent(context, hit);
+  } catch (error) {
+    result = { ok: false, error: error && error.message
+      ? error.message : String(error) };
   } finally {
-    setInstallBusy(context, false);
+    setInstallBusy(context, false, hit);
     if (installContextIsCurrent(context)) syncMods();
   }
+  downloadTaskFinish(taskId, result);
   if (context.kind === "modpack" && result.ok) {
     setStatus(result.message || "Modpack installed.");
-    showNotice(hit.title, { title: contentNoticeTitle("modpack", "installed") });
     await refreshState();
     if (installContextIsCurrent(context)) setScreen("profiles");
     return;
   }
   if (result.ok) {
     // The download finished even if the user already moved to another screen.
-    showNotice(hit.title, { title: contentNoticeTitle(context.kind, "installed") });
     if (!installContextIsCurrent(context)) return;
     screenStatus("mods", result.message || "Done.");
     await refreshModStatus();
@@ -1923,43 +2182,73 @@ async function installMod() {
 
 async function installSelected() {
   const context = captureInstallContext();
-  if (mods.busy || mods.installing.has(context.operationKey)
+  if (mods.busy
       || !context.instanceSlug || context.kind === "modpack") return;
   if (context.kind === "mod" && !modsAllowed()) return;
-  const hits = Array.from(mods.checkedHits.values());
+  // Already downloading items are skipped; everything else starts right away.
+  const hits = Array.from(mods.checkedHits.values())
+    .filter((hit) => !itemIsInstalling(context, hit));
   if (!hits.length) return;
-  setInstallBusy(context, true);
   if (installContextIsCurrent(context)) {
     syncMods();
     syncBatch();
   }
   const errors = [];
   let done = 0;
-  try {
-    for (let index = 0; index < hits.length; index += 1) {
-      const hit = hits[index];
-      if (installContextIsCurrent(context)) {
-        screenStatus("mods",
-          `Downloading ${hit.title} (${index + 1}/${hits.length})…`);
+  let finished = 0;
+  // Downloads run concurrently: a fixed pool of workers takes the next mod
+  // as soon as its own download finishes, instead of waiting for one by one.
+  const queue = hits.slice();
+  const workers = Math.min(4, queue.length);
+  // Register every selected item up front so queued ones are visible in the
+  // download window before a worker picks them up.
+  const taskIds = new Map();
+  for (const hit of hits) {
+    taskIds.set(hit, downloadTaskAdd(context, hit, "install"));
+  }
+  if (installContextIsCurrent(context)) {
+    screenStatus("mods",
+      `Downloading ${queue.length} ${queue.length === 1 ? "item" : "items"}…`);
+  }
+  const worker = async () => {
+    while (queue.length) {
+      const hit = queue.shift();
+      setInstallBusy(context, true, hit);
+      const taskId = taskIds.get(hit);
+      downloadTaskUpdate(taskId, "active");
+      let result;
+      try {
+        result = await installContent(context, hit);
+      } catch (error) {
+        result = { ok: false, error: error && error.message
+          ? error.message : String(error) };
+      } finally {
+        setInstallBusy(context, false, hit);
       }
-      const result = await installContent(context, hit);
-      if (result.ok) {
+      downloadTaskFinish(taskId, result);
+      finished += 1;
+      if (result && result.ok) {
         done += 1;
-        showNotice(hit.title, {
-          title: contentNoticeTitle(context.kind, "installed"),
-          duration: 3400,
-        });
         if (installContextIsCurrent(context)) {
           mods.checked.delete(hit.project_id);
           mods.checkedHits.delete(hit.project_id);
         }
       } else {
-        errors.push(`${hit.title}: ${result.error || result.message || "failed"}`);
+        const reason = result && (result.error || result.message);
+        errors.push(`${hit.title}: ${reason || "failed"}`);
       }
-      if (installContextIsCurrent(context)) updateHitRows();
+      if (installContextIsCurrent(context)) {
+        if (finished < hits.length) {
+          screenStatus("mods",
+            `Downloading… ${finished} of ${hits.length} done`);
+        }
+        updateHitRows();
+      }
     }
+  };
+  try {
+    await Promise.all(Array.from({ length: workers }, () => worker()));
   } finally {
-    setInstallBusy(context, false);
     if (installContextIsCurrent(context)) {
       syncMods();
       renderHits();
@@ -1979,12 +2268,11 @@ async function installSelected() {
 
 async function uninstallMod() {
   const context = captureInstallContext();
-  if (!context.instanceSlug || mods.busy
-      || mods.installing.has(context.operationKey)) return;
   const hit = mods.hits[mods.selected];
-  if (!hit) return;
+  if (!context.instanceSlug || mods.busy || !hit
+      || itemIsInstalling(context, hit)) return;
   const filename = mods.installed ? mods.installed.filename : "";
-  setInstallBusy(context, true);
+  setInstallBusy(context, true, hit);
   if (installContextIsCurrent(context)) {
     screenStatus("mods", `Removing ${hit.title}…`);
     syncMods();
@@ -1994,11 +2282,10 @@ async function uninstallMod() {
     result = await call("content_uninstall", context.kind, hit.project_id,
       filename, context.instanceSlug);
   } finally {
-    setInstallBusy(context, false);
+    setInstallBusy(context, false, hit);
     if (installContextIsCurrent(context)) syncMods();
   }
   if (result.ok) {
-    showNotice(hit.title, { title: contentNoticeTitle(context.kind, "removed") });
     if (!installContextIsCurrent(context)) return;
     screenStatus("mods", result.message || "Done.");
     await refreshModStatus();

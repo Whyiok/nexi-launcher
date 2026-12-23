@@ -49,6 +49,7 @@ const AXI_ERRORS = {
 /* Tool calls are shown as thin lines, never as raw JSON. The label is what the
    player sees; a missing entry falls back to the function name. */
 const AXI_TOOL_LABELS = {
+  reasoning: "Reasoning",
   launcher_state: "Read the launcher state",
   list_profiles: "List builds",
   list_versions: "List Minecraft versions",
@@ -108,6 +109,17 @@ const AXI_TOOL_LABELS = {
   remove_account: "Remove the account",
   set_plugin_enabled: "Switch the plugin",
   set_network: "Change network settings",
+  update_plan: "Update the plan",
+  remember: "Remember",
+  forget_memory: "Forget memory",
+  list_memory: "Read memory",
+  steer: "Steering message",
+  list_skills: "List skills",
+  read_skill: "Read a skill",
+  list_launcher_files: "List launcher files",
+  read_launcher_file: "Read a launcher file",
+  search_launcher_code: "Search launcher code",
+  read_plugin_source: "Read a plugin source",
 };
 
 const AXI_CONFIRM_TEXT = {
@@ -561,59 +573,11 @@ const AXI_STYLE = `
 }
 .axi-tool-empty { margin-top: 3px; color: var(--faint); font-size: 11px; }
 
-/* The model's own reasoning, when the provider sends it: one quiet line that
-   opens into the thoughts behind the answer. */
-.axi-reason { margin: 0 0 6px; }
-.axi-reason-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 1px 0;
-  border: 0;
-  background: none;
-  color: var(--dim);
-  font: inherit;
-  font-size: 11.5px;
-  line-height: 1.5;
-  text-align: left;
-  cursor: pointer;
-}
-.axi-reason-head:hover { color: var(--fg); }
-.axi-reason-dot {
-  width: 6px;
-  height: 6px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--accent);
-  animation: axi-pulse 1.1s ease-in-out infinite;
-}
-.axi-reason.done .axi-reason-dot {
-  animation: none;
-  background: var(--faint);
-}
-.axi-reason-title { flex: none; color: var(--fg); }
-.axi-reason-tail {
-  overflow: hidden;
-  flex: 1;
-  min-width: 0;
-  color: var(--faint);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.axi-reason-chev {
-  width: 13px;
-  height: 13px;
-  flex: none;
-  opacity: .6;
-  transition: transform .15s var(--ease);
-}
-.axi-reason.open .axi-reason-chev { transform: rotate(180deg); }
-.axi-reason-body {
-  display: none;
+/* A reasoning step sits in the same list as tool calls: one more quiet row
+   that opens into the thoughts the model spent on that particular step. */
+.axi-tool-thought {
   max-height: 320px;
-  margin: 4px 0 2px;
-  padding: 2px 0 2px 10px;
+  padding: 2px 0 2px 9px;
   overflow: auto;
   border-left: 1px solid var(--line-soft);
   color: var(--dim);
@@ -622,7 +586,10 @@ const AXI_STYLE = `
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.axi-reason.open .axi-reason-body { display: block; }
+.axi-tool-head:disabled,
+.axi-tool-head.no-details { cursor: default; }
+.axi-tool-head:disabled:hover,
+.axi-tool-head.no-details:hover { color: var(--dim); }
 
 .axi-thread { padding-bottom: 6px; }
 .axi-msg {
@@ -1084,6 +1051,193 @@ const AXI_STYLE = `
   margin-top: 4px;
 }
 
+/* Agent additions: the message thread sits in a wrapper so the jump-to-latest
+   button can float over it; below it the dock shows the plan, queue, memory
+   and the context meter above the composer. */
+.axi-msgs-wrap {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+.axi-scroll-btn {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--fg);
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .22);
+}
+.axi-scroll-btn .icon {
+  width: 15px;
+  height: 15px;
+  transform: rotate(90deg);
+}
+.axi-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 12px;
+}
+.axi-plan, .axi-queue, .axi-memory {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 9px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.axi-plan-head, .axi-queue-head, .axi-memory-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 1px;
+  color: var(--dim);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.axi-plan-head .axi-icon-btn, .axi-memory-head .axi-icon-btn,
+.axi-queue-item .axi-icon-btn {
+  width: 22px;
+  height: 22px;
+}
+.axi-plan-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--dim);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.axi-plan-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--line-strong);
+}
+.axi-plan-row[data-status="active"] { color: var(--fg); }
+.axi-plan-row[data-status="active"] .axi-plan-dot {
+  background: var(--accent);
+  animation: axi-pulse 1.1s ease-in-out infinite;
+}
+.axi-plan-row[data-status="done"] { color: var(--faint); text-decoration: line-through; }
+.axi-plan-row[data-status="done"] .axi-plan-dot { background: #4caf7a; }
+.axi-queue-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--fg);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.axi-queue-text {
+  overflow: hidden;
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.axi-memory-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  color: var(--dim);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.axi-memory-item span {
+  overflow-wrap: anywhere;
+  flex: 1;
+  min-width: 0;
+}
+.axi-ctxbar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 2px 2px;
+  color: var(--faint);
+  font-size: 10.5px;
+}
+.axi-ctx-text { white-space: nowrap; }
+.axi-ctx-stats { margin-left: auto; white-space: nowrap; }
+.axi-ctx-track {
+  position: relative;
+  height: 4px;
+  flex: 1;
+  min-width: 24px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--surface-3);
+}
+.axi-ctx-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  border-radius: 2px;
+  background: var(--line-strong);
+  transition: width .25s var(--ease), background .25s var(--ease);
+}
+.axi-ctx-fill.warn { background: #d9a53a; }
+.axi-ctxbar.high .axi-ctx-fill { background: var(--danger); }
+.axi-ctx-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--dim);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.axi-ctx-btn:hover:not(:disabled) { color: var(--fg); border-color: var(--line-strong); }
+.axi-ctx-btn:disabled { cursor: default; opacity: .45; }
+.axi-ctx-btn .icon { width: 11px; height: 11px; }
+.axi-send.axi-ghost-btn {
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--fg);
+}
+.axi-send.axi-ghost-btn:hover:not(:disabled) { background: var(--surface-3); }
+.axi-send.axi-stop-btn {
+  border: 1px solid rgba(var(--danger-rgb), .4);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.axi-send.axi-stop-btn:hover:not(:disabled) { background: var(--danger-soft); }
+.axi-unfinished {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0 0 10px 27px;
+  padding: 9px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.axi-unfinished-title { color: var(--fg); font-weight: 600; }
+.axi-unfinished-text { color: var(--dim); overflow-wrap: anywhere; }
+.axi-unfinished-actions { display: flex; gap: 7px; justify-content: flex-end; }
+
 @keyframes axi-pop {
   from { opacity: 0; transform: translateY(5px) scale(.97); }
   to { opacity: 1; transform: translateY(0) scale(1); }
@@ -1135,10 +1289,19 @@ const axi = {
   open: false,
   view: "chat",
   busy: false,
+  stopping: false,
+  stick: true,
   pending: "",
   stream: null,
   turn: "",
   confirm: null,
+  queue: [],
+  plan: [],
+  context: null,
+  unfinished: null,
+  stats: null,
+  trusted: [],
+  showMemory: false,
   logsPanel: null,
   activity: "",
   note: "",
@@ -1339,6 +1502,43 @@ function buildChat(host) {
   const thread = el("div", "axi-thread");
   msgs.append(welcome, thread);
 
+  const scrollBtn = el("button", "axi-scroll-btn hidden");
+  scrollBtn.type = "button";
+  scrollBtn.title = tr("Jump to the latest message");
+  scrollBtn.setAttribute("aria-label", tr("Jump to the latest message"));
+  scrollBtn.appendChild(icon("i-arrow-right"));
+  scrollBtn.addEventListener("click", () => scrollToBottom(true));
+  const msgsWrap = el("div", "axi-msgs-wrap");
+  msgsWrap.append(msgs, scrollBtn);
+
+  const dock = el("div", "axi-dock hidden");
+  const planBox = el("div", "axi-plan hidden");
+  const queueBox = el("div", "axi-queue hidden");
+  const memoryBox = el("div", "axi-memory hidden");
+  const ctxBar = el("div", "axi-ctxbar hidden");
+  const ctxText = el("span", "axi-ctx-text");
+  const ctxTrack = el("span", "axi-ctx-track");
+  const ctxFill = el("span", "axi-ctx-fill");
+  ctxTrack.appendChild(ctxFill);
+  const statsEl = el("span", "axi-ctx-stats");
+  const memoryBtn = el("button", "axi-ctx-btn hidden");
+  memoryBtn.type = "button";
+  memoryBtn.title = tr("Long-term memory");
+  memoryBtn.appendChild(icon("i-spark"));
+  memoryBtn.appendChild(el("span", null, tr("Memory")));
+  memoryBtn.addEventListener("click", () => {
+    axi.showMemory = !axi.showMemory;
+    renderDock();
+  });
+  const compressBtn = el("button", "axi-ctx-btn");
+  compressBtn.type = "button";
+  compressBtn.title = tr("Compress older messages into a summary");
+  compressBtn.appendChild(icon("i-archive"));
+  compressBtn.appendChild(el("span", null, tr("Compress")));
+  compressBtn.addEventListener("click", () => void compressContext());
+  ctxBar.append(ctxText, ctxTrack, memoryBtn, compressBtn, statsEl);
+  dock.append(planBox, queueBox, memoryBox, ctxBar);
+
   const composer = el("div", "axi-composer");
   const wrap = el("div", "axi-input-wrap");
   const input = el("textarea", "axi-input");
@@ -1347,13 +1547,25 @@ function buildChat(host) {
   input.setAttribute("aria-label", tr("Message Axi…"));
   const inputHint = el("span", "axi-input-hint", "Message Axi…");
   wrap.append(input, inputHint);
+  const steerBtn = el("button", "axi-send axi-ghost-btn axi-steer-btn hidden");
+  steerBtn.type = "button";
+  steerBtn.title = tr("Steer the running turn with this message");
+  steerBtn.setAttribute("aria-label", tr("Steer"));
+  steerBtn.appendChild(icon("i-spark"));
+  steerBtn.addEventListener("click", () => void steerMessage());
+  const stopBtn = el("button", "axi-send axi-stop-btn hidden");
+  stopBtn.type = "button";
+  stopBtn.title = tr("Stop");
+  stopBtn.setAttribute("aria-label", tr("Stop"));
+  stopBtn.appendChild(icon("i-stop"));
+  stopBtn.addEventListener("click", () => void stopTurn());
   const send = el("button", "axi-send");
   send.type = "button";
   send.title = "Send";
   send.setAttribute("aria-label", "Send");
   send.appendChild(icon("i-arrow-right"));
-  composer.append(wrap, send);
-  chatView.append(msgs, composer);
+  composer.append(wrap, steerBtn, stopBtn, send);
+  chatView.append(msgsWrap, dock, composer);
 
   const settingsView = el("div", "axi-view-settings hidden");
   const settingsSlot = el("div", "axi-settings");
@@ -1412,6 +1624,22 @@ function buildChat(host) {
   axi.historyList = historyList;
   axi.newChatBtn = newChatBtn;
   axi.msgs = msgs;
+  axi.msgsWrap = msgsWrap;
+  axi.scrollBtn = scrollBtn;
+  axi.dock = dock;
+  axi.planBox = planBox;
+  axi.queueBox = queueBox;
+  axi.memoryBox = memoryBox;
+  axi.ctxBar = ctxBar;
+  axi.ctxText = ctxText;
+  axi.ctxFill = ctxFill;
+  axi.statsEl = statsEl;
+  axi.memoryBtn = memoryBtn;
+  axi.ctxBtn = compressBtn;
+  msgs.addEventListener("scroll", () => {
+    axi.stick = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 36;
+    syncScrollButton();
+  }, { passive: true });
   axi.thread = thread;
   axi.welcome = welcome;
   axi.input = input;
@@ -1500,8 +1728,7 @@ function setActivity(text) {
     /* Once the turn starts listing tool steps the block is the status at the
        message itself, so the extra line would only repeat it. */
     const hasTools = !!(stream.tools && stream.tools.entries.length);
-    const hasReason = !!(stream.reason && stream.reason.text);
-    const showInline = busy && !stream.text && !hasTools && !hasReason;
+    const showInline = busy && !stream.text && !hasTools;
     stream.status.classList.toggle("hidden", !showInline);
   }
 }
@@ -1510,9 +1737,20 @@ function updateComposer() {
   if (!axi.input || !axi.send) return;
   const has = !!axi.input.value.trim();
   const waiting = !!axi.confirm;
-  axi.send.disabled = axi.busy || waiting || !!axi.reloadTimer || !has;
+  const blocked = waiting || !!axi.reloadTimer;
+  axi.send.disabled = blocked || !has;
+  axi.send.title = axi.busy ? tr("Queue message") : "Send";
+  if (axi.steerBtn) {
+    axi.steerBtn.classList.toggle("hidden", !axi.busy);
+    axi.steerBtn.disabled = blocked || !has || axi.stopping;
+  }
+  if (axi.stopBtn) {
+    axi.stopBtn.classList.toggle("hidden", !axi.busy);
+    axi.stopBtn.disabled = axi.stopping || blocked;
+  }
   setText(axi.inputHint,
     waiting ? tr("Confirm or cancel the action above.") : tr("Message Axi…"));
+  if (axi.busy && !waiting) setText(axi.inputHint, tr("Queue a message for Axi..."));
   axi.inputHint.classList.toggle("hidden", !waiting && !!axi.input.value);
   axi.input.style.height = "auto";
   if (axi.input.value) {
@@ -1523,9 +1761,318 @@ function updateComposer() {
   }
 }
 
-function scrollToBottom() {
+function scrollToBottom(force) {
   if (!axi.msgs) return;
+  if (!force && !axi.stick) return;
   axi.msgs.scrollTop = axi.msgs.scrollHeight;
+  axi.stick = true;
+  syncScrollButton();
+}
+
+function syncScrollButton() {
+  const button = axi.scrollBtn;
+  if (!button || !axi.msgs) return;
+  button.classList.toggle("hidden", !!axi.stick);
+}
+
+/* ------------------------------------------------------------ agent dock */
+
+function formatTokens(value) {
+  const count = Number(value) || 0;
+  if (count >= 1000) return (count / 1000).toFixed(count >= 10000 ? 0 : 1) + "k";
+  return String(count);
+}
+
+function applyAgentState(result) {
+  if (!result || typeof result !== "object") return;
+  if (Array.isArray(result.queue)) axi.queue = result.queue;
+  if (Array.isArray(result.plan)) axi.plan = result.plan;
+  if (result.context && typeof result.context === "object") {
+    axi.context = result.context;
+    if (Array.isArray(result.context.plan)) axi.plan = result.context.plan;
+    if (Array.isArray(result.context.queue)) axi.queue = result.context.queue;
+  }
+  if (result.stats && typeof result.stats === "object") axi.stats = result.stats;
+  if (Array.isArray(result.trusted_tools)) axi.trusted = result.trusted_tools;
+  if (Object.prototype.hasOwnProperty.call(result, "unfinished")) {
+    axi.unfinished = result.unfinished && result.unfinished.text
+      ? result.unfinished : null;
+  }
+  renderDock();
+}
+
+function renderDock() {
+  if (!axi.dock) return;
+  renderPlan();
+  renderQueue();
+  renderMemory();
+  renderContext();
+  const any = !!axi.plan.length || !!axi.queue.length
+    || !!(axi.context && axi.context.memory && axi.context.memory.length)
+    || !!axi.context || !!axi.stats;
+  axi.dock.classList.toggle("hidden", !any);
+}
+
+function renderPlan() {
+  const box = axi.planBox;
+  if (!box) return;
+  box.replaceChildren();
+  const steps = Array.isArray(axi.plan) ? axi.plan : [];
+  box.classList.toggle("hidden", !steps.length);
+  if (!steps.length) return;
+  const head = el("div", "axi-plan-head");
+  head.appendChild(el("span", null, tr("Plan")));
+  head.appendChild(el("span", "spacer"));
+  if (!axi.busy) {
+    const clear = iconButton("i-x", tr("Clear plan"));
+    clear.addEventListener("click", () => void setPlan([]));
+    head.appendChild(clear);
+  }
+  box.appendChild(head);
+  steps.forEach((step) => {
+    const row = el("div", "axi-plan-row");
+    row.dataset.status = step.status || "pending";
+    row.appendChild(el("span", "axi-plan-dot"));
+    row.appendChild(el("span", "axi-plan-text", String(step.text || "")));
+    box.appendChild(row);
+  });
+}
+
+function renderQueue() {
+  const box = axi.queueBox;
+  if (!box) return;
+  box.replaceChildren();
+  const items = Array.isArray(axi.queue) ? axi.queue : [];
+  box.classList.toggle("hidden", !items.length);
+  if (!items.length) return;
+  const head = el("div", "axi-queue-head");
+  head.appendChild(el("span", null, tr("Queued") + ": " + items.length));
+  head.appendChild(el("span", "spacer"));
+  if (!axi.busy) {
+    const clear = iconButton("i-x", tr("Clear queue"));
+    clear.addEventListener("click", () => void clearQueue());
+    head.appendChild(clear);
+  }
+  box.appendChild(head);
+  items.forEach((item) => {
+    const row = el("div", "axi-queue-item");
+    const text = el("span", "axi-queue-text", String(item.text || ""));
+    text.title = String(item.text || "");
+    text.setAttribute("data-i18n-skip", "");
+    row.appendChild(text);
+    if (axi.busy) {
+      const steer = iconButton("i-play", tr("Send now as a steering message"));
+      steer.addEventListener("click", () => void steerQueued(item));
+      row.appendChild(steer);
+    } else {
+      const sendNow = iconButton("i-arrow-right", tr("Send now"));
+      sendNow.addEventListener("click", () => void sendQueuedNow(item));
+      row.appendChild(sendNow);
+    }
+    const remove = iconButton("i-x", tr("Remove from queue"));
+    remove.addEventListener("click", () => void removeQueued(item.id));
+    row.appendChild(remove);
+    box.appendChild(row);
+  });
+}
+
+function renderMemory() {
+  const box = axi.memoryBox;
+  if (!box) return;
+  box.replaceChildren();
+  const items = (axi.context && Array.isArray(axi.context.memory))
+    ? axi.context.memory : [];
+  const show = axi.showMemory && items.length > 0;
+  box.classList.toggle("hidden", !show);
+  if (!show) return;
+  const head = el("div", "axi-memory-head");
+  head.appendChild(el("span", null, tr("Memory") + ": " + items.length));
+  head.appendChild(el("span", "spacer"));
+  const clear = iconButton("i-x", tr("Forget everything"));
+  clear.addEventListener("click", () => void forgetMemory("*"));
+  head.appendChild(clear);
+  box.appendChild(head);
+  items.forEach((item) => {
+    const row = el("div", "axi-memory-item");
+    const text = el("span", null, String(item));
+    text.setAttribute("data-i18n-skip", "");
+    row.appendChild(text);
+    const remove = iconButton("i-x", tr("Forget this"));
+    remove.addEventListener("click", () => void forgetMemory(String(item)));
+    row.appendChild(remove);
+    box.appendChild(row);
+  });
+}
+
+function renderContext() {
+  const bar = axi.ctxBar;
+  if (!bar) return;
+  const ctx = axi.context;
+  if (!ctx && !axi.stats) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+  const percent = ctx ? Math.max(0, Math.min(100, Number(ctx.percent) || 0)) : 0;
+  const tokens = ctx ? Number(ctx.tokens_estimate) || 0 : 0;
+  let text = tr("Context") + ": " + percent + "%";
+  if (tokens) text += " · ~" + formatTokens(tokens) + " " + tr("tokens");
+  if (ctx && ctx.summarized_messages) {
+    text += " · " + tr("Compressed") + ": " + ctx.summarized_messages;
+  }
+  setText(axi.ctxText, text);
+  if (axi.ctxFill) {
+    axi.ctxFill.style.width = percent + "%";
+    axi.ctxFill.classList.toggle("warn", percent >= 75 && percent < 92);
+  }
+  bar.classList.toggle("high", percent >= 92);
+  if (axi.memoryBtn) {
+    const count = ctx && Array.isArray(ctx.memory) ? ctx.memory.length : 0;
+    axi.memoryBtn.classList.toggle("hidden", !count);
+    setText(axi.memoryBtn.lastChild, tr("Memory") + " (" + count + ")");
+  }
+  if (axi.statsEl) {
+    const stats = axi.stats;
+    let statsText = "";
+    if (axi.busy && stats) {
+      const parts = [];
+      if (stats.steps) parts.push(tr("Steps") + ": " + stats.steps);
+      if (stats.tokens) parts.push(formatTokens(stats.tokens) + " " + tr("tokens"));
+      if (stats.steer) parts.push(tr("Steering") + ": " + stats.steer);
+      statsText = parts.join(" · ");
+    }
+    setText(axi.statsEl, statsText);
+  }
+}
+
+async function setPlan(steps) {
+  const result = await run("plan", { steps: steps || [] });
+  if (result && result.ok) {
+    if (Array.isArray(result.plan)) axi.plan = result.plan;
+    renderDock();
+  }
+}
+
+async function queueAdd(text) {
+  const result = await run("queue", { op: "add", text });
+  if (result && result.ok && Array.isArray(result.queue)) {
+    axi.queue = result.queue;
+    renderDock();
+    return true;
+  }
+  if (result && result.code === "queue_full") {
+    axi.note = "The queue is full (20 messages).";
+    renderThread();
+  }
+  return false;
+}
+
+async function removeQueued(id) {
+  const result = await run("queue", { op: "remove", id });
+  if (result && result.ok && Array.isArray(result.queue)) {
+    axi.queue = result.queue;
+    renderDock();
+  }
+}
+
+async function clearQueue() {
+  const result = await run("queue", { op: "clear" });
+  if (result && result.ok && Array.isArray(result.queue)) {
+    axi.queue = result.queue;
+    renderDock();
+  }
+}
+
+async function steerQueued(item) {
+  if (!item || !axi.busy) return;
+  const result = await run("steer", { text: String(item.text || "") });
+  if (result && result.ok) {
+    await removeQueued(item.id);
+    axi.note = "Steering: " + String(item.text || "").slice(0, 70);
+    renderThread();
+    return;
+  }
+  if (result && result.code === "no_turn") void maybeDrainQueue();
+}
+
+async function sendQueuedNow(item) {
+  if (!item || axi.busy) return;
+  await removeQueued(item.id);
+  if (!axi.busy) void startTurn(String(item.text || ""));
+}
+
+async function forgetMemory(query) {
+  const result = await run("memory", { op: "forget", query });
+  if (result && result.ok && result.context) {
+    axi.context = result.context;
+    const memory = result.context.memory || [];
+    if (!memory.length) axi.showMemory = false;
+    renderDock();
+  }
+}
+
+async function compressContext() {
+  if (axi.busy || !axi.ctxBtn) return;
+  axi.ctxBtn.disabled = true;
+  setActivity(tr("Compressing:"));
+  const result = await run("compress");
+  if (axi.ctxBtn) axi.ctxBtn.disabled = false;
+  setActivity("");
+  if (result && result.ok) {
+    if (result.context) axi.context = result.context;
+    axi.note = result.compressed
+      ? "Context compressed: " + result.compressed + " messages summarized."
+      : "Nothing to compress yet.";
+    renderDock();
+    renderThread();
+    return;
+  }
+  if (result && (result.code || result.error)) {
+    axi.error = result.code || "unknown";
+    axi.errorDetail = result.detail || result.error || "";
+    renderThread();
+  }
+}
+
+async function stopTurn() {
+  if (!axi.busy || axi.stopping) return;
+  axi.stopping = true;
+  setActivity(tr("Stopping:"));
+  updateComposer();
+  const result = await run("stop");
+  if (!result || !result.ok || !result.stopping) {
+    axi.stopping = false;
+    updateComposer();
+  }
+}
+
+async function steerMessage() {
+  if (!axi.busy || !axi.input) return;
+  const text = axi.input.value.trim();
+  if (!text) return;
+  const result = await run("steer", { text });
+  if (result && result.ok) {
+    axi.input.value = "";
+    updateComposer();
+    axi.note = "Steering: " + text.slice(0, 70);
+    renderThread();
+    return;
+  }
+  if (result && result.code === "no_turn") {
+    axi.input.value = "";
+    updateComposer();
+    await queueAdd(text);
+  }
+}
+
+async function maybeDrainQueue() {
+  if (axi.busy || axi.confirm || axi.reloadTimer || axi.stopping) return;
+  const queue = Array.isArray(axi.queue) ? axi.queue : [];
+  if (!queue.length) return;
+  const next = queue[0];
+  await removeQueued(next.id);
+  if (axi.busy || axi.confirm || axi.reloadTimer || axi.stopping) return;
+  void startTurn(String(next.text || ""));
 }
 
 function miniAvatar() {
@@ -1605,7 +2152,35 @@ function refreshToolsBlock(block) {
   setText(block.tail, tail);
 }
 
+function isReasonStep(step) {
+  return !!(step && (step.kind === "reasoning" || step.name === "reasoning"));
+}
+
+function toolHasDetails(entry) {
+  if (entry.kind === "reasoning") return !!String(entry.text || "").trim();
+  const args = entry.args && typeof entry.args === "object" ? entry.args : {};
+  return Object.keys(args).length > 0 || !!String(entry.text || "");
+}
+
+function syncToolHead(entry) {
+  const has = toolHasDetails(entry);
+  entry.hasDetails = has;
+  if (!has && entry.open) {
+    entry.open = false;
+    entry.item.classList.remove("open");
+  }
+  entry.head.disabled = !has;
+  entry.head.classList.toggle("no-details", !has);
+  entry.head.setAttribute("aria-expanded",
+    has && entry.open ? "true" : "false");
+  if (entry.chev) entry.chev.style.display = has ? "" : "none";
+}
+
 function renderToolDetail(entry) {
+  if (entry.kind === "reasoning") {
+    if (entry.thought) entry.thought.textContent = String(entry.text || "");
+    return;
+  }
   const box = entry.detail;
   box.replaceChildren();
   const args = entry.args && typeof entry.args === "object" ? entry.args : {};
@@ -1619,51 +2194,109 @@ function renderToolDetail(entry) {
     box.appendChild(el("div", "axi-tool-label", tr("Result")));
     box.appendChild(el("div", "axi-tool-result", resultText));
   }
-  if (!argsText && !resultText) {
-    box.appendChild(el("div", "axi-tool-empty",
-      entry.phase === "run" ? tr("Running…") : tr("No details")));
+}
+
+function updateToolEntry(entry) {
+  entry.item.setAttribute("data-state", entry.phase);
+  if (entry.kind === "reasoning") {
+    setText(entry.stateEl, "");
+    const line = (String(entry.text || "").trim().split("\n")
+      .find((part) => part.trim()) || "").trim();
+    const note = line.length > 90 ? line.slice(0, 90) + "…" : line;
+    setText(entry.note, note);
+    entry.note.title = "";
+  } else {
+    setText(entry.stateEl,
+      entry.phase === "run" ? tr("Running…")
+        : entry.phase === "error" ? tr("Failed")
+          : entry.phase === "wait" ? tr("Waiting") : tr("Done"));
+    let note = entry.text ? entry.text.split("\n")[0] : "";
+    if (note.length > 90) note = note.slice(0, 90) + "…";
+    setText(entry.note, note);
+    entry.note.title = entry.text;
+  }
+  renderToolDetail(entry);
+  syncToolHead(entry);
+  if (entry.kind === "reasoning" && entry.thought && entry.phase === "run"
+      && entry.open && entry.thoughtStick) {
+    entry.thought.scrollTop = entry.thought.scrollHeight;
   }
 }
 
 function applyToolStep(entry, step) {
-  entry.phase = toolPhase(step);
-  entry.args = step && step.args && typeof step.args === "object"
-    ? step.args : {};
-  entry.text = String((step && step.text) || "");
-  entry.item.setAttribute("data-state", entry.phase);
-  setText(entry.stateEl,
-    entry.phase === "run" ? tr("Running…")
-      : entry.phase === "error" ? tr("Failed")
-        : entry.phase === "wait" ? tr("Waiting") : tr("Done"));
-  let note = entry.text ? entry.text.split("\n")[0] : "";
-  if (note.length > 90) note = note.slice(0, 90) + "…";
-  setText(entry.note, note);
-  entry.note.title = entry.text;
-  renderToolDetail(entry);
+  if (entry.kind === "reasoning") {
+    entry.text = String((step && step.text) || "");
+    entry.phase = step && step.phase === "start" ? "run" : "ok";
+  } else {
+    entry.phase = toolPhase(step);
+    entry.args = step && step.args && typeof step.args === "object"
+      ? step.args : {};
+    entry.text = String((step && step.text) || "");
+  }
+  updateToolEntry(entry);
+}
+
+function scheduleEntryPaint(entry) {
+  if (!entry || entry.paintFrame) return;
+  entry.paintFrame = requestAnimationFrame(() => {
+    entry.paintFrame = 0;
+    updateToolEntry(entry);
+    scrollToBottom();
+  });
 }
 
 function addToolStep(block, step) {
+  const reason = isReasonStep(step);
   const item = el("div", "axi-tool");
+  if (reason) {
+    item.dataset.kind = "reason";
+    item.classList.add("axi-tool-reason");
+  }
   const head = el("button", "axi-tool-head");
   head.type = "button";
   head.setAttribute("aria-expanded", "false");
   const dot = el("span", "axi-tool-dot");
-  const name = el("span", "axi-tool-name", toolLabel(step && step.name));
+  const name = el("span", "axi-tool-name",
+    reason ? tr("Reasoning") : toolLabel(step && step.name));
   const note = el("span", "axi-tool-note");
   const state = el("span", "axi-tool-state");
   const chev = icon("i-chev");
   chev.classList.add("axi-tool-chev");
   head.append(dot, name, note, state, chev);
   const detail = el("div", "axi-tool-detail");
+  let thought = null;
+  if (reason) {
+    thought = el("div", "axi-tool-thought");
+    detail.appendChild(thought);
+  }
   item.append(head, detail);
   const entry = {
-    name: step && step.name, phase: "run", args: {}, text: "",
-    item, head, note, stateEl: state, detail, open: false,
+    kind: reason ? "reasoning" : "tool",
+    name: reason ? "reasoning" : (step && step.name),
+    phase: "run", args: {}, text: "",
+    item, head, note, stateEl: state, detail, chev, thought,
+    open: false, hasDetails: false, thoughtStick: true, paintFrame: 0,
   };
+  if (thought) {
+    thought.addEventListener("scroll", () => {
+      entry.thoughtStick = thought.scrollHeight - thought.scrollTop
+        - thought.clientHeight < 24;
+    }, { passive: true });
+  }
   head.addEventListener("click", () => {
+    if (!entry.hasDetails) return;
     entry.open = !entry.open;
     item.classList.toggle("open", entry.open);
     head.setAttribute("aria-expanded", entry.open ? "true" : "false");
+    if (entry.open && thought) {
+      if (entry.phase === "run") {
+        entry.thoughtStick = true;
+        thought.scrollTop = thought.scrollHeight;
+      } else {
+        thought.scrollTop = 0;
+        entry.thoughtStick = true;
+      }
+    }
   });
   block.list.appendChild(item);
   block.entries.push(entry);
@@ -1691,61 +2324,10 @@ function appendStepsRow(steps) {
 
 /* --------------------------------------------------------------- reasoning */
 
-/* Providers that expose their thoughts (DeepSeek, OpenRouter's `reasoning`, …)
-   send them next to the answer. They are shown as a separate collapsible line
-   above the tools and the answer, so the player can look at the model's work
-   without it mixing with the reply. */
-function createReasonBlock() {
-  const box = el("div", "axi-reason");
-  const head = el("button", "axi-reason-head");
-  head.type = "button";
-  head.setAttribute("aria-expanded", "false");
-  const dot = el("span", "axi-reason-dot");
-  const title = el("span", "axi-reason-title", tr("Reasoning"));
-  const tail = el("span", "axi-reason-tail");
-  const chev = icon("i-chev");
-  chev.classList.add("axi-reason-chev");
-  head.append(dot, title, tail, chev);
-  const body = el("div", "axi-reason-body");
-  body.setAttribute("data-i18n-skip", "");
-  box.append(head, body);
-  const block = {
-    box, head, body, tail, text: "", live: false, open: false, paintFrame: 0,
-  };
-  head.addEventListener("click", () => {
-    block.open = !block.open;
-    box.classList.toggle("open", block.open);
-    head.setAttribute("aria-expanded", block.open ? "true" : "false");
-  });
-  return block;
-}
-
-function reasonTail(text, live) {
-  const line = (String(text || "").trim().split("\n")
-    .find((part) => part.trim()) || "").trim();
-  if (!line) return live ? tr("Thinking…") : "";
-  return line.length > 80 ? line.slice(0, 80) + "…" : line;
-}
-
-function paintReason(block) {
-  if (!block) return;
-  block.paintFrame = 0;
-  block.body.textContent = block.text;
-  setText(block.tail, reasonTail(block.text, block.live));
-  block.box.classList.toggle("done", !block.live);
-}
-
-function scheduleReasonPaint(block) {
-  if (!block || block.paintFrame) return;
-  block.paintFrame = requestAnimationFrame(() => paintReason(block));
-}
-
-function reasoningBlock(text) {
-  const block = createReasonBlock();
-  block.text = String(text || "");
-  paintReason(block);
-  return block;
-}
+/* Reasoning arrives as steps in the same list as tool calls: each model step
+   gets its own row with the thoughts it produced, so separate steps never
+   glue together. Older chats kept one combined reasoning string; appendMessage
+   turns it into one reasoning row at the top of their tools list. */
 
 /* The next steps the model offered: one click sends that reply as it is. */
 function replyChips(choices) {
@@ -1772,11 +2354,15 @@ function appendMessage(role, text, pending, steps, choices, reasoning) {
   const body = el("div", "axi-text");
   body.setAttribute("data-i18n-skip", "");
   renderRich(body, text);
-  if (role === "assistant" && reasoning) {
-    bubble.appendChild(reasoningBlock(reasoning).box);
-  }
-  if (role === "assistant" && steps && steps.length) {
-    bubble.appendChild(toolsBlock(steps).box);
+  if (role === "assistant") {
+    const own = Array.isArray(steps) ? steps.slice() : [];
+    if (reasoning && !own.some(isReasonStep)) {
+      own.unshift({
+        kind: "reasoning", name: "reasoning", ok: true,
+        text: String(reasoning),
+      });
+    }
+    if (own.length) bubble.appendChild(toolsBlock(own).box);
   }
   bubble.appendChild(body);
   row.appendChild(bubble);
@@ -1829,8 +2415,6 @@ function beginStream(turn) {
     status,
     statusText,
     text: "",
-    thought: "",
-    reason: null,
     steps: new Map(),
     tools: null,
     paintFrame: 0,
@@ -1841,19 +2425,43 @@ function beginStream(turn) {
   setActivity(tr("Thinking…"));
 }
 
-/* The reasoning grows in its own block above the answer while the turn runs. */
-function streamThought(piece) {
+function ensureStreamTools(stream) {
+  if (!stream.tools) {
+    stream.tools = createToolsBlock();
+    stream.bubble.insertBefore(stream.tools.box, stream.body);
+  }
+  return stream.tools;
+}
+
+function finishLiveReasoning(block, keep) {
+  if (!block) return;
+  block.entries.forEach((entry) => {
+    if (entry.kind === "reasoning" && entry.phase === "run"
+        && entry !== keep) {
+      entry.phase = "ok";
+      entry.item.setAttribute("data-state", "ok");
+    }
+  });
+}
+
+/* Each reasoning step streams into its own row in the tools list. Pieces of
+   the same step append to the same row; a new step id starts a new row. */
+function streamThought(piece, id) {
   const stream = axi.stream;
   if (!stream || !piece) return;
-  stream.thought += String(piece);
-  if (!stream.reason) {
-    stream.reason = createReasonBlock();
-    stream.reason.live = true;
-    const anchor = stream.tools ? stream.tools.box : stream.body;
-    stream.bubble.insertBefore(stream.reason.box, anchor);
+  const tools = ensureStreamTools(stream);
+  const key = "reason:" + String(id || "current");
+  let entry = stream.steps.get(key);
+  if (!entry) {
+    finishLiveReasoning(tools, null);
+    entry = addToolStep(tools, {
+      kind: "reasoning", name: "reasoning", text: "", phase: "start",
+    });
+    stream.steps.set(key, entry);
   }
-  stream.reason.text = stream.thought;
-  scheduleReasonPaint(stream.reason);
+  entry.text += String(piece);
+  scheduleEntryPaint(entry);
+  scrollToBottom();
   setActivity(tr("Thinking…"));
 }
 
@@ -1884,7 +2492,10 @@ function streamDelta(piece) {
   const first = !stream.text;
   stream.text += String(piece);
   stream.row.classList.remove("hidden");
-  if (first) setActivity(tr("Writing…"));
+  if (first) {
+    finishLiveReasoning(stream.tools, null);
+    setActivity(tr("Writing…"));
+  }
   scheduleStreamPaint();
 }
 
@@ -1894,16 +2505,16 @@ function streamStep(data) {
   const stream = axi.stream;
   if (!stream) return;
   const name = String((data && data.name) || "");
+  const tools = ensureStreamTools(stream);
   if (!data || data.phase === "start") {
-    if (!stream.tools) {
-      stream.tools = createToolsBlock();
-      stream.bubble.insertBefore(stream.tools.box, stream.body);
-    }
+    finishLiveReasoning(tools, null);
     if (data && data.id && name) {
-      stream.steps.set(String(data.id), addToolStep(stream.tools, {
+      stream.steps.set(String(data.id), addToolStep(tools, {
         id: data.id, name, args: data.args, phase: "start",
       }));
     }
+    refreshToolsBlock(tools);
+    scrollToBottom();
     if (name) setActivity(toolLabel(name) + "…");
     return;
   }
@@ -1912,7 +2523,8 @@ function streamStep(data) {
   const entry = stream.steps.get(String(data.id));
   if (!entry) return;
   applyToolStep(entry, data);
-  refreshToolsBlock(stream.tools);
+  refreshToolsBlock(tools);
+  scrollToBottom();
 }
 
 function finishStream() {
@@ -1922,8 +2534,11 @@ function finishStream() {
   if (!stream) return;
   if (stream.paintFrame) cancelAnimationFrame(stream.paintFrame);
   stream.paintFrame = 0;
-  if (stream.reason && stream.reason.paintFrame) {
-    cancelAnimationFrame(stream.reason.paintFrame);
+  if (stream.tools) {
+    stream.tools.entries.forEach((entry) => {
+      if (entry.paintFrame) cancelAnimationFrame(entry.paintFrame);
+      entry.paintFrame = 0;
+    });
   }
   stream.row.remove();
 }
@@ -1942,7 +2557,30 @@ function onAxiEvent(event, data) {
   } else if (data.kind === "step") {
     streamStep(data);
   } else if (data.kind === "thought") {
-    streamThought(data.text);
+    streamThought(data.text, data.id);
+  } else if (data.kind === "status") {
+    const raw = String(data.text || "");
+    const key = raw.replace(/:$/, "");
+    setActivity(AXI_TOOL_LABELS[key] ? toolLabel(key) + ":" : tr(raw));
+  } else if (data.kind === "stats") {
+    axi.stats = {
+      steps: Number(data.steps) || 0,
+      tokens: Number(data.tokens) || 0,
+      elapsed: Number(data.elapsed) || 0,
+    };
+    renderContext();
+  } else if (data.kind === "plan") {
+    if (Array.isArray(data.steps)) {
+      axi.plan = data.steps;
+      renderDock();
+    }
+  } else if (data.kind === "steered") {
+    const texts = Array.isArray(data.texts) ? data.texts : [];
+    if (texts.length) {
+      axi.note = "Steering: "
+        + String(texts[texts.length - 1]).slice(0, 70);
+      renderThread();
+    }
   }
 }
 
@@ -1981,7 +2619,12 @@ function appendConfirm(confirm) {
   allow.type = "button";
   cancel.addEventListener("click", () => void resolveConfirm(false));
   allow.addEventListener("click", () => void resolveConfirm(true));
-  actions.append(cancel, allow);
+  const always = el("button", "btn ghost sm", tr("Always allow"));
+  always.type = "button";
+  always.title = tr("Do not ask again for this tool");
+  always.addEventListener("click",
+    () => void resolveConfirm(true, { trust: true }));
+  actions.append(cancel, always, allow);
   card.appendChild(actions);
   row.appendChild(card);
   axi.thread.appendChild(row);
@@ -2028,6 +2671,7 @@ function renderThread() {
   });
   if (axi.pending) appendMessage("user", axi.pending, true);
   appendStepsRow(steps);
+  if (axi.unfinished && !axi.busy && !axi.confirm) appendUnfinished();
   if (axi.confirm) appendConfirm(axi.confirm);
   if (axi.stream) {
     axi.thread.appendChild(axi.stream.row);
@@ -2036,9 +2680,34 @@ function renderThread() {
   appendError();
   axi.welcome.classList.toggle("hidden",
     !!(axi.messages.length || axi.pending || axi.busy || axi.confirm
-      || axi.stream));
-  scrollToBottom();
+      || axi.stream || axi.unfinished));
+  renderDock();
+  scrollToBottom(true);
   schedulePosition();
+}
+
+/* An unfinished turn is kept on disk; after a restart or a crash the player
+   can continue it from the same messages and tool steps. */
+function appendUnfinished() {
+  const snap = axi.unfinished;
+  const card = el("div", "axi-unfinished");
+  card.setAttribute("data-i18n-skip", "");
+  card.appendChild(el("div", "axi-unfinished-title",
+    tr("An unfinished turn was restored")));
+  const text = el("div", "axi-unfinished-text",
+    String(snap.text || "").slice(0, 300));
+  card.appendChild(text);
+  const actions = el("div", "axi-unfinished-actions");
+  const dismiss = el("button", "btn ghost sm", tr("Discard"));
+  dismiss.type = "button";
+  dismiss.addEventListener("click", () => void discardUnfinished());
+  const resume = el("button", "btn primary sm", tr("Continue"));
+  resume.type = "button";
+  resume.disabled = !!axi.reloadTimer;
+  resume.addEventListener("click", () => void restoreTurn());
+  actions.append(dismiss, resume);
+  card.appendChild(actions);
+  axi.thread.appendChild(card);
 }
 
 /* Text from the model is untrusted; build nodes instead of HTML. A tiny bit
@@ -2090,12 +2759,30 @@ function inlineMarkdown(text) {
 }
 
 async function sendMessage() {
-  if (axi.busy || axi.confirm || axi.reloadTimer || !axi.input) return;
+  if (axi.confirm || axi.reloadTimer || !axi.input) return;
   const text = axi.input.value.trim();
   if (!text) {
     axi.input.focus();
     return;
   }
+  if (axi.busy) {
+    /* While a turn runs the message joins the queue; the next turn starts
+       automatically when this one ends. */
+    axi.input.value = "";
+    updateComposer();
+    await queueAdd(text);
+    return;
+  }
+  await startTurn(text);
+}
+
+async function startTurn(text) {
+  if (!text) return;
+  if (axi.busy) {
+    await queueAdd(text);
+    return;
+  }
+  if (axi.confirm || axi.reloadTimer) return;
   if (!axi.loaded && !axi.settings) {
     const loaded = await loadState();
     if (!loaded) {
@@ -2108,9 +2795,11 @@ async function sendMessage() {
   axi.error = "";
   axi.errorDetail = "";
   axi.note = "";
+  axi.stopping = false;
   axi.pending = text;
   axi.busy = true;
   axi.input.value = "";
+  axi.stats = { steps: 0, tokens: 0, elapsed: 0 };
   clearStream();
   axi.turn = newTurn();
   beginStream(axi.turn);
@@ -2124,6 +2813,7 @@ async function sendMessage() {
   updateComposer();
   renderThread();
   paintHeader();
+  if (!axi.busy) void maybeDrainQueue();
 }
 
 function newTurn() {
@@ -2133,44 +2823,84 @@ function newTurn() {
 
 /* The model paused on a destructive call. The backend holds the turn, so this
    only has to send the answer and draw whatever comes back. */
-async function resolveConfirm(approve) {
+async function resolveConfirm(approve, options) {
   if (!axi.confirm || axi.busy) return;
   const token = axi.confirm.token;
   const text = axi.pending;
+  const trust = !!(options && options.trust);
   axi.confirm = null;
   axi.busy = true;
+  axi.stopping = false;
   axi.note = "";
   axi.error = "";
   axi.errorDetail = "";
+  axi.stats = { steps: 0, tokens: 0, elapsed: 0 };
   clearStream();
   axi.turn = newTurn();
   beginStream(axi.turn);
   updateComposer();
   renderThread();
   const result = await run("chat", {
-    confirm: token, approve: !!approve, stream: true, turn: axi.turn,
+    confirm: token, approve: !!approve, trust, stream: true, turn: axi.turn,
   });
   finishStream();
   applyResult(result, text);
   updateComposer();
   renderThread();
   paintHeader();
+  if (!axi.busy) void maybeDrainQueue();
+}
+
+async function restoreTurn() {
+  if (axi.busy || !axi.unfinished || axi.confirm) return;
+  const text = String(axi.unfinished.text || "");
+  axi.unfinished = null;
+  axi.error = "";
+  axi.errorDetail = "";
+  axi.note = "";
+  axi.stopping = false;
+  axi.pending = text;
+  axi.busy = true;
+  axi.stats = { steps: 0, tokens: 0, elapsed: 0 };
+  clearStream();
+  axi.turn = newTurn();
+  beginStream(axi.turn);
+  updateComposer();
+  renderThread();
+  const result = await run("restore_turn", { stream: true, turn: axi.turn });
+  finishStream();
+  applyResult(result, text);
+  updateComposer();
+  renderThread();
+  paintHeader();
+  if (!axi.busy) void maybeDrainQueue();
+}
+
+async function discardUnfinished() {
+  const result = await run("discard_turn");
+  if (result && result.ok) {
+    applyAgentState(result);
+    renderThread();
+  }
 }
 
 function applyResult(result, pendingText) {
   axi.busy = false;
+  axi.stopping = false;
   clearStream();
   if (axi.logsPanel) void axi.logsPanel.refresh();
   if (result && result.ok) {
     if (Array.isArray(result.messages)) axi.messages = result.messages;
     if (Array.isArray(result.chats)) axi.chats = result.chats;
     if (result.chat) axi.chatId = result.chat;
+    applyAgentState(result);
     const next = result.confirm;
     axi.confirm = next && next.token ? next : null;
     // A new question keeps the player's words visible above the card.
     axi.pending = axi.confirm ? (pendingText || "") : "";
+    if (result.stopped) axi.note = "Turn stopped.";
     if (axi.confirm) {
-      requestAnimationFrame(scrollToBottom);
+      requestAnimationFrame(() => scrollToBottom(true));
     } else if (result.plugins_changed) {
       schedulePluginsReload();
     }
@@ -2180,6 +2910,7 @@ function applyResult(result, pendingText) {
   axi.pending = "";
   const kept = !!(result && Array.isArray(result.messages));
   if (kept) axi.messages = result.messages;
+  applyAgentState(result);
   axi.error = (result && result.code) || "unknown";
   axi.errorDetail = (result && (result.detail || result.error)) || "";
   /* When the turn failed before it left the page (no key, no model) the
@@ -2984,8 +3715,10 @@ async function clearHistory(note) {
   axi.confirm = null;
   axi.error = "";
   axi.errorDetail = "";
+  axi.stats = null;
   if (Array.isArray(result.chats)) axi.chats = result.chats;
   if (result.active) axi.chatId = result.active;
+  applyAgentState(result);
   renderThread();
   renderChats();
   if (note) {
@@ -3099,6 +3832,8 @@ function applyChatResult(result) {
   axi.note = "";
   axi.error = "";
   axi.errorDetail = "";
+  axi.stats = null;
+  applyAgentState(result);
   clearStream();
   renderThread();
   renderChats();
@@ -3277,6 +4012,9 @@ function loadState() {
       axi.settings = settings.settings || null;
       axi.defaults = settings.defaults || null;
       axi.loaded = !!axi.settings;
+      if (axi.settings && Array.isArray(axi.settings.trusted_tools)) {
+        axi.trusted = axi.settings.trusted_tools;
+      }
     } else {
       axi.loaded = false;
       axi.loadError = (settings && (settings.error || settings.detail)) || "";
@@ -3288,6 +4026,7 @@ function loadState() {
       axi.chats = history.chats;
       if (history.active) axi.chatId = history.active;
     }
+    if (history && history.ok) applyAgentState(history);
     if (axi.panelRefresh) axi.panelRefresh();
     if (axi.settingsForm) axi.settingsForm.syncFromSettings();
     paintHeader();

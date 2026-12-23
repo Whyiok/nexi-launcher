@@ -49,7 +49,7 @@ LEGACY_APP_NAME = "Nexi Launcher"
 # File name (and therefore the label) of the shortcuts. The launcher's
 # wordmark is uppercase, and the setup keeps the shortcut in the same case.
 SHORTCUT_NAME = "NEXI Launcher"
-VERSION = "1.2.0-beta"
+VERSION = "1.3.0-beta"
 EXE_NAME = "nexi-launcher.exe"
 # Older setups installed the Python/PyInstaller builds; they are removed on
 # upgrade so a folder does not end up with two launchers in it.

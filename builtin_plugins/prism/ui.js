@@ -1796,7 +1796,7 @@
         text.appendChild(setText(h("span", "prism-row-meta"), meta.join(" · ")));
         row.appendChild(text);
         const actions = h("div", "prism-row-actions");
-        actions.appendChild(button("ghost sm", "i-restore", "Restore", async () => {
+        actions.appendChild(button("ghost sm", "i-undo", "Restore", async () => {
           G.setStatus("Restoring world backup:");
           const restored = await bridge("world_restore", inst.slug, backup.archive || "", "");
           if (!restored || !restored.ok) {

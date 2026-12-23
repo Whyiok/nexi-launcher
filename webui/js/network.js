@@ -176,12 +176,8 @@ function renderNetworkSettings() {
     button.classList.toggle(
       "on", (button.dataset.dnsPreset || "") === (S.dns || ""));
   });
-  const key = $("#curseforge-key");
-  if (key && !m3FieldActive(key)) {
-    key.placeholder = S.curseforge_key_set
-      ? "Saved — paste a new key to replace"
-      : "Paste a personal API key";
-  }
+  const mirror = $("#modrinth-mirror");
+  if (mirror) mirror.checked = !!S.modrinth_mirror;
 }
 
 async function saveProxySetting() {
@@ -223,7 +219,31 @@ async function saveDnsSetting() {
   }
 }
 
+async function toggleModrinthMirror() {
+  const box = $("#modrinth-mirror");
+  if (!box) return;
+  box.disabled = true;
+  try {
+    const result = await call("set_modrinth_mirror", box.checked);
+    if (!result || !result.ok) {
+      box.checked = !box.checked;
+      setStatus((result && result.error)
+        || "Could not save the Modrinth mirror setting.", true);
+      return;
+    }
+    if (result.state) applyState(result.state);
+    box.checked = !!result.modrinth_mirror;
+    setStatus(result.modrinth_mirror
+      ? "Modrinth mirror enabled."
+      : "Modrinth mirror disabled.");
+  } finally {
+    box.disabled = false;
+  }
+}
+
 function bindNetworkSettings() {
+  const mirror = $("#modrinth-mirror");
+  if (mirror) mirror.addEventListener("change", toggleModrinthMirror);
   const bind = (inputId, buttonId, handler) => {
     const button = $("#" + buttonId);
     if (button) button.addEventListener("click", handler);

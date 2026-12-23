@@ -308,17 +308,11 @@ fn resolve_mod_file(mods_dir: &Path, filename: &str) -> Option<PathBuf> {
 // -- Modrinth helpers -------------------------------------------------------
 
 fn modrinth_get(path: &str, params: &[(&str, String)], timeout_secs: u64) -> Result<Value, String> {
-    let mut url = format!("{}{}", config::MODRINTH_API, path);
-    if !params.is_empty() {
-        let query: Vec<String> = params
-            .iter()
-            .map(|(key, value)| format!("{}={}", percent_encode(key), percent_encode(value)))
-            .collect();
-        url.push('?');
-        url.push_str(&query.join("&"));
-    }
-    let raw = crate::net::http_get(&url, timeout_secs)?;
-    serde_json::from_slice(&raw).map_err(|error| error.to_string())
+    let query: Vec<String> = params
+        .iter()
+        .map(|(key, value)| format!("{}={}", percent_encode(key), percent_encode(value)))
+        .collect();
+    crate::net::modrinth_get_json(path, &query.join("&"), timeout_secs)
 }
 
 fn mod_versions_api(

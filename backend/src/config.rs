@@ -10,11 +10,16 @@ use std::sync::OnceLock;
 pub const APP_NAME: &str = "NEXI Launcher";
 pub const LEGACY_DATA_DIR_NAME: &str = "NexiLauncher";
 pub const DATA_DIR_NAME: &str = "nexi-launcher";
-pub const VERSION: &str = "1.2.0-beta";
+pub const VERSION: &str = "1.3.0-beta";
 pub const OS_NAME: &str = "windows";
 pub const ARCH: &str = "x64";
 
 pub const MODRINTH_API: &str = "https://api.modrinth.com/v2";
+/// MCIM mirror: serves the Modrinth v2 API under `/modrinth/v2` and mirrors
+/// `cdn.modrinth.com` at the site root. Used first, official API as fallback.
+pub const MODRINTH_MIRROR_API: &str = "https://mod.mcimirror.top/modrinth/v2";
+pub const MODRINTH_MIRROR_CDN: &str = "https://mod.mcimirror.top/";
+pub const MODRINTH_CDN: &str = "https://cdn.modrinth.com/";
 pub const USER_AGENT: &str = "NexiLauncher/1.1 (local launcher, no account)";
 pub const LOADERS: [&str; 5] = ["any", "fabric", "forge", "neoforge", "quilt"];
 pub const MAX_LOG_BACKLOG: usize = 200_000;

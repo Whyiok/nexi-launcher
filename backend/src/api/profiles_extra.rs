@@ -240,8 +240,9 @@ pub fn resolve_pack_icons(app: &Arc<AppState>, args: &[Value]) -> Result<Value, 
                 if source == "curseforge" {
                     icon_url = curseforge_icon(project_id);
                 } else {
-                    let url = format!("{}/project/{project_id}", config::MODRINTH_API);
-                    if let Ok(project) = net::http_get_json(&url, 8) {
+                    if let Ok(project) =
+                        net::modrinth_get_json(&format!("/project/{project_id}"), "", 8)
+                    {
                         let fetched_icon = util::str_of(project.get("icon_url"));
                         let fetched_title = util::str_of(project.get("title"));
                         icon_url = fetched_icon;
@@ -394,8 +395,7 @@ pub fn resolve_mod_icons(app: &Arc<AppState>) -> Result<Value, String> {
             if sha1.is_empty() {
                 continue;
             }
-            let url = format!("{}/version_file/{sha1}", config::MODRINTH_API);
-            match net::http_get_json(&url, 15) {
+            match net::modrinth_get_json(&format!("/version_file/{sha1}"), "", 15) {
                 Ok(version) => {
                     pid = util::str_of(version.get("project_id"));
                     if !pid.is_empty() {
@@ -423,8 +423,7 @@ pub fn resolve_mod_icons(app: &Arc<AppState>) -> Result<Value, String> {
             if offline || Instant::now() > deadline {
                 continue;
             }
-            let url = format!("{}/project/{pid}", config::MODRINTH_API);
-            match net::http_get_json(&url, 15) {
+            match net::modrinth_get_json(&format!("/project/{pid}"), "", 15) {
                 Ok(project) => {
                     let fresh = json!({
                         "title": util::str_of(project.get("title")),
@@ -1106,12 +1105,8 @@ fn export_versions(version_ids: &[String]) -> HashMap<String, Value> {
             .map(|id| serde_json::to_string(id).unwrap_or_else(|_| format!("\"{id}\"")))
             .collect();
         let payload = format!("[{}]", listed.join(", "));
-        let url = format!(
-            "{}/versions?ids={}",
-            config::MODRINTH_API,
-            percent_encode(&payload)
-        );
-        match net::http_get_json(&url, 30) {
+        let query = format!("ids={}", percent_encode(&payload));
+        match net::modrinth_get_json("/versions", &query, 30) {
             Ok(Value::Array(items)) => {
                 for item in items {
                     let version_id = util::str_of(item.get("id"));

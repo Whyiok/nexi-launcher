@@ -4,10 +4,11 @@
 
 ## Русский
 
-Лёгкий лаунчер для Minecraft: Java Edition на Windows. Бэкенд написан на
-Python, интерфейс — обычные HTML/CSS/JS, которые рендерит
-[pywebview](https://pywebview.flowrl.com/) (Edge WebView2), а релизная сборка —
-это один `NEXI-Portable.exe`, собранный PyInstaller.
+Лёгкий лаунчер для Minecraft: Java Edition на Windows. Окно — нативная
+оболочка на [Tauri](https://tauri.app) (WebView2), ядро — отдельный
+Rust-процесс `nexi-backend.exe`, интерфейс — обычные HTML/CSS/JS. Python
+нужен только плагинам: он встроен в сборку и запускается через
+`plugin_host.py`.
 
 > Неофициальный проект. Не связан с Mojang, Microsoft или Modrinth.
 > Для игры нужен собственный аккаунт Microsoft с купленной копией Minecraft:
@@ -53,6 +54,25 @@ Microsoft Edge WebView2 Runtime (в Windows 11 он уже есть).
   отдельное состояние браузера для каждого профиля, названия и иконки
   установленных модов берутся из Modrinth или прямо из jar-файлов (работает
   офлайн). Обновления модов находятся в панели профиля, а не в браузере.
+  Поиск кэшируется, а HTTP-соединения переиспользуются, поэтому повторные
+  запросы и переходы по страницам отвечают почти мгновенно.
+- **Загрузки**: установка и обновление модов, шейдеров, ресурспаков и
+  модпаков показывают общее окно прогресса. Несколько выбранных модов
+  скачиваются параллельно (до четырёх одновременно), а установка одного мода
+  не блокирует кнопки у остальных.
+- **Зеркало Modrinth (MCIM)**: в настройках сети можно включить маршрутизацию
+  запросов и загрузок Modrinth через `mod.mcimirror.top`. Зеркало и
+  официальный API опрашиваются одновременно, при недоступности зеркала
+  используется официальный хост.
+- **Axi AI**: встроенный ИИ-ассистент, который умеет управлять лаунчером:
+  читать состояние, создавать и менять сборки, устанавливать моды и плагины,
+  запускать игру и разбирать логи. У него есть очередь сообщений, остановка и
+  уточнение текущего хода, план действий, долговременная память, сжатие
+  контекста, подтверждение опасных действий (с опцией «Всегда разрешать») и
+  восстановление незавершённого хода после перезапуска. Ключ API и модель
+  задаются в настройках плагина.
+- **Серверы**: список любимых серверов с проверкой онлайна, числом игроков и
+  MOTD прямо в списке.
 - **Ресурспаки, шейдеры, датапаки и модпаки**: паки работают и на ванильных
   профилях; моды требуют загрузчик. Датапаки профиля копируются в текущие миры
   и синхронизируются перед запуском. У модпаков своя страница в верхней панели;
@@ -114,7 +134,8 @@ python launcher.py
 
 #### Оболочка на Tauri
 
-Интерфейс можно открыть в окне [Tauri](https://tauri.app) вместо pywebview:
+Интерфейс открывается в окне [Tauri](https://tauri.app); для разработки
+остаётся и запасное окно pywebview:
 
 ```powershell
 cd tauri
@@ -122,11 +143,10 @@ cargo run              # из исходников: Rust-оболочка + pyth
 .\tauri\build.ps1      # сборка nexi-launcher.exe + frozen-бэкенда в _dist\tauri
 ```
 
-Сам `webui/` и Python-бэкенд не меняются: Rust запускает бэкенд как sidecar,
-страница на loopback-порту получает тот же `window.pywebview.api`, а
-управление окном, трей и перезапуск выполняет Rust. Подробности, что именно
-перенесено и какие ограничения остались (автообновление, установщик), —
-в [`tauri/README.md`](tauri/README.md). `python launcher.py` сам открывает
+Rust-оболочка запускает `nexi-backend.exe` как sidecar, страница на
+loopback-порту получает тот же `window.pywebview.api`, а управление окном,
+трей и перезапуск выполняет Rust. Подробности — в
+[`tauri/README.md`](tauri/README.md). `python launcher.py` сам открывает
 Tauri-версию, если она собрана; без сборки, с флагом `--pywebview` или
 `NEXI_SHELL=pywebview` запускается прежнее окно pywebview.
 
@@ -173,51 +193,33 @@ python -m PyInstaller "build/Nexi Launcher.spec" `
 
 ```
 launcher.py               точка входа (`python launcher.py`; цель PyInstaller)
-nexi/
-  config.py               пути, общие папки и константы
-  logging_setup.py        ротируемый лог, перенаправление вывода, обработчики падений
-  util.py                 небольшие общие помощники
-  net.py                  HTTP-загрузки с CDN Mojang, проверка сети
-  modrinth.py             поиск Modrinth и помощники зависимостей
-  versions.py             JSON версий, classpath и аргументы запуска
-  java_runtime.py         загрузка Java Runtime Mojang и поиск Java
-  instances.py            изолированные профили: файлы, моды, паки, иконки
-  loaders.py              сборка и установка Fabric / Forge / NeoForge
-  vanilla.py              ванильная установка и проверка файлов
-  modpacks.py             помощники импорта `.zip` / `.mrpack`
-  media.py                локальный сервер картинок/видео (превью, фоны)
-  ms_auth.py              Microsoft OAuth и вход в сервисы Minecraft
-  skin_images.py          обработка и загрузка PNG-скинов
-  app.py                  логирование, создание окна и цикл pywebview
-  api/                    мост pywebview, собирается в `LauncherApi`
-    base.py               инфраструктура моста, настройки и хранение аккаунтов
-    profiles.py           выбор профиля, состояние и содержимое
-    accounts.py           вход и токены аккаунта Microsoft
-    create.py             создание / изменение / импорт / проверка профилей
-    mods.py               установка, обновление и удаление модов
-    content.py            браузер контента (моды, паки, шейдеры, миры)
-    loaders.py            endpoint установки загрузчиков
-    skins.py              превью, выбор и загрузка скинов
-    diagnostics.py        панели логов лаунчера и сети
-    home.py               данные главного меню: недавно сыгранные миры
-    background.py         GIF / MP4 / WebM фон главного меню
-    launch.py             жизненный цикл игрового процесса
-    window.py             управление окном в своём титлбаре
+backend/                  Rust-ядро — отдельный процесс `nexi-backend.exe`
+  src/main.rs             запуск, loopback-сервер и маршрутизация API
+  src/api/                профили, аккаунты, контент, моды, запуск, плагины, обновления
+  src/net.rs              HTTP-клиент, зеркало Modrinth, прокси/DNS, журнал сети
+  src/plugin_host.rs      мост к Python-плагинам
+  plugin_host.py          Python-хост плагинов (запускается встроенным Python)
+native/                   общие нативные Rust-модули: текстуры, снапшоты, серверы, веб-поиск
+tauri/                    оболочка окна: Tauri, WebView2, трей, протокол nexi://
+  src/bridge.rs           мост страница ↔ Rust-ядро
+  build.ps1               сборка nexi-launcher.exe и frozen-ядра в _dist\tauri
+nexi/                     Python-модули: плагины, фолбэки и совместимость
+builtin_plugins/          встроенные плагины: Discord Rich Presence, Axi AI, Prism
 webui/index.html          одностраничный интерфейс
 webui/style.css           дизайн-токены и вёрстка
 webui/i18n.js             словарь интерфейса English/Russian и переводчик DOM
-webui/app.js              логика интерфейса, общается с Python через window.pywebview.api
-build/Nexi Launcher.spec  spec PyInstaller для одного файла (включает папку webui)
+webui/js/                 логика экранов: главная, сборки, моды, серверы, скины, плагины…
+build/Nexi Launcher.spec  spec PyInstaller для портативной сборки
 build/Nexi App.spec       spec папочной (onedir) сборки для установщика
-build.ps1                 скрипт сборки обоих вариантов
+build.ps1                 сборка NEXI-Portable.exe, папочной сборки и NexiLauncher.zip
+build_installer.ps1       сборка Tauri-версии и установщика NEXILauncher-Setup.exe
 sign.ps1                  опциональная подпись Authenticode для собранных exe
-installer/installer.py    установщик и деинсталлятор для пользователя (Tk UI, тихий режим)
-build_installer.ps1       собирает оба варианта лаунчера и NEXILauncher-Setup.exe
+installer/installer.py    установщик и деинсталлятор для пользователя
 ```
 
-Каждый модуль импортирует только нужное; миксины моста объединяются в
-`nexi/api/__init__.py` как `class LauncherApi(BaseApi, ProfilesApi, ...)`,
-поэтому каждый публичный метод по-прежнему доступен странице.
+Python-плагины общаются с ядром через `plugin_host.py` и получают тот же
+объект `api`, что и раньше; интерфейс вызывает методы ядра через
+`window.pywebview.api`, который в Tauri-оболочке подменяется мостом на Rust.
 
 ### Локальные данные и приватность
 
@@ -248,12 +250,14 @@ exe или в `%APPDATA%\.minecraft\instances`). При первом запус�
 
 ### Примечания
 
-- Запросы к Modrinth идут напрямую из Python; в сетях, где
-  `api.modrinth.com` заблокирован, браузер показывает понятную ошибку вместо
-  зависания.
-- Лаунчер только для Windows: он опирается на WinForms/WebView2 через
-  pywebview. Выбор файлов и папок использует нативные диалоги Win32, поэтому
-  приложение не запускает скрытые процессы PowerShell.
+- Запросы к Modrinth идут через Rust-ядро. В настройках сети можно включить
+  зеркало MCIM (`mod.mcimirror.top`): тогда запросы и загрузки идут через
+  него, а при недоступности используется официальный API. Без зеркала в сетях,
+  где `api.modrinth.com` заблокирован, браузер показывает понятную ошибку
+  вместо зависания.
+- Лаунчер только для Windows: релизное окно использует Tauri и WebView2.
+  Выбор файлов и папок идёт через нативные диалоги Win32, поэтому приложение
+  не запускает скрытые процессы PowerShell.
 
 ### Связь
 
@@ -267,10 +271,11 @@ exe или в `%APPDATA%\.minecraft\instances`). При первом запус�
 
 ## English
 
-A lightweight launcher for Minecraft: Java Edition on Windows. The backend is
-Python, the interface is plain HTML/CSS/JS rendered with
-[pywebview](https://pywebview.flowrl.com/) (Edge WebView2), and the release
-build is a single `NEXI-Portable.exe` produced by PyInstaller.
+A lightweight launcher for Minecraft: Java Edition on Windows. The window is a
+native [Tauri](https://tauri.app) shell (WebView2), the core is a separate Rust
+process `nexi-backend.exe`, and the interface is plain HTML/CSS/JS. Python is
+only needed for plugins: it is bundled into the build and started through
+`plugin_host.py`.
 
 > Unofficial project. Not affiliated with Mojang, Microsoft or Modrinth.
 > Playing requires your own Microsoft account with a purchased copy of
@@ -314,7 +319,25 @@ and the Microsoft Edge WebView2 Runtime are required (Windows 11 includes it).
   prefetched before you reach the bottom), multi-select batch install,
   per-profile browser state, installed mod names and icons resolved from
   Modrinth or straight from the jar files (works offline). Mod updates live in
-  the profile pane, not in the browser.
+  the profile pane, not in the browser. Search results are cached and HTTP
+  connections are reused, so repeated queries and page changes answer almost
+  instantly.
+- **Downloads**: installing and updating mods, shaders, resource packs and
+  modpacks shows a shared progress window. Several selected mods download in
+  parallel (up to four at once), and installing one mod no longer locks the
+  buttons of the others.
+- **Modrinth mirror (MCIM)**: Network settings can route Modrinth requests and
+  downloads through `mod.mcimirror.top`. The mirror and the official API are
+  queried at the same time, falling back to the official host when the mirror
+  does not answer.
+- **Axi AI**: a built-in assistant that can drive the launcher: read state,
+  create and edit builds, install mods and plugins, launch the game and read
+  logs. It has a message queue, stopping and steering the running turn, a step
+  plan, long-term memory, context compression, confirmation for destructive
+  actions (with an "Always allow" option) and restoring an unfinished turn after
+  a restart. The API key and model are set in the plugin settings.
+- **Servers**: a favourites list with online checks, player counts and the
+  server MOTD shown right in the list.
 - **Resource packs, shaders, datapacks and modpacks**: packs work on vanilla
   profiles; mods require a loader. Profile datapacks are copied into current
   worlds and synced before launch. Modpacks have their own page in the top bar,
@@ -376,8 +399,8 @@ python launcher.py
 
 #### Tauri shell
 
-The interface can also run in a [Tauri](https://tauri.app) window instead of
-pywebview:
+The interface runs in a [Tauri](https://tauri.app) window; the pywebview window
+remains available for development:
 
 ```powershell
 cd tauri
@@ -385,10 +408,9 @@ cargo run              # from source: Rust shell + python -m nexi.tauri
 .\tauri\build.ps1      # nexi-launcher.exe + frozen backend in _dist\tauri
 ```
 
-`webui/` and the Python backend stay as they are: Rust starts the backend as a
-sidecar, the loopback page gets the same `window.pywebview.api`, and window
-controls, tray and restart are handled by Rust. What moved and what is still
-open (auto-update, installer) is described in [`tauri/README.md`](tauri/README.md).
+The Rust shell starts `nexi-backend.exe` as a sidecar, the loopback page gets
+the same `window.pywebview.api`, and window controls, tray and restart are
+handled by Rust. See [`tauri/README.md`](tauri/README.md) for details.
 `python launcher.py` opens the Tauri build when one exists; without a build,
 with `--pywebview` or with `NEXI_SHELL=pywebview` it starts the original
 pywebview window.
@@ -436,52 +458,33 @@ administrator rights are needed, and it also accepts `--silent`,
 
 ```
 launcher.py               entry point (`python launcher.py`; PyInstaller target)
-nexi/
-  config.py               paths, shared directories and constants
-  logging_setup.py        rotating log, stream redirection, crash hooks
-  util.py                 small shared helpers
-  net.py                  HTTP downloads from the Mojang CDN, network probe
-  modrinth.py             Modrinth search and dependency helpers
-  versions.py             version JSON, classpath and launch arguments
-  java_runtime.py         Mojang Java runtime download and Java discovery
-  instances.py            isolated profiles: files, mods, packs, icons
-  banners.py              version artwork used as the default profile banner
-  loaders.py              Fabric / Forge / NeoForge builds and installers
-  vanilla.py              vanilla install and file verification
-  modpacks.py             `.zip` / `.mrpack` import helpers
-  media.py                loopback image/video server (previews, backgrounds)
-  ms_auth.py              Microsoft OAuth and Minecraft services login
-  skin_images.py          skin PNG handling and uploads
-  app.py                  logging, window creation and the pywebview loop
-  api/                    pywebview bridge, composed into `LauncherApi`
-    base.py               bridge plumbing, settings and account storage
-    profiles.py           profile selection, state and contents
-    accounts.py           Microsoft account sign-in and tokens
-    create.py             create / edit / import / verify profiles
-    mods.py               mod install, update and uninstall
-    content.py            content browser (mods, packs, shaders, worlds)
-    loaders.py            loader installation endpoint
-    skins.py              skin preview, picker and upload
-    diagnostics.py        launcher and network log panels
-    home.py               main menu data: recently played worlds
-    background.py         GIF / MP4 / WebM Home background
-    launch.py             game process lifecycle
-    window.py             custom title bar window controls
+backend/                  Rust core — the separate `nexi-backend.exe` process
+  src/main.rs             startup, loopback server and API routing
+  src/api/                profiles, accounts, content, mods, launch, plugins, updates
+  src/net.rs              HTTP client, Modrinth mirror, proxy/DNS, network log
+  src/plugin_host.rs      bridge to Python plugins
+  plugin_host.py          Python plugin host (runs on the bundled Python)
+native/                   shared native Rust modules: textures, snapshots, servers, web search
+tauri/                    window shell: Tauri, WebView2, tray, nexi:// protocol
+  src/bridge.rs           page ↔ Rust core bridge
+  build.ps1               builds nexi-launcher.exe and the frozen backend in _dist\tauri
+nexi/                     Python modules: plugins, fallbacks and compatibility
+builtin_plugins/          built-in plugins: Discord Rich Presence, Axi AI, Prism
 webui/index.html          single-page UI
 webui/style.css           design tokens and layout
 webui/i18n.js             English/Russian interface dictionary and DOM translator
-webui/app.js              UI logic, talks to Python via window.pywebview.api
-build/Nexi Launcher.spec  single-file PyInstaller spec (bundles the webui folder)
+webui/js/                 screen logic: home, builds, mods, servers, skins, plugins…
+build/Nexi Launcher.spec  PyInstaller spec for the portable build
 build/Nexi App.spec       folder (onedir) spec used by the installer
-build.ps1                 convenience build script for both variants
+build.ps1                 builds NEXI-Portable.exe, the folder build and NexiLauncher.zip
+build_installer.ps1       builds the Tauri version and NEXILauncher-Setup.exe
 sign.ps1                  optional Authenticode signing for built executables
-installer/installer.py    per-user setup and uninstaller (Tk UI, silent mode)
-build_installer.ps1       builds both launcher variants and NEXILauncher-Setup.exe
+installer/installer.py    per-user setup and uninstaller
 ```
 
-Each module imports only what it needs; the bridge mixins are combined in
-`nexi/api/__init__.py` as `class LauncherApi(BaseApi, ProfilesApi, ...)`, so
-every public method is still exposed to the page exactly as before.
+Python plugins talk to the core through `plugin_host.py` and receive the same
+`api` object as before; the page calls core methods through
+`window.pywebview.api`, which the Tauri shell replaces with a bridge to Rust.
 
 ### Local data and privacy
 
@@ -511,12 +514,14 @@ project site: <https://whyiok.github.io/nexi-launcher/legal.html>.
 
 ### Notes
 
-- Modrinth requests are made directly from Python; on networks where
-  `api.modrinth.com` is blocked the browser shows a clear error instead of
-  hanging.
-- The launcher is Windows-only: it relies on WinForms/WebView2 through
-  pywebview. File and folder pickers use the native Win32 common dialogs, so
-  the app does not spawn hidden PowerShell processes.
+- Modrinth requests go through the Rust core. Network settings can enable the
+  MCIM mirror (`mod.mcimirror.top`), routing requests and downloads through it
+  and falling back to the official API when it is unavailable. Without the
+  mirror, on networks where `api.modrinth.com` is blocked, the browser shows a
+  clear error instead of hanging.
+- The launcher is Windows-only: the release window uses Tauri and WebView2.
+  File and folder pickers use the native Win32 common dialogs, so the app does
+  not spawn hidden PowerShell processes.
 
 ### Contact
 

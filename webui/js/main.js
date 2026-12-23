@@ -51,7 +51,7 @@ function scheduleModSearch() {
     modSearchTimer = 0;
     mods.searchedKey = "";
     searchMods(false, true);
-  }, 400);
+  }, 200);
 }
 
 function syncWindowMaximized(maximized) {

@@ -579,7 +579,7 @@
                 <span class="detail-tab-label">Logs</span>
               </button>
               <button class="detail-tab" data-pane="versions" type="button">
-                <svg class="icon"><use href="#i-restore"/></svg>
+                <svg class="icon"><use href="#i-undo"/></svg>
                 <span class="detail-tab-label">Versions</span>
               </button>
               <button class="detail-tab" data-pane="settings" type="button">
@@ -716,7 +716,7 @@
                   <div class="pane-actions">
                     <button class="btn ghost files-tool" id="btn-pane-restore" type="button"
                             aria-label="Restore backup">
-                      <svg class="icon"><use href="#i-restore"/></svg>
+                      <svg class="icon"><use href="#i-undo"/></svg>
                       <span class="files-tool-label">Restore backup</span>
                     </button>
                     <button class="btn ghost files-tool" id="btn-pane-import-world" type="button"
@@ -2310,22 +2310,16 @@
           </div>
           <p class="hint">Comma-separated IP addresses. Leave empty for the
              system DNS. Applies to the launcher only, not the game.</p>
-          <label class="field">
-            <span class="field-label">CURSEFORGE API KEY</span>
-            <div class="input-row">
-              <input class="input" id="curseforge-key" type="password"
-                     spellcheck="false" autocomplete="off"
-                     placeholder="Paste a personal API key">
-              <button class="btn ghost" id="btn-save-curseforge-key"
-                      type="button">Save</button>
-            </div>
+          <label class="defaults-apply-option net-option">
+            <input type="checkbox" id="modrinth-mirror">
+            <span class="defaults-apply-copy">
+              <span class="setting-name">Use the MCIM mirror for Modrinth</span>
+              <span class="hint">Off: use the official api.modrinth.com and
+                 cdn.modrinth.com. On: route Modrinth requests and file
+                 downloads through mod.mcimirror.top, falling back to the
+                 official hosts if the mirror does not answer.</span>
+            </span>
           </label>
-          <p class="hint" id="curseforge-key-hint">Get a personal key at
-             console.curseforge.com. It is stored locally in accounts.json
-             and only sent to api.curseforge.com. Without a key, search by
-             pasting a CurseForge project link, numeric ID or exact slug.</p>
-          <button class="link" id="btn-curseforge-key-page"
-                  type="button">Open the CurseForge console →</button>
           <div class="row-head tight">
             <p class="hint">Probe every game host once and see which ones this
                network can reach. The full event history lives in the Logs
@@ -2879,6 +2873,49 @@
         <svg class="icon"><use id="optimize-apply-icon" href="#i-spark"/></svg>
         <span id="optimize-apply-label">Optimize</span>
       </button>
+    </div>
+  </div>
+</div>
+
+<!-- Content download queue: appears automatically for any mod/pack download,
+     whether it was started from a card, the Install button or a batch. -->
+<div class="mirror-modal optimize-modal docked hidden" id="download-modal" role="dialog"
+     aria-modal="true" aria-labelledby="download-title">
+  <div class="mirror-backdrop" data-download-close></div>
+  <div class="mirror-card mod-fix-card optimize-dialog-card" id="download-card">
+    <div class="optimize-dialog-head">
+      <span class="optimize-dialog-badge" aria-hidden="true">
+        <svg class="icon"><use id="download-badge-icon" href="#i-archive"/></svg>
+      </span>
+      <div class="optimize-dialog-titles">
+        <h2 class="mirror-title" id="download-title">Downloading content</h2>
+        <p class="mirror-text optimize-dialog-text" id="download-text">Preparing downloads…</p>
+      </div>
+      <button class="btn ghost mirror-close" id="btn-download-close"
+              type="button" aria-label="Hide">
+        <svg class="icon"><use href="#i-x"/></svg>
+      </button>
+    </div>
+    <div class="optimize-progress" id="download-progress" aria-live="polite">
+      <div class="optimize-run-stage">
+        <div class="optimize-orbit" aria-hidden="true">
+          <span class="optimize-orbit-ring"></span>
+        </div>
+        <div class="optimize-run-meta">
+          <div class="optimize-run-row">
+            <span class="optimize-run-caption" id="download-progress-caption">Downloading</span>
+            <span class="optimize-progress-count" id="download-progress-count">0 / 0</span>
+          </div>
+          <div class="optimize-progress-track" id="download-progress-track"
+               role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <span class="optimize-progress-fill" id="download-progress-fill"></span>
+          </div>
+        </div>
+      </div>
+      <ul class="optimize-step-list" id="download-step-list"></ul>
+    </div>
+    <div class="mod-fix-foot optimize-dialog-foot">
+      <button class="btn primary" id="btn-download-done" type="button">Close</button>
     </div>
   </div>
 </div>

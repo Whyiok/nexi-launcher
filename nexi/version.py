@@ -1,3 +1,3 @@
 """The launcher version shown in Settings and used by the updater."""
 
-VERSION = "1.2.0-beta"
+VERSION = "1.3.0-beta"

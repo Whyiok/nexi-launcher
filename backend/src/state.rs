@@ -53,6 +53,7 @@ pub struct Core {
     pub background_history: Vec<Value>,
     pub proxy: String,
     pub dns: String,
+    pub modrinth_mirror: bool,
     pub nexi_base_url: String,
     pub instances: Vec<Value>,
     pub accounts: Vec<Value>,
@@ -359,6 +360,9 @@ impl Core {
             }
             None => String::new(),
         };
+        let modrinth_mirror = saved(&settings, "modrinth_mirror")
+            .map(|v| util::truthy(Some(&v)))
+            .unwrap_or(false);
         let (accounts, active_account_id) = read_accounts();
         let mut core = Core {
             player,
@@ -387,6 +391,7 @@ impl Core {
             background_history,
             proxy,
             dns,
+            modrinth_mirror,
             nexi_base_url,
             instances: Vec::new(),
             accounts,
@@ -536,6 +541,7 @@ impl Core {
         data.insert("background_history".into(), json!(self.background_history));
         data.insert("proxy".into(), json!(self.proxy));
         data.insert("dns".into(), json!(self.dns));
+        data.insert("modrinth_mirror".into(), json!(self.modrinth_mirror));
         data.insert("nexi".into(), json!({"base_url": self.nexi_base_url}));
         if let Some(options) = &self.default_game_options {
             if options.is_object() {
@@ -569,6 +575,7 @@ impl AppState {
         let core = Core::load();
         crate::net::set_proxy(&core.proxy);
         crate::net::set_dns(&core.dns);
+        crate::net::set_modrinth_mirror(core.modrinth_mirror);
         Arc::new(Self {
             core: Mutex::new(core),
             bridge,

@@ -207,6 +207,7 @@ pub fn dispatch(state: &Arc<AppState>, method: &str, args: &[Value]) -> Result<V
         "network_clear" => diagnostics::network_clear(),
         "network_check" => diagnostics::network_check(),
         "set_proxy" => diagnostics::set_proxy(state, args),
+        "set_modrinth_mirror" => diagnostics::set_modrinth_mirror(state, args),
         "set_dns" => diagnostics::set_dns(state, args),
 
         // ---- setup --------------------------------------------------------

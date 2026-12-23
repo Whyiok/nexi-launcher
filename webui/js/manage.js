@@ -381,7 +381,7 @@ function serverMeta(server, index) {
 
 function serverPingTitle(server, index) {
   const ping = serverState.pings && serverState.pings[index];
-  if (!ping) return `Join "${server.name || server.ip}"`;
+  if (!ping) return `Play "${server.name || server.ip}"`;
   if (!ping.online) return `${server.ip} — no response`;
   return [ping.motd, `${ping.players_online}/${ping.players_max} players`,
           ping.version].filter(Boolean).join("\n");
@@ -406,18 +406,25 @@ function buildServerRow(server, index) {
   const text = elem("div", "pane-row-text");
   text.appendChild(elem("span", "pane-row-title",
                         server.name || server.ip));
+  const ping = serverState.pings && serverState.pings[index];
+  const motd = ping && ping.online ? (ping.motd || "").trim() : "";
+  if (motd) text.appendChild(elem("span", "pane-row-motd", motd));
   text.appendChild(elem("span", "pane-row-meta",
                         serverMeta(server, index)));
   row.appendChild(text);
   const actions = elem("div", "pane-row-actions");
-  const join = elem("button", "btn primary sm", "Join");
-  join.type = "button";
-  join.title = serverPingTitle(server, index);
-  join.addEventListener("click", () => joinServer(server));
+  const join = worldButton("i-play", "Play", () => joinServer(server));
+  join.classList.remove("ghost");
+  join.classList.add("primary", "row-act");
   actions.appendChild(join);
-  actions.appendChild(worldButton("i-edit", "Edit",
+  const action = (icon, title, onClick, danger = false) => {
+    const button = worldButton(icon, title, onClick, danger);
+    button.classList.add("row-act");
+    return button;
+  };
+  actions.appendChild(action("i-edit", "Edit",
     () => editServer(server, index)));
-  actions.appendChild(worldButton("i-trash", "Remove",
+  actions.appendChild(action("i-trash", "Remove",
     () => removeServer(index), true));
   row.appendChild(actions);
   return row;

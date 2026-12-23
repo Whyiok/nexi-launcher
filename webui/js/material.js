@@ -36,7 +36,6 @@ const M3_ICON_MAP = {
   "i-restore": "filter_none",
   "i-gear": "settings",
   "i-edit": "edit",
-  "i-copy": "content_copy",
   "i-archive": "archive",
   "i-check": "check",
   "i-spark": "auto_awesome",

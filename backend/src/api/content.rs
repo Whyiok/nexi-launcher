@@ -11,7 +11,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rayon::prelude::*;
 use serde_json::{json, Map, Value};
@@ -223,6 +223,32 @@ pub(crate) fn write_packs_state(root: &Path, data: &Map<String, Value>) {
     }
 }
 
+fn packs_state_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+/// Merge entries for one pack kind into `installed_packs.json` under a lock,
+/// so parallel downloads finishing out of order do not drop each other.
+fn merge_packs_state(root: &Path, kind: &str, entries: Map<String, Value>) {
+    if entries.is_empty() {
+        return;
+    }
+    let _guard = packs_state_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut state_map = read_packs_state(root);
+    let mut bucket = match state_map.get(kind) {
+        Some(Value::Object(map)) => map.clone(),
+        _ => Map::new(),
+    };
+    for (project, value) in entries {
+        bucket.insert(project, value);
+    }
+    state_map.insert(kind.to_string(), Value::Object(bucket));
+    write_packs_state(root, &state_map);
+}
+
 fn installed_mod_entry(root: &Path, project_id: &str, slug: &str) -> Option<Value> {
     let text = crate::instances::installed_mod_entry(
         &root.to_string_lossy(),
@@ -321,13 +347,13 @@ pub(crate) fn modrinth_get(
     params: &[(&str, String)],
     timeout_secs: u64,
 ) -> Result<Value, String> {
-    let mut url = format!("{}{}", config::MODRINTH_API, path);
-    if !params.is_empty() {
-        url.push('?');
-        url.push_str(&encode_query(params));
-    }
-    match crate::net::http_get(&url, timeout_secs) {
-        Ok(raw) => serde_json::from_slice(&raw).map_err(|error| error.to_string()),
+    let query = if params.is_empty() {
+        String::new()
+    } else {
+        encode_query(params)
+    };
+    match crate::net::modrinth_get_json(path, &query, timeout_secs) {
+        Ok(value) => Ok(value),
         Err(error) => {
             if http_status(&error).is_some() {
                 Err(error)
@@ -338,6 +364,32 @@ pub(crate) fn modrinth_get(
             }
         }
     }
+}
+
+/* Catalogue searches are cached briefly: retyping a previous query, moving
+   between pages and re-opening the browser then answer instantly instead of
+   waiting on Modrinth/CurseForge again. */
+fn search_cache() -> &'static Mutex<HashMap<String, (Instant, (Vec<Value>, i64))>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (Instant, (Vec<Value>, i64))>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cached_search<F>(key: String, ttl: Duration, fetch: F) -> Result<(Vec<Value>, i64), String>
+where
+    F: FnOnce() -> Result<(Vec<Value>, i64), String>,
+{
+    if let Some((at, value)) = search_cache().lock().unwrap().get(&key).cloned() {
+        if at.elapsed() < ttl {
+            return Ok(value);
+        }
+    }
+    let outcome = fetch()?;
+    let mut cache = search_cache().lock().unwrap();
+    if cache.len() > 64 {
+        cache.clear();
+    }
+    cache.insert(key, (Instant::now(), outcome.clone()));
+    Ok(outcome)
 }
 
 fn search_modrinth(
@@ -366,14 +418,17 @@ fn search_modrinth(
     if offset != 0 {
         params.push(("offset", offset.max(0).to_string()));
     }
-    let data = modrinth_get("/search", &params, 45)?;
-    let hits = data
-        .get("hits")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let total = int_of(data.get("total_hits"), 0);
-    Ok((hits, total))
+    let key = format!("modrinth|{project_type}|{game_version}|{loader}|{query}|{offset}");
+    cached_search(key, Duration::from_secs(180), || {
+        let data = modrinth_get("/search", &params, 45)?;
+        let hits = data
+            .get("hits")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let total = int_of(data.get("total_hits"), 0);
+        Ok((hits, total))
+    })
 }
 
 pub(crate) fn mod_versions(
@@ -2131,17 +2186,12 @@ fn pack_install(
         } else {
             title.to_string()
         };
-        let mut state_map = read_packs_state(&root);
-        let mut bucket = match state_map.get(kind) {
-            Some(Value::Object(map)) => map.clone(),
-            _ => Map::new(),
-        };
-        bucket.insert(
+        let mut new_entries = Map::new();
+        new_entries.insert(
             project.clone(),
             mod_state_entry(&version, &file, &project, slug, &entry_title, &source, icon_url),
         );
-        state_map.insert(kind.to_string(), Value::Object(bucket));
-        write_packs_state(&root, &state_map);
+        merge_packs_state(&root, kind, new_entries);
         if kind == "datapack" {
             sync_datapacks_to_worlds(&root);
         }
@@ -2335,17 +2385,12 @@ fn pack_update(
         };
         let title = val_str(entry.get("title"));
         let icon_url = val_str(entry.get("icon_url"));
-        let mut state_map = read_packs_state(&root);
-        let mut bucket = match state_map.get(kind) {
-            Some(Value::Object(map)) => map.clone(),
-            _ => Map::new(),
-        };
-        bucket.insert(
+        let mut updated_entry = Map::new();
+        updated_entry.insert(
             project.clone(),
             mod_state_entry(&latest, &file, &project, &entry_slug, &title, &source, &icon_url),
         );
-        state_map.insert(kind.to_string(), Value::Object(bucket));
-        write_packs_state(&root, &state_map);
+        merge_packs_state(&root, kind, updated_entry);
         if kind == "datapack" {
             sync_datapacks_to_worlds(&root);
         }

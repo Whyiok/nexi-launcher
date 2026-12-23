@@ -182,6 +182,28 @@ fn write_mods_state(root: &Path, data: &Map<String, Value>) {
     let _ = util::write_json(&root.join("installed_mods.json"), &Value::Object(data.clone()));
 }
 
+fn mods_state_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+/// Merge freshly installed entries into `installed_mods.json` under a lock.
+/// Parallel downloads finish in any order, so a plain read-modify-write from
+/// each worker would drop the other workers' entries.
+fn merge_mods_state(root: &Path, entries: Map<String, Value>) {
+    if entries.is_empty() {
+        return;
+    }
+    let _guard = mods_state_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut state_map = read_mods_state(root);
+    for (project, value) in entries {
+        state_map.insert(project, value);
+    }
+    write_mods_state(root, &state_map);
+}
+
 fn read_modrinth_cache(root: &Path) -> Map<String, Value> {
     let mut data = match util::read_json(&root.join(MODRINTH_CACHE_FILE)) {
         Some(Value::Object(map)) => map,
@@ -368,13 +390,13 @@ fn modrinth_get(
     params: &[(&str, String)],
     timeout_secs: u64,
 ) -> Result<Value, String> {
-    let mut url = format!("{}{}", config::MODRINTH_API, path);
-    if !params.is_empty() {
-        url.push('?');
-        url.push_str(&encode_query(params));
-    }
-    match crate::net::http_get(&url, timeout_secs) {
-        Ok(raw) => serde_json::from_slice(&raw).map_err(|error| error.to_string()),
+    let query = if params.is_empty() {
+        String::new()
+    } else {
+        encode_query(params)
+    };
+    match crate::net::modrinth_get_json(path, &query, timeout_secs) {
+        Ok(value) => Ok(value),
         Err(error) => {
             if http_status(&error).is_some() {
                 Err(error)
@@ -1201,7 +1223,7 @@ fn mods_install_value(
                 "error": format!("No files for {where_text}{suffix}."),
             }));
         }
-        let mut state_map = read_mods_state(&root);
+        let mut new_entries: Map<String, Value> = Map::new();
         let mut pending: VecDeque<Value> = VecDeque::new();
         pending.push_back(versions[0].clone());
         let mut handled: HashSet<String> = HashSet::new();
@@ -1251,7 +1273,7 @@ fn mods_install_value(
                 }
             }
             let entry_slug = if project == project_id { slug } else { "" };
-            state_map.insert(
+            new_entries.insert(
                 project.clone(),
                 mod_state_entry(&version, &file, &project, entry_slug, "", &source, ""),
             );
@@ -1266,9 +1288,7 @@ fn mods_install_value(
                 }
             }
         }
-        if !state_map.is_empty() {
-            write_mods_state(&root, &state_map);
-        }
+        merge_mods_state(&root, new_entries);
         if !installed.is_empty() {
             let message = format!("Installed: {}", installed.join(", "));
             status(state, "mods", &message, false);
@@ -1500,7 +1520,6 @@ fn mods_update_value(
                 let _ = fs::remove_file(old_path);
             }
         }
-        let mut state_map = read_mods_state(&root);
         let entry_slug = {
             let value = truthy_str(entry.get("slug"));
             if !slug.is_empty() {
@@ -1510,11 +1529,12 @@ fn mods_update_value(
             }
         };
         let title = val_str(entry.get("title"));
-        state_map.insert(
+        let mut updated_entry = Map::new();
+        updated_entry.insert(
             project.clone(),
             mod_state_entry(&latest, &file, &project, &entry_slug, &title, &source, ""),
         );
-        write_mods_state(&root, &state_map);
+        merge_mods_state(&root, updated_entry);
         let mut version = val_str(latest.get("version_number"));
         if version.is_empty() {
             version = val_str(latest.get("name"));
@@ -1824,7 +1844,7 @@ fn mods_update_all(state: &Arc<AppState>, args: &[Value]) -> Value {
                 Err(exc) => failed.push(format!("{name}: {exc}")),
             }
         }
-        write_mods_state(&root, &state_map);
+        merge_mods_state(&root, state_map);
         let mut parts: Vec<String> = vec![format!("Updated {} mod(s)", updated.len())];
         if !skipped.is_empty() {
             parts.push(format!("{} already up to date", skipped.len()));
@@ -2245,11 +2265,12 @@ fn mods_change_version_value(
             }
         };
         let title = val_str(entry.get("title"));
-        state_map.insert(
+        let mut switched_entry = Map::new();
+        switched_entry.insert(
             project.clone(),
             mod_state_entry(&version, &file, &project, &entry_slug, &title, &source, ""),
         );
-        write_mods_state(&root, &state_map);
+        merge_mods_state(&root, switched_entry);
         let mut label = val_str(version.get("version_number"));
         if label.is_empty() {
             label = val_str(version.get("name"));

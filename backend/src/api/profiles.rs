@@ -340,6 +340,7 @@ pub fn build_state(core: &Core) -> Value {
         "java": core.java_path,
         "proxy": core.proxy,
         "dns": core.dns,
+        "modrinth_mirror": core.modrinth_mirror,
         "accounts": accounts,
         "active_account": if active_account.is_some() { core.active_account_id.clone() } else { String::new() },
         "nexi": {

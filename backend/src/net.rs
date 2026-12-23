@@ -1,12 +1,12 @@
 //! HTTP client, proxy/DNS settings and the in-memory network log
 //! (port of the core of ``nexi/net.py``).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use chrono::Local;
@@ -18,6 +18,7 @@ static NETWORK_LOG: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 static NETWORK_SEQ: Mutex<u64> = Mutex::new(0);
 static PROXY: RwLock<String> = RwLock::new(String::new());
 static DNS: RwLock<String> = RwLock::new(String::new());
+static MODRINTH_MIRROR: AtomicBool = AtomicBool::new(false);
 static FAILED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
 pub fn sanitize_url(url: &str) -> String {
@@ -81,6 +82,14 @@ pub fn dns_value() -> String {
     DNS.read().unwrap().clone()
 }
 
+pub fn set_modrinth_mirror(enabled: bool) {
+    MODRINTH_MIRROR.store(enabled, Ordering::SeqCst);
+}
+
+pub fn modrinth_mirror_enabled() -> bool {
+    MODRINTH_MIRROR.load(Ordering::SeqCst)
+}
+
 pub fn reset_host_state() {
     *FAILED.lock().unwrap() = Some(HashSet::new());
 }
@@ -106,17 +115,35 @@ pub fn note_failed_host(host: &str) {
     guard.get_or_insert_with(HashSet::new).insert(host.to_lowercase());
 }
 
+/// Agents keep ureq's connection pool, so repeated requests to the same host
+/// (searching Modrinth while typing) reuse the TLS connection instead of
+/// paying a fresh handshake every time. Keyed by proxy settings and timeout.
+fn agent_pool() -> &'static Mutex<HashMap<(String, u64), ureq::Agent>> {
+    static POOL: OnceLock<Mutex<HashMap<(String, u64), ureq::Agent>>> = OnceLock::new();
+    POOL.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 fn agent(timeout: Duration) -> ureq::Agent {
+    let proxy = proxy_url();
+    let key = (proxy.clone(), timeout.as_secs());
+    if let Some(agent) = agent_pool().lock().unwrap().get(&key).cloned() {
+        return agent;
+    }
     let mut builder = ureq::AgentBuilder::new()
         .timeout(timeout)
         .user_agent(config::USER_AGENT);
-    let proxy = proxy_url();
     if !proxy.is_empty() {
         if let Ok(parsed) = ureq::Proxy::new(&proxy) {
             builder = builder.proxy(parsed);
         }
     }
-    builder.build()
+    let agent = builder.build();
+    let mut pool = agent_pool().lock().unwrap();
+    if pool.len() > 16 {
+        pool.clear();
+    }
+    pool.insert(key, agent.clone());
+    agent
 }
 
 pub fn url_host(url: &str) -> String {
@@ -138,10 +165,21 @@ fn check_public(url: &str) -> Result<(), String> {
 }
 
 fn error_text(error: ureq::Error) -> String {
+    error_text_limit(error, Some(200))
+}
+
+/// ``limit`` cuts the response body for log lines. JSON callers must pass
+/// ``None``: Microsoft's ``authorization_pending`` payload is longer than
+/// 200 characters and a cut body no longer parses as JSON.
+fn error_text_limit(error: ureq::Error, limit: Option<usize>) -> String {
     match error {
         ureq::Error::Status(code, response) => {
             let text = response.into_string().unwrap_or_default();
-            format!("HTTP {code}: {}", text.chars().take(200).collect::<String>())
+            let text = match limit {
+                Some(max) => text.chars().take(max).collect::<String>(),
+                None => text,
+            };
+            format!("HTTP {code}: {text}")
         }
         ureq::Error::Transport(transport) => transport.to_string(),
     }
@@ -174,6 +212,109 @@ pub fn http_get(url: &str, timeout_secs: u64) -> Result<Vec<u8>, String> {
             Err(text)
         }
     }
+}
+
+fn modrinth_fetch_json(url: &str, timeout_secs: u64) -> Result<Value, String> {
+    let raw = http_get(url, timeout_secs)?;
+    serde_json::from_slice(&raw).map_err(|error| format!("Invalid JSON from {url}: {error}"))
+}
+
+/// Request a Modrinth v2 path through the MCIM mirror and the official API
+/// at the same time. Whichever answers with valid JSON first wins; the mirror
+/// is retried a few times while the official API is still pending, because
+/// the mirror's edge occasionally answers 522 for a few seconds.
+pub fn modrinth_get_json(path: &str, query: &str, timeout_secs: u64) -> Result<Value, String> {
+    let suffix = if query.is_empty() {
+        path.to_string()
+    } else {
+        format!("{path}?{query}")
+    };
+    let official_url = format!("{}{}", config::MODRINTH_API, suffix);
+    if !modrinth_mirror_enabled() {
+        return modrinth_fetch_json(&official_url, timeout_secs);
+    }
+    let mirror_url = format!("{}{}", config::MODRINTH_MIRROR_API, suffix);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (tx, rx) = std::sync::mpsc::channel::<(bool, Result<Value, String>)>();
+    {
+        let tx = tx.clone();
+        let cancel = cancel.clone();
+        std::thread::spawn(move || {
+            let mut last = String::new();
+            for _ in 0..3 {
+                if cancel.load(Ordering::SeqCst) {
+                    return;
+                }
+                match modrinth_fetch_json(&mirror_url, timeout_secs) {
+                    Ok(value) => {
+                        let _ = tx.send((true, Ok(value)));
+                        return;
+                    }
+                    Err(error) => {
+                        last = error;
+                        if last.starts_with("HTTP 404") {
+                            break;
+                        }
+                    }
+                }
+            }
+            let _ = tx.send((true, Err(last)));
+        });
+    }
+    {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send((false, modrinth_fetch_json(&official_url, timeout_secs)));
+        });
+    }
+    drop(tx);
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs + 2);
+    let mut mirror_error = String::new();
+    let mut official_error = String::new();
+    let mut mirror_done = false;
+    let mut official_done = false;
+    while !(mirror_done && official_done) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match rx.recv_timeout(remaining) {
+            Ok((is_mirror, result)) => match result {
+                Ok(value) => {
+                    cancel.store(true, Ordering::SeqCst);
+                    return Ok(value);
+                }
+                Err(error) => {
+                    if is_mirror {
+                        mirror_done = true;
+                        mirror_error = error;
+                    } else {
+                        official_done = true;
+                        official_error = error.clone();
+                        if error.starts_with("HTTP ") {
+                            cancel.store(true, Ordering::SeqCst);
+                            return Err(error);
+                        }
+                    }
+                }
+            },
+            Err(_) => break,
+        }
+    }
+    cancel.store(true, Ordering::SeqCst);
+    if !official_error.is_empty() {
+        Err(official_error)
+    } else if !mirror_error.is_empty() {
+        Err(mirror_error)
+    } else {
+        Err("Modrinth is unreachable".to_string())
+    }
+}
+
+/// Mirror URL for a `cdn.modrinth.com` file, if it is one.
+pub fn modrinth_cdn_mirror(url: &str) -> Option<String> {
+    url.strip_prefix(config::MODRINTH_CDN)
+        .map(|rest| format!("{}{}", config::MODRINTH_MIRROR_CDN, rest))
 }
 
 pub fn http_get_string(url: &str, timeout_secs: u64) -> Result<String, String> {
@@ -237,7 +378,7 @@ pub fn http_json_request(
             }
             serde_json::from_str(&text).map_err(|error| format!("Invalid JSON: {error}"))
         }
-        Err(error) => Err(error_text(error)),
+        Err(error) => Err(error_text_limit(error, None)),
     }
 }
 
@@ -322,7 +463,7 @@ pub fn probe_url(url: &str, timeout_secs: u64) -> Value {
 }
 
 fn network_targets() -> Vec<(&'static str, &'static str, &'static str, String)> {
-    vec![
+    let mut targets = vec![
         ("launchermeta", "Mojang launcher metadata", "game", "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json".into()),
         ("piston-meta", "Mojang version metadata", "game", "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json".into()),
         ("piston-data", "Mojang game files", "game", "https://piston-data.mojang.com/".into()),
@@ -352,7 +493,16 @@ fn network_targets() -> Vec<(&'static str, &'static str, &'static str, String)> 
         ("prism-meta", "Prism meta (NeoForge fallback)", "loaders", "https://meta.prismlauncher.org/v1/net.neoforged/index.json".into()),
         ("github-api", "GitHub API (updates)", "updates", "https://api.github.com/".into()),
         ("github-files", "GitHub release files", "updates", "https://objects.githubusercontent.com/".into()),
-    ]
+    ];
+    if modrinth_mirror_enabled() {
+        targets.push((
+            "modrinth-mirror",
+            "Modrinth mirror (MCIM)",
+            "mods",
+            format!("{}/tag/game_version", config::MODRINTH_MIRROR_API),
+        ));
+    }
+    targets
 }
 
 pub fn network_check() -> Value {
@@ -417,6 +567,20 @@ pub fn network_check() -> Value {
 
 /// Download *url* to *target*, reporting progress to *on_progress*.
 /// Returns the number of bytes written.
+/// One lock per destination file. Parallel installs (a batch of mods, or a
+/// shared dependency) must not write the same `.part` file at the same time.
+fn download_lock(target: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    let key = target.to_path_buf();
+    let mut map = LOCKS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap();
+    map.entry(key)
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
+
 pub fn download_file<F>(
     url: &str,
     target: &Path,
@@ -432,6 +596,8 @@ where
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
+    let lock = download_lock(target);
+    let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let tmp = target.with_extension(format!(
         "{}.part",
         target
@@ -440,14 +606,34 @@ where
             .unwrap_or_default()
     ));
     let agent = agent(Duration::from_secs(timeout_secs));
-    let response = agent
-        .get(url)
-        .call()
-        .map_err(|error| {
-            let text = error_text(error);
-            network_event("error", &format!("GET {}: {}", sanitize_url(url), text));
-            text
-        })?;
+    let mut candidates = Vec::new();
+    if modrinth_mirror_enabled() {
+        if let Some(mirror) = modrinth_cdn_mirror(url) {
+            // Two attempts: the mirror edge intermittently answers 522.
+            candidates.push(mirror.clone());
+            candidates.push(mirror);
+        }
+    }
+    candidates.push(url.to_string());
+    let mut response = None;
+    let mut last_error = String::new();
+    for candidate in &candidates {
+        match agent.get(candidate).call() {
+            Ok(resp) => {
+                response = Some(resp);
+                break;
+            }
+            Err(error) => {
+                let text = error_text(error);
+                network_event("error", &format!("GET {}: {}", sanitize_url(candidate), text));
+                last_error = text;
+            }
+        }
+    }
+    let response = match response {
+        Some(resp) => resp,
+        None => return Err(last_error),
+    };
     let total = expected_size
         .or_else(|| {
             response

@@ -17,6 +17,7 @@ page can show a translated sentence instead of a raw provider message.
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
 import re
@@ -85,6 +86,19 @@ _settings = {}
 _history = []
 _chats = []
 _active_chat = ""
+
+# Agent runtime: the current turn can be stopped or steered while the chat
+# action is still running on the plugin host thread, and queued messages live
+# on the chat object so they survive switching chats and restarts.
+_agent_lock = threading.RLock()
+_cancel_event = None
+_steer_messages = []
+_agent_stats = {"steps": 0, "tokens": 0, "started": 0.0}
+_turn_path = None
+_memory_path = None
+_memory = []
+_turn_snapshot = None
+_current_turn_chat = ""
 
 
 # --------------------------------------------------------------------- logs
@@ -163,6 +177,7 @@ def _defaults():
         "temperature": 0.7,
         "system_prompt": "",
         "use_context": True,
+        "trusted_tools": [],
         "keys": {},
     }
 
@@ -268,6 +283,11 @@ def _load_state():
             pass
         if "use_context" in stored:
             settings["use_context"] = bool(stored.get("use_context"))
+        trusted = stored.get("trusted_tools")
+        if isinstance(trusted, list):
+            settings["trusted_tools"] = [
+                str(name) for name in trusted
+                if isinstance(name, str) and name in CONFIRM_TOOLS][:len(CONFIRM_TOOLS)]
         keys = stored.get("keys")
         if isinstance(keys, dict):
             settings["keys"] = {
@@ -303,7 +323,8 @@ def _clean_messages(items):
 def _blank_chat():
     now = time.time()
     return {"id": secrets.token_hex(6), "title": "", "created": now,
-            "updated": now, "messages": []}
+            "updated": now, "messages": [], "queue": [], "plan": [],
+            "summary": "", "summary_upto": 0}
 
 
 def _chat_title(chat):
@@ -363,12 +384,32 @@ def _load_chats():
         if any(item["id"] == ident for item in chats):
             continue
         messages = _clean_messages(entry.get("messages"))
+        queue = []
+        for item in entry.get("queue") if isinstance(entry.get("queue"), list) else []:
+            if not isinstance(item, dict):
+                continue
+            text = str(item.get("text") or "").strip()
+            if not text:
+                continue
+            queue.append({"id": str(item.get("id") or secrets.token_hex(4)),
+                          "text": text[:MAX_MESSAGE_CHARS],
+                          "at": _as_float(item.get("at")) or time.time()})
+        plan = []
+        for item in entry.get("plan") if isinstance(entry.get("plan"), list) else []:
+            if isinstance(item, dict) and str(item.get("text") or "").strip():
+                plan.append({"text": str(item.get("text"))[:200],
+                             "status": str(item.get("status") or "pending")})
         chats.append({
             "id": ident,
             "title": str(entry.get("title") or "")[:120],
             "created": _as_float(entry.get("created")) or time.time(),
             "updated": _as_float(entry.get("updated")) or time.time(),
             "messages": messages,
+            "queue": queue[-20:],
+            "plan": plan[:20],
+            "summary": str(entry.get("summary") or "")[:4000],
+            "summary_upto": max(0, min(len(messages),
+                                       int(_as_float(entry.get("summary_upto"))))),
         })
     if not chats:
         # The first versions kept one bare conversation in history.json; it
@@ -398,7 +439,11 @@ def _save_chats():
             "active": _active_chat,
             "chats": [{"id": chat["id"], "title": chat["title"],
                        "created": chat["created"], "updated": chat["updated"],
-                       "messages": chat["messages"]}
+                       "messages": chat["messages"],
+                       "queue": chat.get("queue") or [],
+                       "plan": chat.get("plan") or [],
+                       "summary": chat.get("summary") or "",
+                       "summary_upto": chat.get("summary_upto") or 0}
                       for chat in _chats],
         })
 
@@ -426,6 +471,206 @@ def _save_settings():
 
 def _save_history():
     _save_chats()
+
+
+# --------------------------------------------------------------- agent state
+
+def _load_memory():
+    global _memory
+    payload = _load_json(_memory_path, {})
+    items = payload.get("memory") if isinstance(payload, dict) else None
+    _memory = [str(item)[:500] for item in items
+               if isinstance(item, (str, int, float)) and str(item).strip()][:100] \
+        if isinstance(items, list) else []
+
+
+def _save_memory():
+    _write_json(_memory_path, {"memory": list(_memory)})
+
+
+def _memory_block():
+    with _lock:
+        items = list(_memory)
+    if not items:
+        return ""
+    return ("Long-term memory about the player. Use it when it helps and do not "
+            "read it aloud verbatim:\n" + "\n".join("- " + item for item in items))
+
+
+def _trusted_tools():
+    with _lock:
+        return set(_settings.get("trusted_tools") or [])
+
+
+def _trust_tools(names):
+    with _lock:
+        current = [name for name in (_settings.get("trusted_tools") or [])
+                   if name in CONFIRM_TOOLS]
+        for name in names:
+            if name in CONFIRM_TOOLS and name not in current:
+                current.append(name)
+        _settings["trusted_tools"] = current
+        _save_settings()
+        return list(current)
+
+
+def _public_queue(chat=None):
+    with _lock:
+        target = chat if chat is not None else _active_chat_obj()
+        return [{"id": item["id"], "text": item["text"],
+                 "at": item.get("at") or 0}
+                for item in (target.get("queue") or [])]
+
+
+def _public_plan(chat=None):
+    with _lock:
+        target = chat if chat is not None else _active_chat_obj()
+        return [{"text": str(item.get("text") or ""),
+                 "status": str(item.get("status") or "pending")}
+                for item in (target.get("plan") or [])]
+
+
+def _set_plan(steps):
+    with _lock:
+        chat = _active_chat_obj()
+        chat["plan"] = steps[:20]
+        chat["updated"] = time.time()
+        _save_chats()
+        return _public_plan(chat)
+
+
+def _context_info(history, summary="", summary_upto=0):
+    with _lock:
+        settings = dict(_settings)
+    system_chars = len(_system_text(settings))
+    memory = _memory_block()
+    memory_chars = len(memory)
+    summary_chars = len(summary or "")
+    recent = history[summary_upto:] if summary else history
+    recent_chars = sum(len(str(item.get("text") or "")) for item in recent)
+    total = system_chars + summary_chars + recent_chars
+    limit = MAX_HISTORY_CHARS * 2
+    return {
+        "messages": len(history),
+        "recent_messages": len(recent),
+        "summarized_messages": summary_upto,
+        "chars": total,
+        "limit": limit,
+        "percent": min(100, int(round(total * 100 / max(1, limit)))),
+        "system_chars": system_chars,
+        "memory_chars": memory_chars,
+        "summary_chars": summary_chars,
+        "recent_chars": recent_chars,
+        "tokens_estimate": max(1, total // 4),
+        "summary": summary or "",
+    }
+
+
+def _begin_turn():
+    global _cancel_event, _steer_messages, _agent_stats, _current_turn_chat
+    with _agent_lock:
+        _cancel_event = threading.Event()
+        _steer_messages = []
+        _current_turn_chat = _active_chat
+        _agent_stats = {"steps": 0, "tokens": 0, "started": time.time()}
+
+
+def _end_turn():
+    global _cancel_event, _steer_messages, _agent_stats
+    with _agent_lock:
+        stats = dict(_agent_stats)
+        stats["elapsed"] = round(time.time() - float(stats.get("started") or
+                                                     time.time()), 2)
+        _cancel_event = None
+        _steer_messages = []
+        _agent_stats = {"steps": 0, "tokens": 0, "started": 0.0}
+        return stats
+
+
+def _is_cancelled():
+    with _agent_lock:
+        event = _cancel_event
+    return bool(event and event.is_set())
+
+
+def _check_cancel():
+    if _is_cancelled():
+        raise ApiFailure("stopped", "")
+
+
+def _take_steer():
+    with _agent_lock:
+        if not _steer_messages:
+            return []
+        items = list(_steer_messages)
+        _steer_messages.clear()
+        return items
+
+
+def _steer_count():
+    with _agent_lock:
+        return len(_steer_messages)
+
+
+def _add_stat(**fields):
+    with _agent_lock:
+        for key, value in fields.items():
+            if key == "tokens":
+                _agent_stats["tokens"] = int(_agent_stats.get("tokens") or 0) \
+                    + int(value or 0)
+            elif key == "steps":
+                _agent_stats["steps"] = int(value or 0)
+        return dict(_agent_stats)
+
+
+def _public_stats():
+    with _agent_lock:
+        stats = dict(_agent_stats)
+        stats["steer"] = _steer_count()
+        return stats
+
+
+def _public_unfinished():
+    with _agent_lock:
+        snapshot = _turn_snapshot
+    if not isinstance(snapshot, dict) or not snapshot.get("text"):
+        return None
+    return {"text": str(snapshot.get("text") or ""),
+            "steps": snapshot.get("trace") or [],
+            "at": _as_float(snapshot.get("at")),
+            "chat": str(snapshot.get("chat") or "")}
+
+
+def _save_turn_snapshot(text, messages, trace, reasoning=""):
+    global _turn_snapshot
+    snapshot = {"chat": _current_turn_chat or _active_chat, "text": text,
+                "messages": messages, "trace": trace,
+                "reasoning": reasoning or "", "at": time.time()}
+    with _agent_lock:
+        _turn_snapshot = snapshot
+    _write_json(_turn_path, snapshot)
+
+
+def _clear_turn_snapshot():
+    global _turn_snapshot
+    with _agent_lock:
+        _turn_snapshot = None
+    if _turn_path is not None:
+        try:
+            os.remove(_turn_path)
+        except OSError:
+            pass
+
+
+def _load_turn_snapshot():
+    global _turn_snapshot
+    payload = _load_json(_turn_path, {})
+    if (isinstance(payload, dict) and isinstance(payload.get("text"), str)
+            and payload.get("text").strip()
+            and isinstance(payload.get("messages"), list)):
+        _turn_snapshot = payload
+    else:
+        _turn_snapshot = None
 
 
 # ------------------------------------------------------------------ secrets
@@ -466,6 +711,7 @@ def _settings_block():
             if settings.get("temperature") is not None else 0.7),
         "system_prompt": settings.get("system_prompt") or DEFAULT_PROMPT,
         "use_context": bool(settings.get("use_context")),
+        "trusted_tools": list(settings.get("trusted_tools") or []),
         "has_key": bool(plain),
         "key_hint": hint,
         "key_hosts": hosts,
@@ -570,8 +816,10 @@ def _stream_request(base, payload, key, on_delta, on_thought=None):
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     request = urllib.request.Request(_chat_url(base), data=body,
                                      headers=headers, method="POST")
+    _check_cancel()
     content = ""
     calls = {}
+    usage = None
     started = time.time()
     first_at = [0.0]
 
@@ -598,6 +846,8 @@ def _stream_request(base, payload, key, on_delta, on_thought=None):
                 if not isinstance(data, dict):
                     raise ApiFailure("bad_response", "not a JSON object")
                 _note("stream: the provider answered with plain JSON")
+                if isinstance(data.get("usage"), dict):
+                    usage = data.get("usage")
                 push(_reply_text(data))
                 if on_thought:
                     message = _chat_message(data)
@@ -608,6 +858,7 @@ def _stream_request(base, payload, key, on_delta, on_thought=None):
                         on_thought(thought)
                 return data
             for raw in response:
+                _check_cancel()
                 line = raw.decode("utf-8", "replace").strip()
                 if not line or line.startswith(":") or line.startswith("event:"):
                     continue
@@ -622,6 +873,8 @@ def _stream_request(base, payload, key, on_delta, on_thought=None):
                     continue
                 if not isinstance(chunk, dict):
                     continue
+                if isinstance(chunk.get("usage"), dict):
+                    usage = chunk.get("usage")
                 error = chunk.get("error")
                 if error:
                     detail = (error.get("message")
@@ -686,7 +939,10 @@ def _stream_request(base, payload, key, on_delta, on_thought=None):
         message["tool_calls"] = tool_calls
     _note(f"stream: {len(content)} chars, {len(calls)} tool call(s) in "
           f"{int((time.time() - started) * 1000)} ms")
-    return {"choices": [{"message": message}]}
+    result = {"choices": [{"message": message}]}
+    if isinstance(usage, dict):
+        result["usage"] = usage
+    return result
 
 
 # ------------------------------------------------------------------ context
@@ -791,13 +1047,27 @@ def _system_text(settings):
         context = _context_block()
         if context:
             parts.append(context)
+    memory = _memory_block()
+    if memory:
+        parts.append(memory)
+    parts.append(
+        "You are a full agent: for a task with several steps call "
+        "update_plan with a short plan (pending / active / done) and keep it "
+        "updated as you work. Use remember to store durable facts or "
+        "preferences the player tells you about themselves, list_memory to "
+        "recall them and forget_memory to remove one; never store passwords, "
+        "API keys or tokens. If the player sends a steering message while you "
+        "work, treat it as updated instructions for the current task. If a "
+        "tool fails, fix the arguments or choose another approach instead of "
+        "repeating the same call."
+    )
     return "\n\n".join(parts)[:MAX_HISTORY_CHARS]
 
 
-def _history_messages(history):
+def _history_messages(history, skip=0):
     budget = MAX_HISTORY_CHARS // 2
     picked = []
-    for item in reversed(history[-CONTEXT_MESSAGES:]):
+    for item in reversed(history[max(0, int(skip or 0)):][-CONTEXT_MESSAGES:]):
         content = str(item.get("text") or "")
         if not content:
             continue
@@ -811,6 +1081,106 @@ def _history_messages(history):
             break
     picked.reverse()
     return picked
+
+
+def _fallback_summary(older):
+    lines = []
+    for item in older[-12:]:
+        role = "Player" if item.get("role") == "user" else "Axi"
+        text = " ".join(str(item.get("text") or "").split())
+        if text:
+            lines.append(f"{role}: {text[:220]}")
+    return "Earlier conversation:\n" + "\n".join(lines)
+
+
+def _summarize_older(chat, history, base, model, key, force=False):
+    """Compress the older half of the conversation into a short summary."""
+    if not history:
+        return 0
+    total_chars = sum(len(str(item.get("text") or "")) for item in history)
+    if (not force and len(history) <= CONTEXT_MESSAGES
+            and total_chars <= MAX_HISTORY_CHARS // 2):
+        return 0
+    with _lock:
+        upto = max(0, min(len(history), int(chat.get("summary_upto") or 0)))
+        keep = 4 if force else max(4, CONTEXT_MESSAGES // 2)
+        cut = max(upto, len(history) - keep)
+        if cut - upto < (2 if force else 4):
+            return 0
+        older = [{"role": item.get("role"), "text": item.get("text")}
+                 for item in history[upto:cut]]
+        previous = str(chat.get("summary") or "")
+    transcript = "\n".join(
+        f"{'Player' if item['role'] == 'user' else 'Axi'}: "
+        f"{str(item.get('text') or '')[:1200]}" for item in older)
+    prompt = (
+        "You compress older parts of a conversation between a player and Axi, "
+        "the Nexi Launcher assistant. Write a compact factual summary in the "
+        "player's language: goals, decisions, builds, mods, settings and "
+        "unfinished tasks. Keep names, versions and paths exact. Do not add "
+        "new facts. Keep it under 1200 characters."
+    )
+    if previous:
+        prompt += "\n\nPrevious summary to merge:\n" + previous
+    summary = ""
+    try:
+        data = _model_request(base, model, key, [
+            {"role": "system", "content": prompt},
+            {"role": "user", "content": transcript},
+        ], with_tools=False)
+        summary = _reply_text(data).strip()
+    except ApiFailure:
+        summary = ""
+    if not summary:
+        summary = _fallback_summary(older)
+        if previous:
+            summary = previous + "\n" + summary
+    with _lock:
+        chat["summary"] = summary[:4000]
+        chat["summary_upto"] = cut
+        chat["updated"] = time.time()
+        _save_chats()
+    _note(f"context compressed: messages {upto}..{cut} summarized "
+          f"({len(summary)} chars)")
+    return cut - upto
+
+
+def _context_payload(chat=None):
+    with _lock:
+        target = chat if chat is not None else _active_chat_obj()
+        history = list(target.get("messages") or [])
+        summary = str(target.get("summary") or "")
+        upto = int(target.get("summary_upto") or 0)
+        info = _context_info(history, summary, upto)
+        info["memory"] = list(_memory)
+        info["plan"] = _public_plan(target)
+        info["queue"] = _public_queue(target)
+        info["stats"] = _public_stats()
+        return info
+
+
+def _chat_extras(chat=None):
+    """The per-chat agent fields the page keeps in sync after every action."""
+    with _lock:
+        target = chat if chat is not None else _active_chat_obj()
+        return {"queue": _public_queue(target),
+                "plan": _public_plan(target),
+                "context": _context_payload(target),
+                "summary": str(target.get("summary") or ""),
+                "unfinished": _public_unfinished()}
+
+
+def _trim_history(chat=None):
+    """Drop the oldest stored messages while keeping summary_upto aligned."""
+    overflow = len(_history) - STORE_LIMIT
+    if overflow <= 0:
+        return
+    del _history[:overflow]
+    with _lock:
+        target = chat if chat is not None else _active_chat_obj()
+        upto = int(target.get("summary_upto") or 0)
+        if upto:
+            target["summary_upto"] = max(0, upto - overflow)
 
 
 def _public_history():
@@ -1271,6 +1641,27 @@ TOOLS = [
          "file": {"type": "string",
                   "description": "File name inside the plugin folder."}},
         ["plugin_id"]),
+    _fn("update_plan",
+        "Set or update the visible task plan for a multi-step task. Call it "
+        "once when you have a plan and again whenever a step changes status.",
+        {"steps": {"type": "array", "maxItems": 12, "items": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Short step text."},
+                "status": {"type": "string",
+                           "enum": ["pending", "active", "done"]}},
+            "required": ["text"]}}},
+        ["steps"]),
+    _fn("remember",
+        "Store one durable fact or preference about the player in long-term "
+        "memory. Use only for facts useful in future chats; never secrets.",
+        {"text": {"type": "string"}}, ["text"]),
+    _fn("forget_memory",
+        "Remove entries from long-term memory that match a query, or all "
+        "entries when query is '*' or empty.",
+        {"query": {"type": "string"}}),
+    _fn("list_memory",
+        "List everything stored in long-term memory."),
 ]
 
 PLUGIN_GUIDE = """Nexi Launcher plugin quick reference.
@@ -1671,12 +2062,11 @@ def _tool_read_logs(args):
         found = _find_profile(profile.get("slug") or "")
         root = (found or {}).get("_root")
     if not root:
-        # The summary from state() is enough for the public fields, but the
-        # bridge keeps the real folder on its own instance records.
-        instance = next((item for item in getattr(_host(), "instances", [])
-                         if str(item.get("_slug")) == str(
-                             profile.get("slug"))), None)
-        root = (instance or {}).get("_root")
+        # state() profiles carry the game folder in "path" but not the
+        # private "_root"; the instance root is its parent.
+        game_dir = str(profile.get("path") or "")
+        if game_dir:
+            root = Path(game_dir).parent
     if not root:
         return {"ok": False, "error": "Could not locate the profile folder."}
     path = instance_log_file(root) if target == "game" \
@@ -2880,6 +3270,59 @@ def _tool_set_network(args):
             "message": "Network settings saved."}
 
 
+def _tool_update_plan(args):
+    raw = args.get("steps") if isinstance(args, dict) else None
+    steps = []
+    for item in raw if isinstance(raw, list) else []:
+        if isinstance(item, str):
+            text, status = item, "pending"
+        elif isinstance(item, dict):
+            text = str(item.get("text") or "").strip()
+            status = str(item.get("status") or "pending").strip().lower()
+        else:
+            continue
+        if not text:
+            continue
+        if status not in ("pending", "active", "done"):
+            status = "pending"
+        steps.append({"text": text[:200], "status": status})
+    plan = _set_plan(steps)
+    return {"ok": True, "plan": plan, "message": f"Plan updated ({len(plan)} steps)."}
+
+
+def _tool_remember(args):
+    text = " ".join(str(args.get("text") or "").split())[:500]
+    if not text:
+        return {"ok": False, "error": "Nothing to remember."}
+    with _lock:
+        if text not in _memory:
+            _memory.append(text)
+            del _memory[:-100]
+        _save_memory()
+        items = list(_memory)
+    return {"ok": True, "memory": items, "message": "Remembered."}
+
+
+def _tool_forget_memory(args):
+    query = str(args.get("query") or "").strip().casefold()
+    with _lock:
+        if not query or query == "*":
+            removed = list(_memory)
+            _memory.clear()
+        else:
+            removed = [item for item in _memory if query in item.casefold()]
+            _memory[:] = [item for item in _memory if query not in item.casefold()]
+        _save_memory()
+        items = list(_memory)
+    return {"ok": True, "removed": removed, "memory": items,
+            "message": f"Forgot {len(removed)} memory item(s)."}
+
+
+def _tool_list_memory(_args):
+    with _lock:
+        return {"ok": True, "memory": list(_memory)}
+
+
 TOOL_HANDLERS = {
     "launcher_state": _tool_launcher_state,
     "list_profiles": _tool_list_profiles,
@@ -2946,6 +3389,10 @@ TOOL_HANDLERS = {
     "read_launcher_file": _tool_read_launcher_file,
     "search_launcher_code": _tool_search_launcher_code,
     "read_plugin_source": _tool_read_plugin_source,
+    "update_plan": _tool_update_plan,
+    "remember": _tool_remember,
+    "forget_memory": _tool_forget_memory,
+    "list_memory": _tool_list_memory,
 }
 
 
@@ -2977,8 +3424,15 @@ def _execute_tool(name, args):
 def _trace(name, args, result):
     ok = bool(result.get("ok", True))
     detail = result.get("message") or result.get("error") or ""
-    return {"role": "tool", "name": name, "ok": ok,
+    return {"role": "tool", "kind": "tool", "name": name, "ok": ok,
             "args": _step_args(args), "text": str(detail)[:1200]}
+
+
+def _reasoning_trace(text):
+    """One reasoning step, kept in order among the tool calls it produced."""
+    return {"role": "tool", "kind": "reasoning", "name": "reasoning",
+            "ok": True, "args": {},
+            "text": str(text or "")[:REASONING_CHARS]}
 
 
 def _tool_preview(name, args):
@@ -3143,16 +3597,64 @@ def _reasoning_text(parts):
     return text[:REASONING_CHARS]
 
 
+READ_ONLY_TOOLS = {
+    "launcher_state", "list_profiles", "list_versions", "list_loader_builds",
+    "search_content", "web_search", "web_open", "read_logs",
+    "diagnose_profile", "read_profile_file", "list_plugins", "get_plugin_docs",
+    "list_skills", "read_skill", "list_launcher_files", "read_launcher_file",
+    "search_launcher_code", "read_plugin_source", "list_contents",
+    "list_mod_versions", "check_mod_updates", "list_world_backups",
+    "list_servers", "ping_servers", "list_profile_files",
+    "search_profile_files", "optimize_profile", "network_check",
+    "check_updates", "list_memory",
+}
+
+
+def _usage_tokens(data):
+    usage = data.get("usage") if isinstance(data, dict) else None
+    if not isinstance(usage, dict):
+        return 0
+    for key in ("total_tokens", "totalTokens"):
+        try:
+            value = int(usage.get(key) or 0)
+            if value > 0:
+                return value
+        except (TypeError, ValueError):
+            pass
+    total = 0
+    for key in ("prompt_tokens", "completion_tokens", "input_tokens",
+                "output_tokens"):
+        try:
+            total += int(usage.get(key) or 0)
+        except (TypeError, ValueError):
+            pass
+    return total
+
+
 def _run_loop(messages, trace, base, model, key, text, emit=None,
               reasoning=""):
     with_tools = True
     step = 0
     reasoning_parts = [reasoning] if reasoning else []
-    # No step budget: the model decides when it is done. The loop ends with the
-    # first answer that asks for no tools, a confirmation pause, or a provider
-    # error.
+    seen_calls = {}
+    # No step or time limit: the model decides when it is done. The loop ends
+    # with the first answer that asks for no tools, a confirmation pause, a
+    # provider error, or the player pressing Stop.
     while True:
+        _check_cancel()
         step += 1
+        _add_stat(steps=step)
+        steered = _take_steer()
+        if steered:
+            for item in steered:
+                messages.append({"role": "user",
+                                 "content": "[Steering from the player] " + item})
+                trace.append({"role": "tool", "kind": "steer", "name": "steer",
+                              "ok": True, "args": {}, "text": item[:1200]})
+            if emit:
+                emit("steered", texts=steered)
+        _save_turn_snapshot(text, messages, trace,
+                            _reasoning_text(reasoning_parts))
         emitted = []
         thoughts = []
 
@@ -3164,25 +3666,50 @@ def _run_loop(messages, trace, base, model, key, text, emit=None,
         def thought(piece):
             thoughts.append(str(piece))
             if emit:
-                emit("thought", text=piece)
+                emit("thought", id=f"{step}-reason", text=piece)
 
         _note(f"step {step}: asking {model} "
               f"({len(messages)} msgs, tools={'on' if with_tools else 'off'}, "
               f"stream={'on' if emit else 'off'})")
-        try:
-            data = _model_request(base, model, key, messages, with_tools,
-                                  delta, thought)
-        except ApiFailure as exc:
-            if with_tools and exc.code == "http" and not emitted:
-                # A few local servers reject the tools field; answer as a
-                # plain chat instead of failing the whole turn.
-                _note("provider rejected the tools field; answering without "
-                      "tools", "warn")
-                with_tools = False
-                data = _model_request(base, model, key, messages, False,
+        if emit:
+            emit("status", text="Thinking:", step=step)
+        data = None
+        attempts = 0
+        tools_rejected = False
+        while True:
+            try:
+                _check_cancel()
+                data = _model_request(base, model, key, messages, with_tools,
                                       delta, thought)
-            else:
+                break
+            except ApiFailure as exc:
+                if exc.code == "stopped":
+                    raise
+                if (with_tools and not tools_rejected and exc.code == "http"
+                        and not emitted):
+                    tools_rejected = True
+                    with_tools = False
+                    _note("provider rejected the tools field; answering "
+                          "without tools", "warn")
+                    continue
+                retryable = exc.code in ("network", "server", "http",
+                                         "bad_response")
+                if retryable and not emitted and attempts < 2:
+                    attempts += 1
+                    _note(f"request failed ({exc.code}); retry "
+                          f"{attempts}/2", "warn")
+                    if emit:
+                        emit("status", text=f"Retrying ({attempts}/2):",
+                             step=step)
+                    time.sleep(0.6 * attempts)
+                    continue
                 raise
+        tokens = _usage_tokens(data)
+        stats = _add_stat(tokens=tokens)
+        if emit:
+            emit("stats", steps=step, tokens=stats.get("tokens") or 0,
+                 elapsed=round(time.time() - float(stats.get("started")
+                                                    or time.time()), 1))
         message = _chat_message(data)
         step_reasoning = "".join(thoughts).strip()
         if not step_reasoning:
@@ -3194,12 +3721,29 @@ def _run_loop(messages, trace, base, model, key, text, emit=None,
             if isinstance(plain, str) and plain.strip():
                 step_reasoning = plain.strip()
                 if emit:
-                    emit("thought", text=step_reasoning)
+                    emit("thought", id=f"{step}-reason", text=step_reasoning)
         if step_reasoning:
             reasoning_parts.append(step_reasoning)
+            trace.append(_reasoning_trace(step_reasoning))
         content = _reply_text(data)
         calls = _tool_calls(message)
         if not calls:
+            late = _take_steer()
+            if late:
+                # The player steered while the answer was being written: keep
+                # the partial answer as context and let the model revise it.
+                messages.append({"role": "assistant", "content": content or ""})
+                for item in late:
+                    messages.append({"role": "user",
+                                     "content": "[Steering from the player] "
+                                                + item})
+                    trace.append({"role": "tool", "kind": "steer",
+                                  "name": "steer", "ok": True, "args": {},
+                                  "text": item[:1200]})
+                if emit:
+                    emit("steered", texts=late)
+                    emit("status", text="Thinking:", step=step)
+                continue
             _note(f"step {step}: answer {len(content)} chars, no tools")
             return content, trace, _reasoning_text(reasoning_parts)
         _note(f"step {step}: {len(calls)} tool call(s): "
@@ -3209,21 +3753,79 @@ def _run_loop(messages, trace, base, model, key, text, emit=None,
             "content": content,
             "tool_calls": [item["call"] for item in calls],
         })
+        trusted = _trusted_tools()
+        parallel = (len(calls) > 1
+                    and all(entry["name"] in READ_ONLY_TOOLS
+                            for entry in calls))
+        if parallel:
+            for index, entry in enumerate(calls):
+                if emit:
+                    emit("step", id=f"{step}-{index}", phase="start",
+                         name=entry["name"], args=_step_args(entry["args"]))
+                if emit:
+                    emit("status", text=f"{entry['name']}:", step=step)
+            results = [None] * len(calls)
+            with concurrent.futures.ThreadPoolExecutor(
+                    max_workers=min(4, len(calls))) as pool:
+                futures = {
+                    pool.submit(_execute_tool, entry["name"], entry["args"]):
+                        index
+                    for index, entry in enumerate(calls)
+                }
+                for future in concurrent.futures.as_completed(futures):
+                    index = futures[future]
+                    try:
+                        results[index] = future.result()
+                    except Exception as exc:  # noqa: BLE001
+                        results[index] = {"ok": False, "error": str(exc)}
+            for index, entry in enumerate(calls):
+                result = results[index]
+                trace.append(_trace(entry["name"], entry["args"], result))
+                if emit:
+                    emit("step", id=f"{step}-{index}", phase="done",
+                         name=entry["name"],
+                         ok=bool(result.get("ok", True)),
+                         text=str(result.get("message")
+                                  or result.get("error") or "")[:1200])
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": entry["id"],
+                    "content": _json_text(result),
+                })
+            _save_turn_snapshot(text, messages, trace,
+                                _reasoning_text(reasoning_parts))
+            continue
         for index, entry in enumerate(calls):
+            _check_cancel()
             name = entry["name"]
             step_id = f"{step}-{index}"
             if emit:
                 emit("step", id=step_id, phase="start", name=name,
                      args=_step_args(entry["args"]))
-            if name in CONFIRM_TOOLS:
+                emit("status", text=f"{name}:", step=step)
+            if name in CONFIRM_TOOLS and name not in trusted:
                 item = _store_pending(text, messages, calls[index:], trace)
                 item["reasoning"] = _reasoning_text(reasoning_parts)
                 if emit:
                     emit("step", id=step_id, phase="done", name=name,
                          ok=None, text="Waiting for your permission.")
+                    emit("status", text="Waiting for permission.")
+                _clear_turn_snapshot()
                 return item, trace, item["reasoning"]
-            result = _execute_tool(name, entry["args"])
+            signature = name + "|" + json.dumps(entry["args"], sort_keys=True,
+                                                default=str)
+            count = seen_calls.get(signature, 0) + 1
+            seen_calls[signature] = count
+            if count > 2:
+                result = {"ok": False,
+                          "error": "Repeated identical tool call; the same "
+                                   "call already failed twice. Use the earlier "
+                                   "result and try another approach."}
+            else:
+                result = _execute_tool(name, entry["args"])
             trace.append(_trace(name, entry["args"], result))
+            if name == "update_plan" and result.get("ok") and emit:
+                emit("plan", steps=result.get("plan") or [])
             if emit:
                 emit("step", id=step_id, phase="done", name=name,
                      ok=bool(result.get("ok", True)),
@@ -3234,6 +3836,8 @@ def _run_loop(messages, trace, base, model, key, text, emit=None,
                 "tool_call_id": entry["id"],
                 "content": _json_text(result),
             })
+            _save_turn_snapshot(text, messages, trace,
+                                _reasoning_text(reasoning_parts))
 
 
 def _json_text(result):
@@ -3269,8 +3873,8 @@ def _remember_user(text):
                 and last.get("text") == text):
             return
         _history.append({"role": "user", "text": text, "at": now})
-        del _history[:-STORE_LIMIT]
         chat = _active_chat_obj()
+        _trim_history(chat)
         chat["updated"] = now
         if not _chat_title(chat):
             chat["title"] = _chat_title(chat)
@@ -3307,26 +3911,35 @@ def _split_choices(content):
 def _finish_turn(text, content, trace, reasoning=""):
     content, choices = _split_choices(content or "Done.")
     content = content or "Done."
+    if reasoning and not any(entry.get("kind") == "reasoning"
+                             for entry in trace):
+        trace = [_reasoning_trace(reasoning)] + list(trace)
     now = time.time()
     _remember_user(text)
-    steps = [{key: entry.get(key) for key in ("name", "ok", "args", "text")}
-             for entry in trace[-60:] if entry.get("name")]
+    steps = [{key: entry.get(key)
+              for key in ("kind", "name", "ok", "args", "text")}
+             for entry in trace[-60:]
+             if entry.get("name") or entry.get("kind") == "reasoning"]
     with _lock:
         _history.append({"role": "assistant", "text": content[:MAX_MESSAGE_CHARS],
-                         "at": now, "steps": steps, "choices": choices,
-                         "reasoning": _reasoning_text([reasoning])})
-        del _history[:-STORE_LIMIT]
+                         "at": now, "steps": steps, "choices": choices})
         chat = _active_chat_obj()
+        _trim_history(chat)
         chat["updated"] = now
         if not _chat_title(chat):
             chat["title"] = _chat_title(chat)
         _save_history()
     changed = any(entry.get("name") == "create_plugin" and entry.get("ok")
                   for entry in trace)
+    stats = _end_turn()
+    _clear_turn_snapshot()
+    with _lock:
+        chat = _active_chat_obj()
+        extras = _chat_extras(chat)
     _note(f"turn done: answer {len(content)} chars, {len(trace)} tool step(s)")
     return {"ok": True, "messages": _public_history(),
             "chat": _active_chat, "chats": _public_chats(),
-            "plugins_changed": changed}
+            "plugins_changed": changed, "stats": stats, **extras}
 
 
 def _make_emitter(payload):
@@ -3344,35 +3957,60 @@ def _make_emitter(payload):
     return emit
 
 
+def _turn_failed(text, trace, exc):
+    """Finish a failed or stopped turn and return a result for the page."""
+    stats = _end_turn()
+    _remember_user(text)
+    with _lock:
+        extras = _chat_extras(_active_chat_obj())
+    if exc.code == "stopped":
+        _clear_turn_snapshot()
+        _note("turn stopped by the player", "warn")
+        return {"ok": True, "stopped": True, "stats": stats,
+                "messages": _display_history(trace),
+                "chat": _active_chat, "chats": _public_chats(), **extras}
+    _note(f"chat failed: {exc.code}"
+          + (f" · {exc.detail}" if exc.detail else ""), "error")
+    return {"ok": False, "code": exc.code, "detail": exc.detail,
+            "messages": _display_history(trace), "stats": stats,
+            "chat": _active_chat, "chats": _public_chats(), **extras}
+
+
 def _continue_turn(text, messages, trace, emit=None, reasoning=""):
     prepared, error = _turn_settings()
     if error:
+        _end_turn()
         return error
     settings, _history_snapshot, base, model, key = prepared
     try:
         outcome, trace, reasoning = _run_loop(messages, trace, base, model,
                                               key, text, emit, reasoning)
     except ApiFailure as exc:
-        _note(f"chat failed: {exc.code}"
-              + (f" · {exc.detail}" if exc.detail else ""), "error")
-        _remember_user(text)
-        return {"ok": False, "code": exc.code, "detail": exc.detail,
-                "messages": _display_history(trace)}
+        return _turn_failed(text, trace, exc)
     if isinstance(outcome, dict) and outcome.get("token"):
         payload = _confirm_payload(outcome)
-        return {"ok": True, **payload}
+        stats = _end_turn()
+        with _lock:
+            extras = _chat_extras(_active_chat_obj())
+        return {"ok": True, **payload, "stats": stats,
+                "chat": _active_chat, "chats": _public_chats(), **extras}
     return _finish_turn(text, outcome, trace, reasoning)
 
 
 def _resume_turn(payload, emit=None):
     token = str(payload.get("confirm") or "")
     approve = bool(payload.get("approve"))
+    trusted = bool(payload.get("trust")) and approve
     item = _take_pending(token)
     if item is None:
         _note("confirmation expired or unknown", "warn")
         return {"ok": False, "code": "confirm_expired"}
     _note(f"confirmation {'approved' if approve else 'declined'}: "
           + ", ".join(entry["name"] for entry in item["remaining"]))
+    if trusted:
+        _trust_tools([entry["name"] for entry in item["remaining"]
+                      if entry["name"] in CONFIRM_TOOLS])
+    _begin_turn()
     messages = item["messages"]
     trace = item["trace"]
     for index, entry in enumerate(item["remaining"]):
@@ -3380,11 +4018,15 @@ def _resume_turn(payload, emit=None):
         if emit:
             emit("step", id=step_id, phase="start", name=entry["name"],
                  args=_step_args(entry["args"]))
-        if approve:
-            result = _execute_tool(entry["name"], entry["args"])
-        else:
-            result = {"ok": False,
-                      "error": "The player declined this action."}
+        try:
+            _check_cancel()
+            if approve:
+                result = _execute_tool(entry["name"], entry["args"])
+            else:
+                result = {"ok": False,
+                          "error": "The player declined this action."}
+        except ApiFailure as exc:
+            return _turn_failed(item["text"], trace, exc)
         trace.append(_trace(entry["name"], entry["args"], result))
         if emit:
             emit("step", id=step_id, phase="done", name=entry["name"],
@@ -3466,39 +4108,58 @@ def _action_chat(payload):
         _note(f"chat blocked: {error.get('code')}", "warn")
         return error
     settings, history, base, model, key = prepared
+    with _lock:
+        chat = _active_chat_obj()
+    try:
+        _summarize_older(chat, history, base, model, key)
+    except Exception as exc:  # noqa: BLE001
+        _note(f"context compression skipped: {exc}", "warn")
+    with _lock:
+        chat = _active_chat_obj()
+        history = [dict(item) for item in (chat.get("messages") or [])]
+        summary = str(chat.get("summary") or "")
+        skip = int(chat.get("summary_upto") or 0)
     _note(f"chat start: {len(text)} chars, {len(history)} history, "
           f"{model} via {_host_key(base) or 'local'}, "
-          f"stream={'on' if emit else 'off'}")
+          f"stream={'on' if emit else 'off'}, summary={len(summary)} chars")
     messages = [{"role": "system", "content": _system_text(settings)}]
-    messages.extend(_history_messages(history))
+    if summary:
+        messages.append({"role": "system",
+                         "content": "Summary of earlier conversation "
+                                    "(facts to keep in mind):\n" + summary})
+    messages.extend(_history_messages(history, skip))
     last = history[-1] if history else None
     if not (isinstance(last, dict) and last.get("role") == "user"
             and last.get("text") == text):
         messages.append({"role": "user", "content": text})
+    _begin_turn()
     try:
         outcome, trace, reasoning = _run_loop(messages, [], base, model, key,
                                               text, emit)
     except ApiFailure as exc:
-        _note(f"chat failed: {exc.code}"
-              + (f" · {exc.detail}" if exc.detail else ""), "error")
-        # A failed turn still keeps the player's words: the next message
-        # continues from the same context instead of starting over.
-        _remember_user(text)
-        return {"ok": False, "code": exc.code, "detail": exc.detail,
-                "messages": _display_history(trace)}
+        return _turn_failed(text, trace, exc)
     if isinstance(outcome, dict) and outcome.get("token"):
-        return {"ok": True, **_confirm_payload(outcome)}
+        confirm_payload = _confirm_payload(outcome)
+        stats = _end_turn()
+        with _lock:
+            extras = _chat_extras(_active_chat_obj())
+        return {"ok": True, **confirm_payload, "stats": stats,
+                "chat": _active_chat, "chats": _public_chats(), **extras}
     return _finish_turn(text, outcome, trace, reasoning)
 
 
 def _action_history(payload):
-    return {"ok": True, "messages": _public_history(),
-            "active": _active_chat, "chats": _public_chats()}
+    with _lock:
+        extras = _chat_extras()
+        return {"ok": True, "messages": _public_history(),
+                "active": _active_chat, "chats": _public_chats(), **extras}
 
 
 def _action_chats(payload):
-    return {"ok": True, "active": _active_chat, "chats": _public_chats(),
-            "messages": _public_history()}
+    with _lock:
+        extras = _chat_extras()
+        return {"ok": True, "active": _active_chat, "chats": _public_chats(),
+                "messages": _public_history(), **extras}
 
 
 def _action_new_chat(payload):
@@ -3511,10 +4172,11 @@ def _action_new_chat(payload):
             _prune_chats()
             _save_chats()
             _note(f"new chat {chat['id']}")
+        extras = _chat_extras()
     with _pending_lock:
         _pending.clear()
     return {"ok": True, "active": _active_chat, "messages": [],
-            "chats": _public_chats()}
+            "chats": _public_chats(), **extras}
 
 
 def _action_select_chat(payload):
@@ -3529,10 +4191,11 @@ def _action_select_chat(payload):
             _save_chats()
             _note(f"switched to chat {ident}")
         messages = _public_history()
+        extras = _chat_extras()
     with _pending_lock:
         _pending.clear()
     return {"ok": True, "active": ident, "messages": messages,
-            "chats": _public_chats()}
+            "chats": _public_chats(), **extras}
 
 
 def _action_rename_chat(payload):
@@ -3566,11 +4229,12 @@ def _action_delete_chat(payload):
         _save_chats()
         title = _chat_title(chat) or ident
         messages = _public_history()
+        extras = _chat_extras()
     with _pending_lock:
         _pending.clear()
     _note(f"deleted chat {ident}")
     return {"ok": True, "active": _active_chat, "messages": messages,
-            "chats": _public_chats(), "deleted": title}
+            "chats": _public_chats(), "deleted": title, **extras}
 
 
 def _action_clear_history(payload):
@@ -3578,13 +4242,185 @@ def _action_clear_history(payload):
         chat = _active_chat_obj()
         chat["messages"].clear()
         chat["title"] = ""
+        chat["summary"] = ""
+        chat["summary_upto"] = 0
+        chat["plan"] = []
+        chat["queue"] = []
         chat["updated"] = time.time()
         _save_chats()
+        extras = _chat_extras(chat)
     with _pending_lock:
         _pending.clear()
+    _clear_turn_snapshot()
     _note("chat cleared")
     return {"ok": True, "messages": [], "active": _active_chat,
-            "chats": _public_chats()}
+            "chats": _public_chats(), **extras}
+
+
+def _action_stop(payload):
+    with _agent_lock:
+        event = _cancel_event
+        active = event is not None
+        if event is not None:
+            event.set()
+    if active:
+        _note("stop requested by the player", "warn")
+    return {"ok": True, "stopping": active}
+
+
+def _action_steer(payload):
+    data = payload if isinstance(payload, dict) else {}
+    text = str(data.get("text") or "").strip()[:MAX_MESSAGE_CHARS]
+    if not text:
+        return {"ok": False, "code": "empty"}
+    with _agent_lock:
+        if _cancel_event is None:
+            return {"ok": False, "code": "no_turn"}
+        _steer_messages.append(text)
+        count = len(_steer_messages)
+    _note(f"steering message queued ({len(text)} chars)")
+    return {"ok": True, "steer": count}
+
+
+def _action_plan(payload):
+    data = payload if isinstance(payload, dict) else {}
+    raw = data.get("steps")
+    steps = []
+    for item in raw if isinstance(raw, list) else []:
+        if isinstance(item, dict) and str(item.get("text") or "").strip():
+            status = str(item.get("status") or "pending").lower()
+            if status not in ("pending", "active", "done"):
+                status = "pending"
+            steps.append({"text": str(item.get("text"))[:200],
+                          "status": status})
+    plan = _set_plan(steps)
+    return {"ok": True, "plan": plan}
+
+
+def _action_queue(payload):
+    data = payload if isinstance(payload, dict) else {}
+    op = str(data.get("op") or "list")
+    with _lock:
+        chat = _active_chat_obj()
+        queue = chat.setdefault("queue", [])
+        if op == "add":
+            text = str(data.get("text") or "").strip()
+            if not text:
+                return {"ok": False, "code": "empty"}
+            if len(queue) >= 20:
+                return {"ok": False, "code": "queue_full"}
+            queue.append({"id": secrets.token_hex(4),
+                          "text": text[:MAX_MESSAGE_CHARS],
+                          "at": time.time()})
+        elif op == "remove":
+            ident = str(data.get("id") or "")
+            queue[:] = [item for item in queue if item.get("id") != ident]
+        elif op == "clear":
+            queue.clear()
+        elif op == "edit":
+            ident = str(data.get("id") or "")
+            text = str(data.get("text") or "").strip()
+            for item in queue:
+                if item.get("id") == ident and text:
+                    item["text"] = text[:MAX_MESSAGE_CHARS]
+        chat["updated"] = time.time()
+        _save_chats()
+        result = _public_queue(chat)
+    return {"ok": True, "queue": result}
+
+
+def _action_context(payload):
+    with _lock:
+        return {"ok": True, "context": _context_payload()}
+
+
+def _action_compress(payload):
+    prepared, error = _turn_settings()
+    if error:
+        return error
+    settings, history, base, model, key = prepared
+    with _lock:
+        chat = _active_chat_obj()
+    count = _summarize_older(chat, history, base, model, key, force=True)
+    with _lock:
+        context = _context_payload(chat)
+    if not count:
+        return {"ok": True, "compressed": 0, "context": context,
+                "message": "There is not enough conversation to compress yet."}
+    return {"ok": True, "compressed": count, "context": context}
+
+
+def _action_memory(payload):
+    data = payload if isinstance(payload, dict) else {}
+    op = str(data.get("op") or "list")
+    with _lock:
+        if op == "forget":
+            query = str(data.get("query") or "").strip().casefold()
+            if not query or query == "*":
+                _memory.clear()
+            else:
+                _memory[:] = [item for item in _memory
+                              if query not in item.casefold()]
+            _save_memory()
+        elif op == "add":
+            text = " ".join(str(data.get("text") or "").split())[:500]
+            if text and text not in _memory:
+                _memory.append(text)
+                del _memory[:-100]
+                _save_memory()
+        return {"ok": True, "memory": list(_memory),
+                "context": _context_payload()}
+
+
+def _action_trust_tool(payload):
+    data = payload if isinstance(payload, dict) else {}
+    name = str(data.get("name") or "").strip()
+    if name not in CONFIRM_TOOLS:
+        return {"ok": False, "code": "unknown_tool"}
+    with _lock:
+        current = [item for item in (_settings.get("trusted_tools") or [])
+                   if item in CONFIRM_TOOLS]
+        if data.get("allow", True):
+            if name not in current:
+                current.append(name)
+        else:
+            current = [item for item in current if item != name]
+        _settings["trusted_tools"] = current
+        _save_settings()
+    _note(f"trusted tools: {', '.join(current) or 'none'}")
+    return {"ok": True, "trusted_tools": current,
+            "settings": _settings_block()}
+
+
+def _action_restore_turn(payload):
+    data = payload if isinstance(payload, dict) else {}
+    emit = _make_emitter(data)
+    with _agent_lock:
+        snapshot = dict(_turn_snapshot) if isinstance(_turn_snapshot, dict) else None
+    if not snapshot or not snapshot.get("text"):
+        return {"ok": False, "code": "no_turn"}
+    text = str(snapshot.get("text") or "")
+    messages = snapshot.get("messages")
+    trace = snapshot.get("trace")
+    if not isinstance(messages, list) or not isinstance(trace, list):
+        return {"ok": False, "code": "no_turn"}
+    _note("restoring the unfinished turn")
+    snap_chat = str(snapshot.get("chat") or "")
+    with _lock:
+        if snap_chat and any(item["id"] == snap_chat for item in _chats):
+            if snap_chat != _active_chat:
+                _set_active(snap_chat)
+                _save_chats()
+    _begin_turn()
+    return _continue_turn(text, messages, trace, emit,
+                          str(snapshot.get("reasoning") or ""))
+
+
+def _action_discard_turn(payload):
+    _clear_turn_snapshot()
+    with _lock:
+        extras = _chat_extras()
+    return {"ok": True, **extras}
 
 
 def _action_logs(payload):
@@ -3635,12 +4471,17 @@ def _action_models(payload):
 
 def setup(api):
     global _api, _settings_path, _history_path, _chats_path
+    global _memory_path, _turn_path
     _api = api
     data = api.data_dir
     _settings_path = data / "settings.json"
     _history_path = data / "history.json"
     _chats_path = data / "chats.json"
+    _memory_path = data / "memory.json"
+    _turn_path = data / "turn.json"
     _load_state()
+    _load_memory()
+    _load_turn_snapshot()
     api.register_action("settings", _action_settings,
                         "Read the assistant settings")
     api.register_action("save_settings", _action_save_settings,
@@ -3660,6 +4501,26 @@ def setup(api):
                         "Delete a saved conversation")
     api.register_action("clear_history", _action_clear_history,
                         "Forget the current conversation")
+    api.register_action("stop", _action_stop,
+                        "Stop the running assistant turn")
+    api.register_action("steer", _action_steer,
+                        "Send a steering message into the running turn")
+    api.register_action("plan", _action_plan,
+                        "Update the visible task plan")
+    api.register_action("queue", _action_queue,
+                        "Read or edit the message queue")
+    api.register_action("context", _action_context,
+                        "Read the context usage of the current chat")
+    api.register_action("compress", _action_compress,
+                        "Compress older messages into a summary now")
+    api.register_action("memory", _action_memory,
+                        "Read or edit long-term memory")
+    api.register_action("trust_tool", _action_trust_tool,
+                        "Always allow or confirm a destructive tool")
+    api.register_action("restore_turn", _action_restore_turn,
+                        "Continue an unfinished turn")
+    api.register_action("discard_turn", _action_discard_turn,
+                        "Discard an unfinished turn")
     api.register_action("models", _action_models,
                         "List the models of the configured endpoint")
     api.register_action("logs", _action_logs,

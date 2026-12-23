@@ -913,7 +913,7 @@ function renderOptimizeDisable(plan) {
   if ((plan.settings || []).length) {
     list.appendChild(optimizeSection("Game settings to restore",
       plan.settings.map((item) => optimizeStaticRow(
-        item.title, item.detail || "", "i-restore", false))));
+        item.title, item.detail || "", "i-undo", false))));
   }
   if (plan.jvm) {
     list.appendChild(optimizeSection("Java & memory to restore",
