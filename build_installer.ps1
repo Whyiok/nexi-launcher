@@ -16,6 +16,9 @@ Set-Location $PSScriptRoot
 # PyInstaller resolves relative --add-data paths against the spec's folder.
 $root = $PSScriptRoot
 
+# PyInstaller logs progress to stderr, which Windows PowerShell treats as a
+# terminating error while the preference is "Stop".
+$ErrorActionPreference = "Continue"
 python -m PyInstaller "installer/installer.py" `
     --name "NEXILauncher-Setup" `
     --onefile --windowed --noconfirm --clean `
@@ -27,7 +30,9 @@ python -m PyInstaller "installer/installer.py" `
     --add-data "$root\webui\star_icon_rounded.png;." `
     --add-data "$root\installer\web;web" `
     --distpath _dist --workpath _installer_tmp
-if ($LASTEXITCODE -ne 0) { throw "Installer build failed with exit code $LASTEXITCODE" }
+$code = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
+if ($code -ne 0) { throw "Installer build failed with exit code $code" }
 
 & "$PSScriptRoot\sign.ps1" -Path @("$PSScriptRoot\_dist\NEXILauncher-Setup.exe")
 
