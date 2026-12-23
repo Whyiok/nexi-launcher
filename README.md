@@ -76,8 +76,8 @@ Microsoft Edge WebView2 Runtime (в Windows 11 он уже есть).
   панели и удаление. Плагин состоит из манифеста `plugin.json`, Python-части
   (`setup(api)` с действиями, событиями, доступом к состоянию лаунчера и своей
   папке данных) и необязательной JS-панели; можно добавлять собственные типы
-  аккаунтов и способы запуска игры. Встроенные плагины — Discord Rich Presence,
-  Axi AI и Prism — поставляются с лаунчером, включаются и выключаются, но не
+  аккаунтов и способы запуска игры. Встроенные плагины — Discord Rich Presence
+  и Axi AI — поставляются с лаунчером, включаются и выключаются, но не
   удаляются. Документация и примеры: [`docs/plugins.md`](docs/plugins.md).
 - **Серверы**: список любимых серверов с проверкой онлайна, числом игроков и
   MOTD прямо в списке.
@@ -212,7 +212,7 @@ tauri/                    оболочка окна: Tauri, WebView2, трей, 
   src/bridge.rs           мост страница ↔ Rust-ядро
   build.ps1               сборка nexi-launcher.exe и frozen-ядра в _dist\tauri
 nexi/                     Python-модули: плагины, фолбэки и совместимость
-builtin_plugins/          встроенные плагины: Discord Rich Presence, Axi AI, Prism
+builtin_plugins/          встроенные плагины: Discord Rich Presence, Axi AI
 webui/index.html          одностраничный интерфейс
 webui/style.css           дизайн-токены и вёрстка
 webui/i18n.js             словарь интерфейса English/Russian и переводчик DOM
@@ -350,8 +350,8 @@ and the Microsoft Edge WebView2 Runtime are required (Windows 11 includes it).
   remove. A plugin consists of a `plugin.json` manifest, a Python part
   (`setup(api)` with actions, events, access to launcher state and its own data
   folder) and an optional JS panel; plugins can also add custom account types
-  and launch auth providers. Built-in plugins — Discord Rich Presence, Axi AI
-  and Prism — ship with the launcher, can be toggled but not deleted. Docs and
+  and launch auth providers. Built-in plugins — Discord Rich Presence and
+  Axi AI — ship with the launcher, can be toggled but not deleted. Docs and
   examples: [`docs/plugins.md`](docs/plugins.md).
 - **Servers**: a favourites list with online checks, player counts and the
   server MOTD shown right in the list.
@@ -486,7 +486,7 @@ tauri/                    window shell: Tauri, WebView2, tray, nexi:// protocol
   src/bridge.rs           page ↔ Rust core bridge
   build.ps1               builds nexi-launcher.exe and the frozen backend in _dist\tauri
 nexi/                     Python modules: plugins, fallbacks and compatibility
-builtin_plugins/          built-in plugins: Discord Rich Presence, Axi AI, Prism
+builtin_plugins/          built-in plugins: Discord Rich Presence, Axi AI
 webui/index.html          single-page UI
 webui/style.css           design tokens and layout
 webui/i18n.js             English/Russian interface dictionary and DOM translator
