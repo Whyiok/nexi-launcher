@@ -18,12 +18,12 @@ Rust-процесс `nexi-backend.exe`, интерфейс — обычные HT
 ### Скачать
 
 [![Скачать установщик](https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C_%D1%83%D1%81%D1%82%D0%B0%D0%BD%D0%BE%D0%B2%D1%89%D0%B8%D0%BA-6ee7b7?style=for-the-badge&logo=windows&logoColor=0a0a0a)](https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXILauncher-Setup.exe)
-[![Портативная версия](https://img.shields.io/badge/%D0%9F%D0%BE%D1%80%D1%82%D0%B0%D1%82%D0%B8%D0%B2%D0%BD%D0%B0%D1%8F_%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F-141414?style=for-the-badge&logo=windows&logoColor=6ee7b7)](https://github.com/Whyiok/nexi-launcher/releases/latest/download/NexiLauncher.zip)
+[![Портативная версия](https://img.shields.io/badge/%D0%9F%D0%BE%D1%80%D1%82%D0%B0%D1%82%D0%B8%D0%B2%D0%BD%D0%B0%D1%8F_%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F-141414?style=for-the-badge&logo=windows&logoColor=6ee7b7)](https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXI-Portable.exe)
 [![Все релизы](https://img.shields.io/badge/%D0%92%D1%81%D0%B5_%D1%80%D0%B5%D0%BB%D0%B8%D0%B7%D1%8B-252525?style=for-the-badge&logo=github&logoColor=ffffff)](https://github.com/Whyiok/nexi-launcher/releases)
 [![Сайт](https://img.shields.io/badge/%D0%A1%D0%B0%D0%B9%D1%82-6ee7b7?style=for-the-badge&logo=googlechrome&logoColor=0a0a0a)](https://whyiok.github.io/nexi-launcher)
 
-Возьмите `NexiLauncher.zip` на странице релизов, распакуйте в любую папку
-и запустите `nexi-launcher.exe` — Python устанавливать не нужно. Если хотите
+Возьмите `NEXI-Portable.exe` на странице релизов и запустите — Python
+устанавливать не нужно. Если хотите
 установленную копию, скачайте
 `NEXILauncher-Setup.exe`: установщик ставит лаунчер для текущего пользователя
 в `%LOCALAPPDATA%\Programs\NEXI Launcher`, добавляет ярлыки в меню «Пуск» и
@@ -295,12 +295,12 @@ only needed for plugins: it is bundled into the build and started through
 ### Download
 
 [![Download installer](https://img.shields.io/badge/Download_installer-6ee7b7?style=for-the-badge&logo=windows&logoColor=0a0a0a)](https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXILauncher-Setup.exe)
-[![Portable version](https://img.shields.io/badge/Portable_version-141414?style=for-the-badge&logo=windows&logoColor=6ee7b7)](https://github.com/Whyiok/nexi-launcher/releases/latest/download/NexiLauncher.zip)
+[![Portable version](https://img.shields.io/badge/Portable_version-141414?style=for-the-badge&logo=windows&logoColor=6ee7b7)](https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXI-Portable.exe)
 [![All releases](https://img.shields.io/badge/All_releases-252525?style=for-the-badge&logo=github&logoColor=ffffff)](https://github.com/Whyiok/nexi-launcher/releases)
 [![Website](https://img.shields.io/badge/Website-6ee7b7?style=for-the-badge&logo=googlechrome&logoColor=0a0a0a)](https://whyiok.github.io/nexi-launcher)
 
-Get `NexiLauncher.zip` from the Releases page, unpack it into any folder and
-run `nexi-launcher.exe` — no Python installation is needed. If you prefer an
+Get `NEXI-Portable.exe` from the Releases page and run it — no Python
+installation is needed. If you prefer an
 installed copy, download `NEXILauncher-Setup.exe`
 instead: it installs per user into `%LOCALAPPDATA%\Programs\NEXI Launcher`,
 adds Start Menu and (optionally) desktop shortcuts plus an entry in Windows
