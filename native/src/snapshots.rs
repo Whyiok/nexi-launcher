@@ -85,7 +85,7 @@ pub fn read_index(root: &str) -> String {
                 let raw = as_string(obj.get("message"));
                 if raw.is_empty() { "Snapshot".to_string() } else { raw }
             };
-            clean.push(json!({
+            let mut item = json!({
                 "id": id,
                 "message": message,
                 "created": as_string(obj.get("created")),
@@ -95,7 +95,18 @@ pub fn read_index(root: &str) -> String {
                 "modified": as_i64(obj.get("modified")),
                 "removed": as_i64(obj.get("removed")),
                 "parent": as_string(obj.get("parent")),
-            }));
+            });
+            if obj.contains_key("auto") {
+                item["auto"] = json!(obj.get("auto").and_then(Value::as_bool).unwrap_or(false));
+            }
+            let action = as_string(obj.get("action"));
+            if !action.is_empty() {
+                item["action"] = json!(action);
+            }
+            if let Some(metadata) = obj.get("metadata") {
+                item["metadata"] = metadata.clone();
+            }
+            clean.push(item);
         }
     }
     clean.sort_by(|a, b| {
@@ -339,6 +350,70 @@ fn new_id() -> String {
 }
 
 pub fn create_snapshot(root: &str, message: &str) -> Result<String, String> {
+    create_snapshot_inner(root, message, None)
+}
+
+/// Like ``create_snapshot`` but stores extra metadata (for automatic
+/// pre-change backups) in the manifest and index entry.
+pub fn create_snapshot_with_metadata(
+    root: &str,
+    message: &str,
+    metadata: &str,
+) -> Result<String, String> {
+    let parsed: Value = serde_json::from_str(metadata).unwrap_or(Value::Null);
+    let metadata = if parsed.is_object() || parsed.is_array() {
+        Some(parsed)
+    } else {
+        None
+    };
+    create_snapshot_inner(root, message, metadata)
+}
+
+/// Index entries stay small: the full recipe lives in the snapshot manifest,
+/// while the index keeps only a short summary of it for the version list.
+fn index_metadata(meta: &Value) -> Value {
+    let mut compact = meta.clone();
+    let Some(obj) = compact.as_object_mut() else {
+        return compact;
+    };
+    let Some(recipe) = obj.remove("recipe") else {
+        return compact;
+    };
+    let count = |key: &str| -> usize {
+        match recipe.get(key) {
+            Some(Value::Object(map)) => map.len(),
+            Some(Value::Array(items)) => items.len(),
+            _ => 0,
+        }
+    };
+    let profile = recipe.get("profile").cloned().unwrap_or_else(|| json!({}));
+    let summarize = |value: &Value| -> Value {
+        if let Value::Object(map) = value {
+            json!({
+                "name": map.get("name").cloned().unwrap_or(Value::Null),
+                "version": map.get("version").cloned().unwrap_or(Value::Null),
+                "loader": map.get("loader").cloned().unwrap_or(Value::Null),
+            })
+        } else {
+            Value::Null
+        }
+    };
+    obj.insert(
+        "recipe_summary".to_string(),
+        json!({
+            "profile": summarize(&profile),
+            "mods": count("mods"),
+            "packs": count("packs"),
+        }),
+    );
+    compact
+}
+
+fn create_snapshot_inner(
+    root: &str,
+    message: &str,
+    metadata: Option<Value>,
+) -> Result<String, String> {
     let root = Path::new(root);
     let index: Value = serde_json::from_str(&read_index(&root.to_string_lossy())).unwrap_or_else(|_| empty_index());
     let head = index.get("head").and_then(Value::as_str).unwrap_or("").to_string();
@@ -368,7 +443,7 @@ pub fn create_snapshot(root: &str, message: &str) -> Result<String, String> {
         let text: String = message.trim().chars().take(120).collect();
         if text.is_empty() { "Snapshot".to_string() } else { text }
     };
-    let manifest = json!({
+    let mut manifest = json!({
         "version": MANIFEST_VERSION,
         "id": snapshot_id,
         "parent": head,
@@ -380,6 +455,9 @@ pub fn create_snapshot(root: &str, message: &str) -> Result<String, String> {
         "modified": modified.len(),
         "removed": removed.len(),
     });
+    if let Some(meta) = &metadata {
+        manifest["metadata"] = meta.clone();
+    }
     if fs::create_dir_all(manifests_dir(root)).is_err() {
         return Err("Could not write the version manifest.".to_string());
     }
@@ -387,7 +465,7 @@ pub fn create_snapshot(root: &str, message: &str) -> Result<String, String> {
         return Err("Could not write the version manifest.".to_string());
     }
     let total_bytes: i64 = files.values().map(|entry| as_i64(entry.get("size"))).sum();
-    let entry = json!({
+    let mut entry = json!({
         "id": snapshot_id,
         "message": clean_message,
         "created": Local::now().format("%Y-%m-%dT%H:%M:%S").to_string(),
@@ -398,6 +476,17 @@ pub fn create_snapshot(root: &str, message: &str) -> Result<String, String> {
         "removed": removed.len(),
         "parent": head,
     });
+    if let Some(meta) = &metadata {
+        let auto = meta.get("kind").and_then(Value::as_str) == Some("auto-backup");
+        if auto {
+            entry["auto"] = json!(true);
+        }
+        let action = meta.get("action").and_then(Value::as_str).unwrap_or("");
+        if !action.is_empty() {
+            entry["action"] = json!(action);
+        }
+        entry["metadata"] = index_metadata(meta);
+    }
     let mut updated = index.clone();
     let mut snapshots = updated.get("snapshots").and_then(Value::as_array).cloned().unwrap_or_default();
     snapshots.insert(0, entry.clone());

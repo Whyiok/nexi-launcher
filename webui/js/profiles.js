@@ -146,6 +146,7 @@ function runProfileMenuAction(action) {
     case "edit": openEditProfile(); break;
     case "duplicate": duplicateProfile(); break;
     case "backup": backupWorlds(); break;
+    case "export": openExportModal(); break;
     case "verify": verifyFiles(); break;
     case "settings":
       /* The context menu belongs to the profile card, so its “Settings”
@@ -1245,7 +1246,361 @@ function initOptimizeModal() {
 
 initOptimizeModal();
 
-async function exportProfile() {
+/* Shared file picker for the export and import dialogs: files are grouped by
+   top-level folder, each group can be ticked as a whole and expanded to pick
+   individual files. Returns the current selection. */
+const PACK_GROUP_LABELS = {
+  mods: "Mods",
+  resourcepacks: "Resource packs",
+  shaderpacks: "Shader packs",
+  config: "Configs",
+  defaultconfigs: "Default configs",
+  scripts: "Scripts",
+  kubejs: "KubeJS",
+  datapacks: "Datapacks",
+  saves: "Worlds",
+  screenshots: "Screenshots",
+  other: "Other files",
+};
+const PACK_GROUP_ORDER = ["mods", "resourcepacks", "shaderpacks", "config",
+                          "defaultconfigs", "scripts", "kubejs",
+                          "datapacks", "saves", "screenshots", "other"];
+
+function packGroupInfo(group) {
+  const key = String(group || "").toLowerCase() || "other";
+  const label = PACK_GROUP_LABELS[key]
+    || (key.charAt(0).toUpperCase() + key.slice(1));
+  return { key, label };
+}
+
+function createPackFileList(container, entries, options = {}) {
+  const countEl = options.countEl || null;
+  const filterEl = options.filterEl || null;
+  const onChange = typeof options.onChange === "function"
+    ? options.onChange : () => {};
+  const normalized = [];
+  for (const raw of entries || []) {
+    if (!raw || !raw.path) continue;
+    let group = String(raw.group || "");
+    const path = String(raw.path).replace(/\\/g, "/");
+    if (!group && (path.startsWith("cf:") || path.startsWith("mods/"))) {
+      group = "mods";
+    }
+    normalized.push({ ...raw, path, group });
+  }
+  const groups = new Map();
+  for (const entry of normalized) {
+    const key = entry.group || "other";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(entry);
+  }
+  const orderOf = (key) => {
+    const index = PACK_GROUP_ORDER.indexOf(key.toLowerCase());
+    return index >= 0 ? index : PACK_GROUP_ORDER.length;
+  };
+  const keys = Array.from(groups.keys()).sort((a, b) =>
+    orderOf(a) - orderOf(b) || a.localeCompare(b));
+  const selected = new Set(normalized.map((entry) => entry.path));
+  const allInputs = [];
+  const groupSyncFns = [];
+  const groupRows = [];
+  const total = normalized.length;
+  container.replaceChildren();
+
+  if (!total) {
+    const empty = document.createElement("div");
+    empty.className = "pack-empty";
+    empty.textContent = options.emptyText || "No files to include.";
+    container.appendChild(empty);
+  }
+
+  const refresh = () => {
+    selected.clear();
+    for (const box of allInputs) {
+      if (box.checked) selected.add(box.dataset.packFile);
+    }
+    if (countEl) {
+      let bytes = 0;
+      for (const entry of normalized) {
+        if (selected.has(entry.path)) bytes += Number(entry.size) || 0;
+      }
+      countEl.textContent = options.formatCount
+        ? options.formatCount(selected.size, total)
+        : `${selected.size} of ${total} selected · ${fmtSize(bytes)}`;
+    }
+    onChange(selected, total);
+  };
+
+  const expandAll = total <= 24;
+  for (const key of keys) {
+    const files = groups.get(key);
+    const info = packGroupInfo(key === "other" ? "" : key);
+    const groupEl = document.createElement("div");
+    groupEl.className = "pack-group";
+    groupEl.dataset.packGroupKey = key.toLowerCase();
+    const open = expandAll
+      || files.length <= 12
+      || (key.toLowerCase() === "mods" && files.length <= 100);
+    if (open) groupEl.classList.add("open");
+
+    const head = document.createElement("div");
+    head.className = "pack-group-head";
+    const groupCheck = document.createElement("input");
+    groupCheck.type = "checkbox";
+    groupCheck.checked = true;
+    groupCheck.dataset.packGroup = key;
+    groupCheck.setAttribute("aria-label", info.label);
+
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "pack-group-toggle";
+    toggle.setAttribute("aria-expanded", String(open));
+    const chev = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    chev.setAttribute("class", "icon pack-chev");
+    const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    use.setAttribute("href", "#i-chev");
+    chev.appendChild(use);
+    const nameEl = document.createElement("span");
+    nameEl.className = "pack-group-name";
+    nameEl.textContent = info.label;
+    const countElGroup = document.createElement("span");
+    countElGroup.className = "pack-group-count";
+    countElGroup.textContent = String(files.length);
+    toggle.append(chev, nameEl, countElGroup);
+    head.append(groupCheck, toggle);
+
+    const list = document.createElement("div");
+    list.className = "pack-group-files";
+    const fileInputs = [];
+    const fileRows = [];
+    for (const entry of files) {
+      const row = document.createElement("label");
+      row.className = "pack-file";
+      row.dataset.packSearch = `${entry.name || ""} ${entry.path}`.toLowerCase();
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = true;
+      box.dataset.packFile = entry.path;
+      const label = document.createElement("span");
+      label.className = "pack-file-name";
+      const nested = entry.group && entry.path.includes("/")
+        && key.toLowerCase() !== "mods" && key.toLowerCase() !== "saves";
+      label.textContent = nested
+        ? entry.path.split("/").slice(1).join("/")
+        : (entry.name || entry.path);
+      label.title = entry.path;
+      row.append(box, label);
+      if (entry.disabled) {
+        const badge = document.createElement("span");
+        badge.className = "pack-file-badge";
+        badge.textContent = "disabled";
+        row.appendChild(badge);
+      }
+      if (entry.files) {
+        const meta = document.createElement("span");
+        meta.className = "pack-file-meta";
+        meta.textContent = `${entry.files} files${entry.size
+          ? ` · ${fmtSize(entry.size)}` : ""}`;
+        row.appendChild(meta);
+      } else if (entry.size) {
+        const meta = document.createElement("span");
+        meta.className = "pack-file-meta";
+        meta.textContent = fmtSize(entry.size);
+        row.appendChild(meta);
+      }
+      list.appendChild(row);
+      fileRows.push(row);
+      fileInputs.push(box);
+      allInputs.push(box);
+    }
+    groupEl.append(head, list);
+    container.appendChild(groupEl);
+    groupRows.push({ el: groupEl, rows: fileRows, toggle });
+
+    const syncGroup = () => {
+      const checked = fileInputs.filter((box) => box.checked).length;
+      groupCheck.checked = checked === fileInputs.length;
+      groupCheck.indeterminate = checked > 0 && checked < fileInputs.length;
+      countElGroup.textContent = checked === fileInputs.length
+        ? String(fileInputs.length)
+        : `${checked}/${fileInputs.length}`;
+    };
+    groupSyncFns.push(syncGroup);
+    groupCheck.addEventListener("change", () => {
+      for (const box of fileInputs) box.checked = groupCheck.checked;
+      syncGroup();
+      refresh();
+    });
+    for (const box of fileInputs) {
+      box.addEventListener("change", () => {
+        syncGroup();
+        refresh();
+      });
+    }
+    toggle.addEventListener("click", () => {
+      const openNow = !groupEl.classList.contains("open");
+      groupEl.classList.toggle("open", openNow);
+      toggle.setAttribute("aria-expanded", String(openNow));
+    });
+  }
+
+  const applyFilter = () => {
+    const query = filterEl ? filterEl.value.trim().toLowerCase() : "";
+    let visibleGroups = 0;
+    for (const group of groupRows) {
+      let visibleRows = 0;
+      for (const row of group.rows) {
+        const match = !query || row.dataset.packSearch.includes(query);
+        row.hidden = !match;
+        if (match) visibleRows += 1;
+      }
+      group.el.hidden = visibleRows === 0;
+      if (visibleRows > 0) visibleGroups += 1;
+      if (query && visibleRows > 0) {
+        group.el.classList.add("open");
+        group.toggle.setAttribute("aria-expanded", "true");
+      }
+    }
+    let empty = container.querySelector(".pack-search-empty");
+    if (query && visibleGroups === 0 && total > 0) {
+      if (!empty) {
+        empty = document.createElement("div");
+        empty.className = "pack-empty pack-search-empty";
+        empty.textContent = "No files match the filter.";
+        container.appendChild(empty);
+      }
+    } else if (empty) {
+      empty.remove();
+    }
+  };
+  if (filterEl) {
+    filterEl.value = "";
+    filterEl.oninput = applyFilter;
+  }
+
+  const setAll = (on) => {
+    for (const box of allInputs) box.checked = !!on;
+    for (const fn of groupSyncFns) fn();
+    refresh();
+  };
+
+  refresh();
+  return { selected, total, setAll };
+}
+
+const exportState = { format: "mrpack", scan: null, picker: null, loading: false };
+
+function setExportFormat(format) {
+  const known = ["mrpack", "curseforge", "prism"];
+  exportState.format = known.includes(format) ? format : "mrpack";
+  const modal = $("#export-modal");
+  if (!modal) return;
+  modal.querySelectorAll("[data-export-format]").forEach((node) => {
+    const on = node.dataset.exportFormat === exportState.format;
+    node.classList.toggle("on", on);
+    node.setAttribute("aria-checked", String(on));
+  });
+}
+
+function syncExportSelectAll() {
+  const button = $("#btn-export-all");
+  if (!button) return;
+  const picker = exportState.picker;
+  const all = picker && picker.total > 0
+    && picker.selected.size === picker.total;
+  button.textContent = all ? "Clear all" : "Select all";
+  button.disabled = !picker || picker.total === 0;
+}
+
+function openExportModal(format = "mrpack") {
+  if (!S.instance) {
+    setStatus("Select a profile first.", true);
+    return;
+  }
+  const modal = $("#export-modal");
+  if (!modal) {
+    exportProfile(format);
+    return;
+  }
+  const name = S.instance.name || S.instance.slug || "this build";
+  const sub = $("#export-subtitle");
+  if (sub) sub.textContent = `Choose a format for "${name}".`;
+  const nameInput = $("#export-name");
+  if (nameInput) nameInput.value = S.instance.name || "";
+  const versionInput = $("#export-version");
+  if (versionInput) versionInput.value = "1.0.0";
+  setExportFormat(format || "mrpack");
+  exportState.scan = null;
+  exportState.picker = null;
+  exportState.loading = true;
+  const list = $("#export-files");
+  list.replaceChildren();
+  const loading = document.createElement("div");
+  loading.className = "pack-empty";
+  loading.textContent = "Scanning files…";
+  list.appendChild(loading);
+  const count = $("#export-count");
+  if (count) count.textContent = "";
+  const submit = $("#btn-export-submit");
+  if (submit) submit.disabled = false;
+  modal.classList.remove("hidden");
+  document.body.classList.add("optimize-open");
+  const active = modal.querySelector(".export-format.on");
+  if (active) active.focus({ preventScroll: true });
+
+  const slug = S.instance.slug;
+  call("export_scan").then((result) => {
+    if (modal.classList.contains("hidden")) return;
+    if (!S.instance || S.instance.slug !== slug) return;
+    exportState.loading = false;
+    if (!result || !result.ok) {
+      list.replaceChildren();
+      const error = document.createElement("div");
+      error.className = "pack-empty";
+      error.textContent = (result && result.error)
+        || "Could not read the profile files.";
+      list.appendChild(error);
+      return;
+    }
+    exportState.scan = result;
+    const nameField = $("#export-name");
+    if (nameField && !nameField.value.trim()) {
+      nameField.value = result.name || "";
+    }
+    const versionField = $("#export-version");
+    if (versionField && !versionField.value.trim()) {
+      versionField.value = result.version || "1.0.0";
+    }
+    const entries = [
+      ...(result.mods || []).map((mod) => ({ ...mod, group: "mods" })),
+      ...(result.files || []),
+    ];
+    exportState.picker = createPackFileList(list, entries, {
+      countEl: $("#export-count"),
+      filterEl: $("#export-filter"),
+      onChange: syncExportSelectAll,
+      emptyText: "This build has no files to export yet.",
+    });
+    syncExportSelectAll();
+  }).catch(() => {
+    exportState.loading = false;
+  });
+}
+
+function closeExportModal() {
+  const modal = $("#export-modal");
+  if (!modal || modal.classList.contains("hidden")) return;
+  modal.classList.add("hidden");
+  const optimizeOpen = $("#optimize-modal")
+    && !$("#optimize-modal").classList.contains("hidden");
+  const importOpen = $("#import-modal")
+    && !$("#import-modal").classList.contains("hidden");
+  if (!optimizeOpen && !importOpen) {
+    document.body.classList.remove("optimize-open");
+  }
+}
+
+async function exportProfile(format = "mrpack", options = null) {
   if (!S.instance) {
     setStatus("Select a profile first.", true);
     return;
@@ -1254,8 +1609,9 @@ async function exportProfile() {
     setStatus("Wait for the current task to finish.", true);
     return;
   }
+  const kind = format || (options && options.format) || "mrpack";
   setStatus("Collecting the profile…");
-  const result = await call("export_profile");
+  const result = await call("export_profile", "", kind, options || null);
   if (!result || !result.ok) {
     if (result && result.cancelled) {
       setStatus("Export cancelled.");
@@ -1268,6 +1624,54 @@ async function exportProfile() {
   setStatus(result.message || "Profile exported.");
   if (result.path) setStatus(`${result.message || "Profile exported"} ${result.path}`);
 }
+
+function submitExport() {
+  if (exportState.loading) return;
+  if (S.busy) {
+    setStatus("Wait for the current task to finish.", true);
+    return;
+  }
+  const format = exportState.format || "mrpack";
+  const name = ($("#export-name")?.value || "").trim();
+  const version = ($("#export-version")?.value || "").trim() || "1.0.0";
+  const files = exportState.picker
+    ? Array.from(exportState.picker.selected) : null;
+  closeExportModal();
+  exportProfile(format, { name, version, files });
+}
+
+(function initExportUi() {
+  const modal = $("#export-modal");
+  if (!modal) return;
+  $("#btn-export-close")?.addEventListener("click", closeExportModal);
+  $("#btn-export-cancel")?.addEventListener("click", closeExportModal);
+  modal.querySelectorAll("[data-export-close]")
+    .forEach((node) => node.addEventListener("click", closeExportModal));
+  document.addEventListener("click", (event) => {
+    const option = event.target.closest("[data-export-format]");
+    if (!option) return;
+    event.preventDefault();
+    const format = option.dataset.exportFormat || "mrpack";
+    if (option.closest("#export-modal")) {
+      setExportFormat(format);
+    } else {
+      openExportModal(format);
+    }
+  });
+  $("#btn-export-submit")?.addEventListener("click", submitExport);
+  $("#btn-export-all")?.addEventListener("click", () => {
+    const picker = exportState.picker;
+    if (!picker) return;
+    const all = picker.total > 0 && picker.selected.size === picker.total;
+    picker.setAll(!all);
+    syncExportSelectAll();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !modal.classList.contains("hidden")) {
+      closeExportModal();
+    }
+  });
+})();
 
 async function setPaneAutoBackup(enabled) {
   if (!S.instance) return;

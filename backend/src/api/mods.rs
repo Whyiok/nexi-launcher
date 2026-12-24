@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value};
 
 use super::{arg, arg_str, busy_event, emit, status};
+use super::vcs;
 use crate::config;
 use crate::state::AppState;
 use crate::util;
@@ -1228,6 +1229,18 @@ fn mods_install_value(
         pending.push_back(versions[0].clone());
         let mut handled: HashSet<String> = HashSet::new();
         let mut installed: Vec<String> = Vec::new();
+        vcs::auto_backup_quiet(
+            &root,
+            "mods_install",
+            &format!("installing {project_id}"),
+            json!({
+                "project_id": project_id,
+                "slug": slug,
+                "source": source,
+                "version_id": val_str(versions[0].get("id")),
+            }),
+        );
+        let _pause = vcs::pause_auto_backup();
         while !pending.is_empty() && handled.len() < 25 {
             let version = pending.pop_front().unwrap();
             let mut project = val_str(version.get("project_id"));
@@ -1377,6 +1390,16 @@ fn mods_uninstall_value(
         });
     };
     let target_file_name = fname(&target);
+    vcs::auto_backup_quiet(
+        &root,
+        "mods_uninstall",
+        &format!("removing {target_file_name}"),
+        json!({
+            "project_id": project_id,
+            "filename": target_file_name,
+        }),
+    );
+    let _pause = vcs::pause_auto_backup();
     if let Err(error) = fs::remove_file(&target) {
         let message = format!("Could not delete {target_file_name}: {error}");
         status(state, "mods", &message, true);
@@ -1507,6 +1530,19 @@ fn mods_update_value(
         };
         let target = mods_dir.join(safe_filename(&raw_name));
         let target_name = fname(&target);
+        vcs::auto_backup_quiet(
+            &root,
+            "mods_update",
+            &format!("updating {name}"),
+            json!({
+                "project_id": project,
+                "source": source,
+                "from_filename": entry_filename,
+                "to_filename": target_name,
+                "version_id": val_str(latest.get("id")),
+            }),
+        );
+        let _pause = vcs::pause_auto_backup();
         status(state, "mods", &format!("Downloading {target_name}…"), false);
         emit_busy(state, "mods", true, &format!("Downloading {target_name}"));
         fs::create_dir_all(&mods_dir).map_err(|error| error.to_string())?;
@@ -1764,6 +1800,13 @@ fn mods_update_all(state: &Arc<AppState>, args: &[Value]) -> Value {
         let mut skipped: Vec<String> = Vec::new();
         let mut failed: Vec<String> = Vec::new();
         let total = tracked.len();
+        vcs::auto_backup_quiet(
+            &root,
+            "mods_update_all",
+            "updating all mods",
+            json!({"count": total}),
+        );
+        let _pause = vcs::pause_auto_backup();
         for (position, (project, entry)) in tracked.into_iter().enumerate() {
             let name = {
                 let title = truthy_str(entry.get("title"));
@@ -2246,6 +2289,19 @@ fn mods_change_version_value(
         }
         status(state, "mods", &format!("Downloading {target_name}…"), false);
         emit_busy(state, "mods", true, &format!("Downloading {target_name}"));
+        vcs::auto_backup_quiet(
+            &root,
+            "mods_change_version",
+            &format!("switching {project} to {target_name}"),
+            json!({
+                "project_id": project,
+                "source": source,
+                "version_id": version_id,
+                "from_filename": old_name,
+                "to_filename": target_name,
+            }),
+        );
+        let _pause = vcs::pause_auto_backup();
         fs::create_dir_all(&mods_dir).map_err(|error| error.to_string())?;
         let url = val_str(file.get("url"));
         let size = file.get("size").and_then(Value::as_u64);
@@ -2366,6 +2422,13 @@ fn mods_toggle(state: &Arc<AppState>, args: &[Value]) -> Value {
     busy_event(state, "mods", true);
     let outcome: Value = (|| {
         let mods_dir = instance_mods_dir(&root);
+        vcs::auto_backup_quiet(
+            &root,
+            "mods_toggle",
+            &format!("{} {filename}", if wanted { "enabling" } else { "disabling" }),
+            json!({"filename": filename, "enabled": wanted}),
+        );
+        let _pause = vcs::pause_auto_backup();
         let (path, note) = set_mod_enabled(&mods_dir, &filename, wanted);
         let Some(path) = path else {
             status(state, "mods", &note, true);
@@ -3406,6 +3469,15 @@ pub(crate) fn mods_fix_apply(state: &Arc<AppState>, args: &[Value]) -> Value {
     let loader = profile_loader(&detected, &detected);
     let root = PathBuf::from(util::str_of(instance.get("_root")));
     let mut results: Vec<Value> = Vec::new();
+    if !actions.is_empty() {
+        vcs::auto_backup_quiet(
+            &root,
+            "mods_fix_apply",
+            "fixing mod problems",
+            json!({"actions": actions.len()}),
+        );
+    }
+    let _pause = vcs::pause_auto_backup();
     for action in &actions {
         if !action.is_object() {
             continue;
@@ -3713,8 +3785,18 @@ fn mods_install_missing(state: &Arc<AppState>, args: &[Value]) -> Value {
     let mut installed: Vec<String> = Vec::new();
     let mut failed: Vec<String> = Vec::new();
     let mut unresolved: Vec<String> = Vec::new();
-    let _ = instance;
-    for mod_id in strings_of(problem.get("missing")) {
+    let root = PathBuf::from(util::str_of(instance.get("_root")));
+    let missing_mods = strings_of(problem.get("missing"));
+    if !missing_mods.is_empty() {
+        vcs::auto_backup_quiet(
+            &root,
+            "mods_install_missing",
+            &format!("installing missing content for {name}"),
+            json!({"filename": name, "mods": missing_mods}),
+        );
+    }
+    let _pause = vcs::pause_auto_backup();
+    for mod_id in missing_mods {
         status(state, "mods", &format!("Looking up {mod_id}..."), false);
         let project = resolve_modrinth_project(&mod_id, &game, &loader);
         let Some(project) = project.filter(|item| util::truthy(item.get("id"))) else {

@@ -5,6 +5,7 @@
   "description": "Offline accounts and Ely.by sign-in, launch and skins.",
   "author": "Nexi",
   "api": 1,
+  "permissions": ["state", "accounts", "ui.mount", "ui.style"],
   "python": "plugin.py",
   "ui": "ui.js",
   "panel": {

@@ -607,7 +607,6 @@ function bind() {
     syncVersionEditor();
   });
   $("#btn-pane-optimize").addEventListener("click", optimizeProfile);
-  $("#btn-pane-export").addEventListener("click", exportProfile);
   $("#pane-jvm-preset").addEventListener("change", (event) => {
     setPaneJvmPreset(event.target.value);
   });
@@ -1071,10 +1070,12 @@ async function boot() {
     // Load UI cache first so we can show cached data immediately.
     await bootTimeout(loadUICache(), 2500);
     await bootTimeout(refreshState(), 5000);
-    // Mount the plugin UI as soon as the state is known, while the splash is
-    // still fading: their tabs, pet and panel roots are then already in the
-    // DOM the moment the interface becomes visible.
-    if (typeof initPlugins === "function") initPlugins();
+    // Mount the plugin UI before the splash fades: their tabs, pet and panel
+    // roots are then already in the DOM the moment the interface is visible,
+    // instead of popping in a moment after the launcher opens.
+    if (typeof initPlugins === "function") {
+      await bootTimeout(initPlugins(), 5000);
+    }
     setScreen("home");
 
     if (!S.instances.length) {

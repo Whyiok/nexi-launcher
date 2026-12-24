@@ -37,6 +37,7 @@ const M3_ICON_MAP = {
   "i-gear": "settings",
   "i-edit": "edit",
   "i-archive": "archive",
+  "i-export": "upload",
   "i-check": "check",
   "i-spark": "auto_awesome",
   "i-chev": "keyboard_arrow_down",

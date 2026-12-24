@@ -11,7 +11,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from nexi.plugins import PluginManager
+from nexi.plugins import (PERMISSIONS, PluginManager,
+                          normalize_permissions)
 from nexi import secret_store
 
 
@@ -27,9 +28,17 @@ class FakeHost:
     def state(self):
         return {"profiles": []}
 
+    def language(self):
+        return "en"
+
+    def plugins_set_permissions(self, *args):
+        raise AssertionError("plugins must not reach this method")
+
 
 def write_plugin(folder, manifest, python=None, ui=None):
     folder.mkdir(parents=True, exist_ok=True)
+    manifest = dict(manifest)
+    manifest.setdefault("permissions", [])
     (folder / "plugin.json").write_text(
         json.dumps(manifest), encoding="utf-8")
     if python is not None:
@@ -47,10 +56,17 @@ class PluginManagerTests(unittest.TestCase):
         self.state = self.base / "plugins.json"
         self.avatars = self.base / "avatars"
         self.host = FakeHost()
+        self.confirmations = []
+
+        def confirm(title, text):
+            self.confirmations.append((title, text))
+            return self.confirm_answer
+
+        self.confirm_answer = True
         self.manager = PluginManager(
             self.host, root=self.root, state_path=self.state,
             builtin_root=self.builtin, avatars_root=self.avatars,
-            optional_root=self.optional)
+            optional_root=self.optional, confirm=confirm)
 
     def tearDown(self):
         self.manager.unload_all()
@@ -142,6 +158,7 @@ class PluginManagerTests(unittest.TestCase):
         write_plugin(
             self.root / "accounts",
             {"id": "accounts.demo", "python": "plugin.py",
+             "permissions": ["accounts"],
              "account_types": [
                  {"id": "offline", "label": "Offline"},
                  {"id": "demo.third", "label": "Third party",
@@ -154,8 +171,11 @@ class PluginManagerTests(unittest.TestCase):
                 "        return {'name': account['name'], 'uuid': 'u',\n"
                 "                'token': '0', 'kind': 'offline'}\n"
                 "    api.register_auth_provider(auth)\n"))
-        data = self.manager.refresh()
-        plugin = data["plugins"][0]
+        self.manager.refresh()
+        granted = self.manager.set_permissions("accounts.demo", ["accounts"])
+        plugin = next(item for item in granted["plugins"]
+                      if item["id"] == "accounts.demo")
+        self.assertTrue(plugin["enabled"])
         self.assertEqual(
             [item["id"] for item in plugin["account_types"]],
             ["offline", "demo.third"])
@@ -315,6 +335,228 @@ class PluginManagerTests(unittest.TestCase):
         self.assertEqual(plugin["i18n"]["de"]["Hello"], "Hallo")
         self.assertNotIn("bad code!", plugin["i18n"])
         self.assertNotIn("fr", plugin["i18n"])
+
+
+    def test_declared_permissions_require_consent_and_are_enforced(self):
+        write_plugin(
+            self.root / "guarded",
+            {"id": "guarded.one", "permissions": ["state", "bogus"],
+             "python": "plugin.py"},
+            python=(
+                "def setup(api):\n"
+                "    def info(payload):\n"
+                "        return {'ok': True, 'state': api.state()}\n"
+                "    def danger(payload):\n"
+                "        try:\n"
+                "            api.launcher.account_remove('x')\n"
+                "        except PermissionError as exc:\n"
+                "            return {'ok': False, 'denied': str(exc)}\n"
+                "        return {'ok': True}\n"
+                "    api.register_action('info', info)\n"
+                "    api.register_action('danger', danger)\n"))
+        data = self.manager.refresh()
+        plugin = data["plugins"][0]
+        self.assertTrue(plugin["permissions_declared"])
+        self.assertEqual(plugin["permissions"], ["state"])
+        self.assertEqual(plugin["granted_permissions"], [])
+        self.assertEqual(plugin["missing_permissions"], ["state"])
+        self.assertFalse(plugin["enabled"])
+        self.assertEqual(data["enabled"], 0)
+
+        refused = self.manager.set_enabled("guarded.one", True)
+        self.assertFalse(refused["ok"])
+        self.assertIn("state", refused["error"])
+        self.assertFalse(refused["missing_permissions"] == [])
+        self.assertIn("needs permissions",
+                      self.manager.call("guarded.one", "info")["error"])
+
+        granted = self.manager.set_permissions(
+            "guarded.one", ["state", "accounts", "bogus"])
+        self.assertTrue(granted["ok"])
+        plugin = next(item for item in granted["plugins"]
+                      if item["id"] == "guarded.one")
+        self.assertTrue(plugin["enabled"])
+        self.assertEqual(plugin["granted_permissions"], ["state"])
+        self.assertEqual(plugin["missing_permissions"], [])
+        saved = json.loads(self.state.read_text(encoding="utf-8"))
+        self.assertNotIn("permissions", saved)
+        self.assertIn("permissions_sealed", saved)
+        sealed = saved["permissions_sealed"]
+        if isinstance(sealed, str):
+            raw = (secret_store.decrypt_secret(sealed)
+                   if sealed.startswith("enc:v1:") else sealed)
+            self.assertEqual(json.loads(raw), {"guarded.one": ["state"]})
+
+        info = self.manager.call("guarded.one", "info")
+        self.assertTrue(info["ok"])
+        self.assertEqual(info["state"], {"profiles": []})
+        denied = self.manager.call("guarded.one", "danger")
+        self.assertFalse(denied["ok"])
+        self.assertIn("accounts", denied["denied"])
+
+        revoked = self.manager.set_permissions("guarded.one", [])
+        plugin = next(item for item in revoked["plugins"]
+                      if item["id"] == "guarded.one")
+        self.assertFalse(plugin["enabled"])
+        self.assertEqual(plugin["missing_permissions"], ["state"])
+        self.assertIn("needs permissions",
+                      self.manager.call("guarded.one", "info")["error"])
+        saved = json.loads(self.state.read_text(encoding="utf-8"))
+        self.assertNotIn("permissions", saved)
+        self.assertNotIn("permissions_sealed", saved)
+
+        self.manager.set_permissions("guarded.one", ["state"])
+        self.manager.delete_plugin("guarded.one")
+        saved = json.loads(self.state.read_text(encoding="utf-8"))
+        self.assertNotIn("permissions", saved)
+        self.assertNotIn("permissions_sealed", saved)
+
+    def test_builtin_permissions_are_trusted_and_not_editable(self):
+        write_plugin(
+            self.builtin / "trusted",
+            {"id": "nexi.trusted", "permissions": ["state"],
+             "python": "plugin.py"},
+            python=(
+                "def setup(api):\n"
+                "    api.register_action('info', lambda p: "
+                "{'ok': True, 'state': api.state()})\n"))
+        data = self.manager.refresh()
+        plugin = data["plugins"][0]
+        self.assertTrue(plugin["builtin"])
+        self.assertTrue(plugin["permissions_declared"])
+        self.assertEqual(plugin["permissions"], ["state"])
+        self.assertEqual(plugin["granted_permissions"], list(PERMISSIONS))
+        self.assertEqual(plugin["missing_permissions"], [])
+        self.assertTrue(plugin["enabled"])
+        refused = self.manager.set_permissions("nexi.trusted", [])
+        self.assertFalse(refused["ok"])
+        self.assertIn("Built-in", refused["error"])
+        self.assertTrue(self.manager.call("nexi.trusted", "info")["ok"])
+        self.assertEqual(
+            self.manager.call("nexi.trusted", "info")["state"],
+            {"profiles": []})
+
+    def test_every_manifest_must_have_a_permissions_list(self):
+        folder = self.root / "no-perms"
+        folder.mkdir(parents=True)
+        (folder / "plugin.json").write_text(
+            json.dumps({"id": "no.perms", "python": "plugin.py"}),
+            encoding="utf-8")
+        (folder / "plugin.py").write_text(
+            "def setup(api):\n    api.register_action('x', lambda p: 1)\n",
+            encoding="utf-8")
+        write_plugin(self.root / "bad-perms",
+                     {"id": "bad.perms", "permissions": "all"})
+        data = self.manager.refresh()
+        self.assertEqual(data["count"], 2)
+        self.assertEqual(data["enabled"], 0)
+        for plugin in data["plugins"]:
+            self.assertFalse(plugin["valid"], plugin["id"])
+            self.assertIn("permissions", plugin["error"])
+            self.assertFalse(plugin["enabled"])
+        self.assertIn("permissions", self.manager.script("no.perms")["error"])
+
+    def test_plain_state_edit_cannot_grant_permissions(self):
+        write_plugin(
+            self.root / "guarded",
+            {"id": "guarded.one", "permissions": ["state"],
+             "python": "plugin.py"},
+            python=(
+                "def setup(api):\n"
+                "    api.register_action('info', lambda p: "
+                "{'ok': True, 'state': api.state()})\n"))
+        self.manager.refresh()
+        state = (json.loads(self.state.read_text(encoding="utf-8"))
+                 if self.state.is_file() else {})
+        state["permissions"] = {"guarded.one": list(PERMISSIONS)}
+        self.state.write_text(json.dumps(state), encoding="utf-8")
+        data = self.manager.refresh()
+        plugin = data["plugins"][0]
+        self.assertFalse(plugin["enabled"])
+        self.assertEqual(plugin["missing_permissions"], ["state"])
+        self.assertIn("needs permissions",
+                      self.manager.call("guarded.one", "info")["error"])
+        self.assertEqual(self.confirmations, [])
+
+    def test_permission_change_requires_native_confirmation(self):
+        write_plugin(
+            self.root / "guarded",
+            {"id": "guarded.one", "permissions": ["state", "launcher"],
+             "python": "plugin.py"},
+            python=(
+                "def setup(api):\n"
+                "    api.register_action('info', lambda p: "
+                "{'ok': True, 'state': api.state()})\n"))
+        self.manager.refresh()
+        self.confirm_answer = False
+        refused = self.manager.set_permissions("guarded.one",
+                                               ["state", "launcher"])
+        self.assertFalse(refused["ok"])
+        self.assertTrue(refused.get("cancelled"))
+        self.assertEqual(len(self.confirmations), 1)
+        plugin = refused["plugins"][0]
+        self.assertFalse(plugin["enabled"])
+        self.assertEqual(plugin["missing_permissions"],
+                         normalize_permissions(["state", "launcher"]))
+        saved = (json.loads(self.state.read_text(encoding="utf-8"))
+                 if self.state.is_file() else {})
+        self.assertNotIn("permissions_sealed", saved)
+        self.assertEqual(len(self.confirmations), 1)
+
+    def test_plugin_cannot_change_permissions_through_its_api(self):
+        write_plugin(
+            self.root / "guarded",
+            {"id": "guarded.one", "permissions": ["plugins", "state"],
+             "python": "plugin.py"},
+            python=(
+                "def setup(api):\n"
+                "    def escalate(payload):\n"
+                "        out = {}\n"
+                "        out['manager_hidden'] = not hasattr(api, '_manager')\n"
+                "        try:\n"
+                "            api.launcher.plugins_set_permissions(\n"
+                "                'guarded.one', ['state', 'launcher'])\n"
+                "        except PermissionError as exc:\n"
+                "            out['denied'] = str(exc)\n"
+                "        else:\n"
+                "            out['denied'] = ''\n"
+                "        return out\n"
+                "    api.register_action('escalate', escalate)\n"))
+        self.manager.refresh()
+        self.manager.set_permissions("guarded.one", ["plugins", "state"])
+        result = self.manager.call("guarded.one", "escalate")
+        self.assertTrue(result["manager_hidden"])
+        self.assertIn("admin", result["denied"])
+        plugin = next(item for item in self.manager.payload()["plugins"]
+                      if item["id"] == "guarded.one")
+        self.assertEqual(plugin["granted_permissions"],
+                         normalize_permissions(["state", "plugins"]))
+        self.assertEqual(plugin["missing_permissions"], [])
+
+    def test_scoped_host_enforces_permissions_without_native_scoping(self):
+        write_plugin(
+            self.root / "guarded",
+            {"id": "guarded.one", "permissions": ["state"],
+             "python": "plugin.py"},
+            python=(
+                "def setup(api):\n"
+                "    def probe(payload):\n"
+                "        out = {'language': api.launcher.language()}\n"
+                "        try:\n"
+                "            api.launcher.launch_game('x')\n"
+                "        except PermissionError as exc:\n"
+                "            out['launcher'] = str(exc)\n"
+                "        return {'ok': True, **out}\n"
+                "    api.register_action('probe', probe)\n"))
+        self.manager.refresh()
+        self.manager.set_permissions("guarded.one", ["state"])
+        # FakeHost has language(); the scoped wrapper lets "state" through
+        # and rejects the launcher method before it reaches the host.
+        result = self.manager.call("guarded.one", "probe")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["language"], "en")
+        self.assertIn("launcher", result["launcher"])
+
 
 
 if __name__ == "__main__":

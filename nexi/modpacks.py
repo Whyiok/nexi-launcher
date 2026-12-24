@@ -83,11 +83,11 @@ def _zip_entry_is_link(info) -> bool:
     return stat.S_ISLNK(mode)
 
 
-def _extract_zip(archive, base: Path, prefix: str, log,
-                 cancel=None, strip_top=False) -> int:
-    """Extract members under prefix into base; returns the file count.
+def _zip_plan(archive, prefix, strip_top=False, log=None):
+    """Return ``[(info, relative)]`` for the members that get extracted.
 
-    Protected against zip bombs: checks file sizes and enforces total size limit.
+    Shared by extraction and modpack scanning so the relative paths shown
+    during import match the paths written to the profile.
     """
     prefix = str(prefix or "").strip("/")
     prefix = prefix + "/" if prefix else ""
@@ -105,12 +105,13 @@ def _extract_zip(archive, base: Path, prefix: str, log,
             continue
         # Check individual file size limit (compressed vs uncompressed ratio check)
         if info.file_size > MAX_EXTRACT_FILE_SIZE:
-            log(f"SKIP oversized file: {info.filename} "
-                f"({info.file_size / (1024**2):.1f} MB)")
+            if log is not None:
+                log(f"SKIP oversized file: {info.filename} "
+                    f"({info.file_size / (1024**2):.1f} MB)")
             continue
         entries.append((info, name[len(prefix):]))
     if not entries:
-        return 0
+        return []
 
     declared_total = sum(info.file_size for info, _relative in entries)
     if declared_total > MAX_EXTRACT_TOTAL_SIZE:
@@ -131,15 +132,31 @@ def _extract_zip(archive, base: Path, prefix: str, log,
                     and seconds & MODPACK_GAME_DIRS:
                 strip = top + "/"
 
+    if not strip:
+        return entries
+    return [(info, relative[len(strip):])
+            for info, relative in entries if relative.startswith(strip)]
+
+
+def _extract_zip(archive, base: Path, prefix: str, log,
+                 cancel=None, strip_top=False, selected=None) -> int:
+    """Extract members under prefix into base; returns the file count.
+
+    Protected against zip bombs: checks file sizes and enforces total size limit.
+    ``selected`` optionally limits extraction to those relative paths.
+    """
+    entries = _zip_plan(archive, prefix, strip_top, log)
+    if selected is not None:
+        entries = [(info, relative) for info, relative in entries
+                   if relative in selected]
+    if not entries:
+        return 0
+
     count = 0
     total_extracted = 0
     for info, relative in entries:
         if cancel is not None and cancel.is_set():
             raise InstallCancelled()
-        if strip:
-            if not relative.startswith(strip):
-                continue
-            relative = relative[len(strip):]
         target = _zip_member_target(base, relative)
         if target is None:
             log(f"SKIP unsafe archive path: {info.filename}")
@@ -242,7 +259,7 @@ def _hash_verifier(hashes, label=""):
 
 
 def _download_modpack_files(files, game_dir: Path, log, progress,
-                            cancel) -> int:
+                            cancel, selected=None) -> int:
     jobs = []
     for item in files or []:
         env = item.get("env") or {}
@@ -250,6 +267,9 @@ def _download_modpack_files(files, game_dir: Path, log, progress,
             continue
         urls = item.get("downloads") or []
         if not urls:
+            continue
+        path_value = str(item.get("path") or "").replace("\\", "/")
+        if selected is not None and path_value not in selected:
             continue
         target = _zip_member_target(game_dir, str(item.get("path") or ""))
         if target is None:
@@ -262,7 +282,7 @@ def _download_modpack_files(files, game_dir: Path, log, progress,
 
 
 def _download_curseforge_manifest(files, game_dir: Path, log, progress,
-                                  cancel) -> int:
+                                  cancel, selected=None) -> int:
     """Resolve manifest projectID/fileID pairs and download the files."""
     entries = []
     seen = set()
@@ -272,6 +292,8 @@ def _download_curseforge_manifest(files, game_dir: Path, log, progress,
         project = str(item.get("projectID") or "").strip()
         file_id = str(item.get("fileID") or "").strip()
         if not project or not file_id or (project, file_id) in seen:
+            continue
+        if selected is not None and f"cf:{project}:{file_id}" not in selected:
             continue
         seen.add((project, file_id))
         entries.append((project, file_id))

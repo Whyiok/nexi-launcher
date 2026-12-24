@@ -18,7 +18,7 @@ a = Analysis(
     ['../launcher.py'],
     pathex=['..'],
     binaries=binaries,
-    datas=[('../webui', 'webui'), ('../builtin_plugins', 'builtin_plugins'),
+    datas=[('../webui', 'webui'), ('../nexi/builtin_plugins.zip', 'nexi'),
            ('../assets/optional_plugins', 'assets/optional_plugins')],
     hiddenimports=ddgs_modules,
     hookspath=[],

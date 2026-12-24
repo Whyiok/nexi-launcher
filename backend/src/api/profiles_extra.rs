@@ -3,7 +3,7 @@
 //! (port of the remaining methods of ``ProfilesApi`` in
 //! ``nexi/api/profiles.py``).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -1197,7 +1197,281 @@ fn relative_posix(base: &Path, path: &Path) -> String {
         .join("/")
 }
 
-pub fn export_profile(app: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+fn dir_file_count_size(folder: &Path) -> (usize, u64) {
+    fn walk(dir: &Path, files: &mut usize, size: &mut u64) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, files, size);
+            } else if path.is_file() {
+                *files += 1;
+                *size += std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+            }
+        }
+    }
+    let mut files = 0;
+    let mut size = 0;
+    if folder.is_dir() {
+        walk(folder, &mut files, &mut size);
+    }
+    (files, size)
+}
+
+fn collect_files_recursive(folder: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut files: Vec<PathBuf> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            dirs.push(path);
+        } else if path.is_file() {
+            files.push(path);
+        }
+    }
+    dirs.sort_by_key(|path| file_name_of(path).to_lowercase());
+    files.sort_by_key(|path| file_name_of(path).to_lowercase());
+    out.extend(files);
+    for dir in dirs {
+        collect_files_recursive(&dir, out);
+    }
+}
+
+/// Files of the selected worlds and screenshots (all of them when `selected`
+/// is None), sorted for deterministic archives.
+fn export_world_screenshot_files(
+    game: &Path,
+    selected: Option<&HashSet<String>>,
+) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let saves = game.join("saves");
+    if saves.is_dir() {
+        let mut worlds: Vec<PathBuf> = std::fs::read_dir(&saves)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| path.is_dir())
+                    .collect()
+            })
+            .unwrap_or_default();
+        worlds.sort_by_key(|path| file_name_of(path).to_lowercase());
+        for world in worlds {
+            let key = format!("saves/{}", file_name_of(&world));
+            if let Some(selected) = selected {
+                if !selected.contains(&key) {
+                    continue;
+                }
+            }
+            collect_files_recursive(&world, &mut out);
+        }
+    }
+    let shots = game.join("screenshots");
+    if shots.is_dir() {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&shots)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| path.is_file())
+                    .collect()
+            })
+            .unwrap_or_default();
+        files.sort_by_key(|path| file_name_of(path).to_lowercase());
+        for file in files {
+            let key = format!("screenshots/{}", file_name_of(&file));
+            if let Some(selected) = selected {
+                if !selected.contains(&key) {
+                    continue;
+                }
+            }
+            out.push(file);
+        }
+    }
+    out
+}
+
+fn export_selection(options: Option<&Value>) -> Option<HashSet<String>> {
+    let list = options?.get("files")?.as_array()?;
+    Some(
+        list.iter()
+            .filter_map(|item| item.as_str())
+            .map(|item| item.replace('\\', "/"))
+            .filter(|item| !item.is_empty())
+            .collect(),
+    )
+}
+
+fn export_other_format(
+    kind: &str,
+    target: &Path,
+    name: &str,
+    game: &Path,
+    jars: &[PathBuf],
+    base: &str,
+    loader: &str,
+    loader_version: &str,
+    pack_version: &str,
+    selected: Option<&HashSet<String>>,
+) -> Result<Value, String> {
+    let safe_loader = if ["fabric", "quilt", "forge", "neoforge"].contains(&loader) {
+        loader
+    } else {
+        ""
+    };
+    let version = if !loader_version.is_empty() {
+        loader_version.to_string()
+    } else if !safe_loader.is_empty() {
+        "latest".to_string()
+    } else {
+        String::new()
+    };
+    let (prefix, headers): (&str, Vec<(String, String)>) = if kind == "curseforge" {
+        let mut mod_loaders = Vec::new();
+        if !safe_loader.is_empty() && !loader_version.is_empty() {
+            mod_loaders.push(json!({
+                "id": format!("{safe_loader}-{loader_version}"),
+                "primary": true
+            }));
+        }
+        let manifest = json!({
+            "minecraft": {"version": base, "modLoaders": mod_loaders},
+            "manifestType": "minecraftModpack",
+            "manifestVersion": 1,
+            "name": name,
+            "version": pack_version,
+            "author": "Nexi Launcher",
+            "files": [],
+            "overrides": "overrides",
+        });
+        (
+            "overrides",
+            vec![(
+                "manifest.json".to_string(),
+                serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?,
+            )],
+        )
+    } else {
+        let mut components = Vec::new();
+        if !base.is_empty() {
+            components.push(json!({"uid": "net.minecraft", "version": base}));
+        }
+        let uid = match safe_loader {
+            "fabric" => "net.fabricmc.fabric-loader",
+            "quilt" => "org.quiltmc.quilt-loader",
+            "forge" => "net.minecraftforge",
+            "neoforge" => "net.neoforged",
+            _ => "",
+        };
+        if !uid.is_empty() && !version.is_empty() {
+            components.push(json!({"uid": uid, "version": version}));
+        }
+        let pack = json!({"formatVersion": 1, "components": components});
+        (
+            "minecraft",
+            vec![
+                (
+                    "mmc-pack.json".to_string(),
+                    serde_json::to_string_pretty(&pack).map_err(|e| e.to_string())?,
+                ),
+                (
+                    "instance.cfg".to_string(),
+                    format!("InstanceType=OneSix\nname={name}\n"),
+                ),
+            ],
+        )
+    };
+    if let Some(parent) = target.parent() {
+        if let Err(error) = std::fs::create_dir_all(parent) {
+            return Ok(json!({
+                "ok": false,
+                "error": format!("Could not write the modpack: {error}")
+            }));
+        }
+    }
+    let target_name = file_name_of(target);
+    let partial = target.with_file_name(format!("{target_name}.part"));
+    let mut copied: usize = 0;
+    let write_result = (|| -> Result<(), String> {
+        let file = std::fs::File::create(&partial).map_err(|e| e.to_string())?;
+        let mut archive = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (header, text) in &headers {
+            archive
+                .start_file(header.clone(), options)
+                .map_err(|e| e.to_string())?;
+            archive.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+        }
+        for jar in jars {
+            archive
+                .start_file(format!("{prefix}/mods/{}", file_name_of(jar)), options)
+                .map_err(|e| e.to_string())?;
+            let mut source = std::fs::File::open(jar).map_err(|e| e.to_string())?;
+            std::io::copy(&mut source, &mut archive).map_err(|e| e.to_string())?;
+            copied += 1;
+        }
+        for extra in collect_extra_files(game)
+            .into_iter()
+            .chain(export_world_screenshot_files(game, selected))
+        {
+            let relative = relative_posix(game, &extra);
+            if let Some(selected) = selected {
+                if !relative.starts_with("saves/")
+                    && !relative.starts_with("screenshots/")
+                    && !selected.contains(&relative)
+                {
+                    continue;
+                }
+            }
+            archive
+                .start_file(format!("{prefix}/{relative}"), options)
+                .map_err(|e| e.to_string())?;
+            let mut source = std::fs::File::open(&extra).map_err(|e| e.to_string())?;
+            std::io::copy(&mut source, &mut archive).map_err(|e| e.to_string())?;
+            copied += 1;
+        }
+        archive.finish().map_err(|e| e.to_string())?;
+        if target.exists() {
+            std::fs::remove_file(target).map_err(|e| e.to_string())?;
+        }
+        if let Err(error) = std::fs::rename(&partial, target) {
+            if std::fs::copy(&partial, target).is_err() {
+                return Err(error.to_string());
+            }
+            let _ = std::fs::remove_file(&partial);
+        }
+        Ok(())
+    })();
+    if let Err(error) = write_result {
+        let _ = std::fs::remove_file(&partial);
+        return Ok(json!({
+            "ok": false,
+            "error": format!("Could not write the modpack: {error}")
+        }));
+    }
+    let label = if kind == "curseforge" { "CurseForge" } else { "Prism" };
+    logging::info(
+        "profiles",
+        &format!(
+            "Profile exported ({kind}): path=\"{}\" bundled={copied}",
+            target.to_string_lossy()
+        ),
+    );
+    Ok(json!({
+        "ok": true,
+        "format": kind,
+        "message": format!("Exported \"{name}\" for {label}: {copied} bundled files."),
+        "path": target.to_string_lossy(),
+    }))
+}
+
+pub fn export_scan(app: &Arc<AppState>) -> Result<Value, String> {
     let (root, name, summary) = {
         let core = app.core.lock().unwrap();
         let Some(index) = core.active_instance_index() else {
@@ -1214,20 +1488,193 @@ pub fn export_profile(app: &Arc<AppState>, args: &[Value]) -> Result<Value, Stri
         let summary = super::profiles::summarize(&core, &instance);
         (root, name, summary)
     };
+    let game = game_dir(&root);
+    let folder = mods_dir(&root);
+    let mut mods: Vec<Value> = Vec::new();
+    if folder.is_dir() {
+        if let Ok(entries) = std::fs::read_dir(&folder) {
+            let mut found: Vec<PathBuf> = entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    if !path.is_file() {
+                        return false;
+                    }
+                    let lower = file_name_of(path).to_lowercase();
+                    lower.ends_with(".jar") || lower.ends_with(".jar.disabled")
+                })
+                .collect();
+            found.sort_by_key(|path| file_name_of(path).to_lowercase());
+            for path in found {
+                let jar_name = file_name_of(&path);
+                let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+                mods.push(json!({
+                    "path": format!("mods/{jar_name}"),
+                    "name": jar_name,
+                    "size": size,
+                    "disabled": jar_name.to_lowercase().ends_with(".jar.disabled"),
+                }));
+            }
+        }
+    }
+    let mut files: Vec<Value> = Vec::new();
+    for extra in collect_extra_files(&game) {
+        let relative = relative_posix(&game, &extra);
+        let top = relative
+            .split_once('/')
+            .map(|(top, _)| top)
+            .unwrap_or("");
+        let size = std::fs::metadata(&extra).map(|meta| meta.len()).unwrap_or(0);
+        files.push(json!({
+            "path": relative,
+            "name": file_name_of(&extra),
+            "group": top,
+            "size": size,
+        }));
+    }
+    let saves = game.join("saves");
+    if saves.is_dir() {
+        let mut worlds: Vec<PathBuf> = std::fs::read_dir(&saves)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| path.is_dir())
+                    .collect()
+            })
+            .unwrap_or_default();
+        worlds.sort_by_key(|path| file_name_of(path).to_lowercase());
+        for world in worlds {
+            let world_name = file_name_of(&world);
+            let (file_count, size) = dir_file_count_size(&world);
+            files.push(json!({
+                "path": format!("saves/{world_name}"),
+                "name": world_name,
+                "group": "saves",
+                "size": size,
+                "files": file_count,
+                "directory": true,
+            }));
+        }
+    }
+    let shots = game.join("screenshots");
+    if shots.is_dir() {
+        let mut shots_list: Vec<PathBuf> = std::fs::read_dir(&shots)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| path.is_file())
+                    .collect()
+            })
+            .unwrap_or_default();
+        shots_list.sort_by_key(|path| file_name_of(path).to_lowercase());
+        for shot in shots_list {
+            let shot_name = file_name_of(&shot);
+            let size = std::fs::metadata(&shot).map(|meta| meta.len()).unwrap_or(0);
+            files.push(json!({
+                "path": format!("screenshots/{shot_name}"),
+                "name": shot_name,
+                "group": "screenshots",
+                "size": size,
+            }));
+        }
+    }
+    Ok(json!({
+        "ok": true,
+        "name": name,
+        "version": "1.0.0",
+        "minecraft": util::str_of(summary.get("base")),
+        "loader": util::str_of(summary.get("loader")),
+        "loader_version": util::str_of(summary.get("loader_version")),
+        "mods": mods,
+        "files": files,
+    }))
+}
+
+pub fn export_profile(app: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let (root, mut name, summary) = {
+        let core = app.core.lock().unwrap();
+        let Some(index) = core.active_instance_index() else {
+            return Ok(json!({"ok": false, "error": "Select a profile first."}));
+        };
+        let instance = core.instances[index].clone();
+        let root = PathBuf::from(util::str_of(instance.get("_root")));
+        let raw_name = util::str_of(instance.get("name"));
+        let name = if raw_name.is_empty() {
+            file_name_of(&root)
+        } else {
+            raw_name
+        };
+        let summary = super::profiles::summarize(&core, &instance);
+        (root, name, summary)
+    };
+    let options = args.get(2).filter(|value| value.is_object());
+    if let Some(custom) = options
+        .and_then(|value| value.get("name"))
+        .map(|value| util::str_of(Some(value)).trim().to_string())
+    {
+        if !custom.is_empty() {
+            name = custom.chars().take(64).collect();
+        }
+    }
+    let pack_version = options
+        .and_then(|value| value.get("version"))
+        .map(|value| util::str_of(Some(value)).trim().chars().take(32).collect::<String>())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "1.0.0".to_string());
+    let selected = export_selection(options);
     let mut path = arg_str(args, 0);
+    let mut kind = arg_str(args, 1).trim().to_lowercase();
+    if kind.is_empty() && !path.is_empty() {
+        kind = if util::suffix_lower(Path::new(&path)) == ".mrpack" {
+            "mrpack".to_string()
+        } else {
+            "curseforge".to_string()
+        };
+    }
+    kind = match kind.as_str() {
+        "" | "modrinth" | "mrpack" => "mrpack".to_string(),
+        "cf" | "curseforge" => "curseforge".to_string(),
+        "multimc" | "prism" => "prism".to_string(),
+        other => {
+            return Ok(json!({
+                "ok": false,
+                "error": format!("Unknown export format: {other}")
+            }));
+        }
+    };
     if path.is_empty() {
-        let default_name = format!("{}.mrpack", safe_filename(&name));
+        let safe = safe_filename(&name);
+        let (default_name, default_ext, filters): (String, &str, Vec<(&str, &str)>) =
+            match kind.as_str() {
+                "mrpack" => (
+                    format!("{safe}.mrpack"),
+                    "mrpack",
+                    vec![
+                        ("Modrinth modpack", "*.mrpack"),
+                        ("Zip archive", "*.zip"),
+                        ("All files", "*.*"),
+                    ],
+                ),
+                "curseforge" => (
+                    format!("{safe}-CurseForge.zip"),
+                    "zip",
+                    vec![("CurseForge modpack", "*.zip"), ("All files", "*.*")],
+                ),
+                _ => (
+                    format!("{safe}-Prism.zip"),
+                    "zip",
+                    vec![("Prism instance", "*.zip"), ("All files", "*.*")],
+                ),
+            };
         let home = config::home_dir();
         let downloads = home.join("Downloads");
         let initial = if downloads.is_dir() { downloads } else { home };
         let picked = match pick_save(
             "Export profile",
-            &[
-                ("Modrinth modpack", "*.mrpack"),
-                ("Zip archive", "*.zip"),
-                ("All files", "*.*"),
-            ],
-            "mrpack",
+            &filters,
+            default_ext,
             &default_name,
             &initial.to_string_lossy(),
         ) {
@@ -1246,8 +1693,12 @@ pub fn export_profile(app: &Arc<AppState>, args: &[Value]) -> Result<Value, Stri
     }
     let mut target = PathBuf::from(&path);
     let suffix = util::suffix_lower(&target);
-    if suffix != ".mrpack" && suffix != ".zip" {
-        target = target.with_extension("mrpack");
+    if kind == "mrpack" {
+        if suffix != ".mrpack" && suffix != ".zip" {
+            target = target.with_extension("mrpack");
+        }
+    } else if suffix != ".zip" {
+        target = target.with_extension("zip");
     }
 
     let game = game_dir(&root);
@@ -1279,6 +1730,30 @@ pub fn export_profile(app: &Arc<AppState>, args: &[Value]) -> Result<Value, Stri
             found.sort_by_key(|path| file_name_of(path).to_lowercase());
             jars = found;
         }
+    }
+    if let Some(selected) = &selected {
+        jars.retain(|jar| selected.contains(&format!("mods/{}", file_name_of(jar))));
+    }
+
+    let base_early = util::str_of(summary.get("base"));
+    let loader_early = {
+        let raw = util::str_of(summary.get("loader"));
+        if raw.is_empty() { "any".to_string() } else { raw }
+    };
+    let loader_version_early = util::str_of(summary.get("loader_version"));
+    if kind != "mrpack" {
+        return export_other_format(
+            &kind,
+            &target,
+            &name,
+            &game,
+            &jars,
+            &base_early,
+            &loader_early,
+            &loader_version_early,
+            &pack_version,
+            selected.as_ref(),
+        );
     }
 
     let mut entries: Vec<(PathBuf, Value)> = Vec::new();
@@ -1373,7 +1848,7 @@ pub fn export_profile(app: &Arc<AppState>, args: &[Value]) -> Result<Value, Stri
     let mut index = json!({
         "formatVersion": 1,
         "game": "minecraft",
-        "versionId": "1.0.0",
+        "versionId": pack_version,
         "name": title,
         "summary": summary_text,
         "files": files,
@@ -1429,8 +1904,19 @@ pub fn export_profile(app: &Arc<AppState>, args: &[Value]) -> Result<Value, Stri
             std::io::copy(&mut source, &mut archive).map_err(|error| error.to_string())?;
             copied += 1;
         }
-        for extra in collect_extra_files(&game) {
+        for extra in collect_extra_files(&game)
+            .into_iter()
+            .chain(export_world_screenshot_files(&game, selected.as_ref()))
+        {
             let relative = relative_posix(&game, &extra);
+            if let Some(selected) = &selected {
+                if !relative.starts_with("saves/")
+                    && !relative.starts_with("screenshots/")
+                    && !selected.contains(&relative)
+                {
+                    continue;
+                }
+            }
             archive
                 .start_file(format!("overrides/{relative}"), options)
                 .map_err(|error| error.to_string())?;
@@ -1497,6 +1983,7 @@ pub fn dispatch(
         "set_profile_banner" => Some(set_profile_banner(state)),
         "clear_profile_banner" => Some(clear_profile_banner(state)),
         "pick_image" => Some(pick_image(args)),
+        "export_scan" => Some(export_scan(state)),
         "export_profile" => Some(export_profile(state, args)),
         _ => None,
     }

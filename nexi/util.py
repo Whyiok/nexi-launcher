@@ -442,6 +442,28 @@ def copy_image_to_clipboard(path) -> bool:
     return result.returncode == 0
 
 
+def confirm_dialog(title, text) -> bool:
+    """Ask the user a Yes/No question in a native dialog.
+
+    Plugin permission changes use this instead of an in-page dialog: script
+    running on the page cannot click or fake an operating-system window. On
+    platforms without the Windows dialog the caller keeps its own consent
+    step, so this returns True there.
+    """
+    if os.name != "nt":
+        return True
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.MessageBoxW.argtypes = [
+            wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.UINT]
+        user32.MessageBoxW.restype = ctypes.c_int
+        flags = 0x00000004 | 0x00000020 | 0x00040000 | 0x00010000
+        answer = user32.MessageBoxW(None, str(text), str(title), flags)
+        return answer == 6  # IDYES
+    except Exception:  # noqa: BLE001 - never grant on a dialog failure
+        return False
+
+
 def _read_json(path):
     """Parse JSON tolerating a UTF-8 BOM (editors and PowerShell add one)."""
     try:

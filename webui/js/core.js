@@ -152,7 +152,9 @@ async function callQuiet(method, ...args) {
     return { error: "The interface is still starting." };
   }
   try {
-    return (await bridge[method](...args)) ?? {};
+    const result = (await bridge[method](...args)) ?? {};
+    rememberResultBackup(result);
+    return result;
   } catch (err) {
     return { error: String((err && err.message) || err) };
   }
@@ -165,6 +167,7 @@ async function call(method, ...args) {
   }
   try {
     const result = (await bridge[method](...args)) ?? {};
+    rememberResultBackup(result);
     // Bridge methods report failures as {ok: false, error}. Show them even if
     // the caller only puts the message in the status bar. Polling is exempt:
     // if the backend dies it fails continuously and one toast is enough.
@@ -234,6 +237,40 @@ const statusLog = [];
 const STATUS_LOG_LIMIT = 60;
 let statusCopyTimer = 0;
 let historyCopyTimer = 0;
+/* Snapshot id returned by the last bridge call that changed the build. It is
+   attached to the next status line that shows the result of that call. */
+let pendingStatusBackup = null;
+const STATUS_BACKUP_TTL = 15000;
+
+function rememberResultBackup(result) {
+  if (!result || result.backup_id === undefined || result.backup_id === null) return;
+  const id = String(result.backup_id).trim();
+  if (!id) return;
+  pendingStatusBackup = {
+    id,
+    message: String(result.message || "").trim(),
+    at: Date.now(),
+  };
+}
+
+function takeStatusBackup(text, error) {
+  const pending = pendingStatusBackup;
+  if (!pending) return "";
+  if (Date.now() - pending.at > STATUS_BACKUP_TTL) {
+    pendingStatusBackup = null;
+    return "";
+  }
+  const value = String(text == null ? "" : text).trim();
+  const matches = !pending.message || pending.message === value
+    || value.includes(pending.message) || pending.message.includes(value);
+  if (error) {
+    if (matches) pendingStatusBackup = null;
+    return "";
+  }
+  if (!matches) return "";
+  pendingStatusBackup = null;
+  return pending.id;
+}
 
 function statusClock() {
   const now = new Date();
@@ -244,14 +281,21 @@ function statusClock() {
 function recordStatus(text, error) {
   const value = String(text == null ? "" : text).trim();
   if (!value) return;
+  const backupId = takeStatusBackup(value, !!error);
   const last = statusLog[statusLog.length - 1];
   // Status bars often repeat the same line while a job runs; keep one entry
   // and just refresh its time instead of flooding the history.
   if (last && last.text === value && last.error === !!error) {
     last.time = statusClock();
+    if (backupId) last.backupId = backupId;
     return;
   }
-  statusLog.push({ text: value, error: !!error, time: statusClock() });
+  statusLog.push({
+    text: value,
+    error: !!error,
+    time: statusClock(),
+    backupId: backupId || "",
+  });
   if (statusLog.length > STATUS_LOG_LIMIT) statusLog.shift();
 }
 
@@ -265,18 +309,96 @@ function statusLabelText() {
   return label ? label.textContent.trim() : "";
 }
 
+function flashHistoryIconButton(button, use, ok) {
+  if (!button) return;
+  button.classList.toggle("copied", ok);
+  button.classList.toggle("failed", !ok);
+  if (use && typeof setIconHref === "function") {
+    setIconHref(use, ok ? "i-check" : "i-x");
+  }
+  setTimeout(() => {
+    button.classList.remove("copied", "failed");
+    if (use && typeof setIconHref === "function") setIconHref(use, "i-copy");
+  }, 1200);
+}
+
+function copyHistoryEntry(entry, button, use) {
+  copyStatusText(entry.text).then((ok) => flashHistoryIconButton(button, use, ok));
+}
+
+let rollbackInFlight = false;
+
+async function rollbackStatusChange(entry) {
+  if (!entry || !entry.backupId || rollbackInFlight) return;
+  rollbackInFlight = true;
+  closeStatusHistory();
+  setStatus("Rolling back the change…");
+  let result;
+  try {
+    result = await call("vcs_restore", entry.backupId);
+  } finally {
+    rollbackInFlight = false;
+  }
+  if (!result || result.ok === false || result.error) {
+    setStatus((result && result.error) || "Could not roll back the change.", true);
+    return;
+  }
+  if (result.state && typeof applyState === "function") {
+    applyState(result.state);
+  } else if (typeof refreshState === "function") {
+    await refreshState();
+  }
+  if (typeof detail === "object" && detail) detail.contents = null;
+  if (typeof loadProfileContents === "function") loadProfileContents(true, true);
+  if (result.vcs && typeof vcs === "object" && vcs) {
+    vcs.data = result.vcs;
+    if (typeof renderBuildVersions === "function") renderBuildVersions();
+  }
+  if (typeof resetRowStatusState === "function") resetRowStatusState();
+  if (typeof refreshRowStatuses === "function") refreshRowStatuses(true);
+  if (typeof refreshModStatus === "function") refreshModStatus();
+  setStatus(result.message || "The change was rolled back.");
+}
+
 function renderStatusHistory() {
   const list = $("#status-history-list");
   if (!list) return;
   list.replaceChildren();
   const entries = statusLog.length
     ? statusLog.slice().reverse()
-    : [{ text: statusLabelText() || "Ready.", error: false, time: "" }];
+    : [{ text: statusLabelText() || "Ready.", error: false, time: "", backupId: "" }];
   for (const entry of entries) {
     const item = elem("li", entry.error
       ? "status-history-item error" : "status-history-item");
     item.appendChild(elem("span", "status-history-time", entry.time || "—"));
     item.appendChild(elem("span", "status-history-text", entry.text));
+    const actions = elem("div", "status-history-actions");
+    const copy = elem("button", "status-history-copy");
+    copy.type = "button";
+    copy.title = "Copy this message";
+    copy.setAttribute("aria-label", "Copy this message");
+    const copyIcon = iconNode("i-copy");
+    copy.appendChild(copyIcon);
+    const copyUse = copyIcon.querySelector("use");
+    copy.addEventListener("click", (event) => {
+      event.stopPropagation();
+      copyHistoryEntry(entry, copy, copyUse);
+    });
+    actions.appendChild(copy);
+    if (entry.backupId) {
+      const rollback = elem("button", "status-history-rollback");
+      rollback.type = "button";
+      rollback.title = "Roll back this change";
+      rollback.setAttribute("aria-label", "Roll back this change");
+      rollback.appendChild(iconNode("i-undo"));
+      rollback.appendChild(elem("span", "status-history-rollback-label", "Roll back"));
+      rollback.addEventListener("click", (event) => {
+        event.stopPropagation();
+        rollbackStatusChange(entry);
+      });
+      actions.appendChild(rollback);
+    }
+    item.appendChild(actions);
     list.appendChild(item);
   }
 }

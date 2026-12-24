@@ -322,10 +322,8 @@ impl Core {
             let value = crate::util::str_of(saved(&settings, "pet").as_ref()).trim().to_lowercase();
             if PETS.contains(&value.as_str()) || value == PET_HIDDEN { value } else { "axi".into() }
         };
-        let pet_spot = {
-            let value = crate::util::str_of(saved(&settings, "pet_spot").as_ref()).trim().to_lowercase();
-            if ["top", "home", "main"].contains(&value.as_str()) { value } else { "top".into() }
-        };
+        // Axi always sits at the bottom edge of the main panel.
+        let pet_spot = "main".to_string();
         let onboarded = saved(&settings, "onboarded").map(|v| util::truthy(Some(&v))).unwrap_or(false);
         let legal_accepted = saved(&settings, "legal_accepted")
             .map(|v| util::truthy(Some(&v)))

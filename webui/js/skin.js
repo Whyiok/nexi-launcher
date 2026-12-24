@@ -22,6 +22,8 @@ const skinPicker = {
   capesError: "",
   capesBusy: false,
   capesSeq: 0,
+  capeSeq: 0,
+  capeChain: Promise.resolve(),
   capesFor: "",
   capesOk: false,
   capePending: new Set(),
@@ -1214,56 +1216,58 @@ function skinFigureCard(data, variant) {
 }
 
 function renderSkinPickerSaved() {
-  const grid = $("#skin-picker-saved");
-  if (!grid) return;
-  grid.replaceChildren();
+  const grids = [$("#skin-picker-saved"), $("#skin-picker-modal")].filter(Boolean);
+  if (!grids.length) return;
   const reason = skinLibraryReason();
-
-  const add = document.createElement("button");
-  add.type = "button";
-  add.className = "skin-picker-item add";
-  add.innerHTML = `<span class="skin-picker-add-icon">
-      <svg class="icon"><use href="#i-plus"/></svg></span>
-    <span class="skin-picker-add-label">Add skin</span>
-    <span class="skin-picker-add-sub">Drop it here</span>`;
-  gateControl(add, reason);
-  add.addEventListener("click", async () => {
-    await chooseSkin();
-    renderSkinPickerSaved();
-    renderSkinPickerStandard();
-  });
-  add.addEventListener("dragover", (event) => {
-    event.preventDefault();
-    add.classList.add("dragover");
-  });
-  add.addEventListener("dragleave", () => add.classList.remove("dragover"));
-  add.addEventListener("drop", async (event) => {
-    event.preventDefault();
-    add.classList.remove("dragover");
-    await dropSkinFile(event.dataTransfer);
-  });
-  grid.appendChild(add);
-
   const items = skinHistory.items || [];
-  for (const item of items) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "skin-picker-item"
-      + (item.active ? " active" : "");
-    button.appendChild(skinFigureCard(item.skin, item.variant));
-    if (item.active) {
-      const mark = document.createElement("span");
-      mark.className = "skin-picker-check";
-      mark.innerHTML = '<svg class="icon"><use href="#i-check"/></svg>';
-      button.appendChild(mark);
-    }
-    button.title = item.source || "Saved skin";
-    gateControl(button, reason);
-    button.addEventListener("click", async () => {
-      await useSkinHistory(item.hash);
+
+  for (const grid of grids) {
+    grid.replaceChildren();
+
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "skin-picker-item add";
+    add.innerHTML = `<span class="skin-picker-add-icon">
+        <svg class="icon"><use href="#i-plus"/></svg></span>
+      <span class="skin-picker-add-label">Add skin</span>
+      <span class="skin-picker-add-sub">Drop it here</span>`;
+    gateControl(add, reason);
+    add.addEventListener("click", async () => {
+      await chooseSkin();
       renderSkinPickerSaved();
     });
-    grid.appendChild(button);
+    add.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      add.classList.add("dragover");
+    });
+    add.addEventListener("dragleave", () => add.classList.remove("dragover"));
+    add.addEventListener("drop", async (event) => {
+      event.preventDefault();
+      add.classList.remove("dragover");
+      await dropSkinFile(event.dataTransfer);
+    });
+    grid.appendChild(add);
+
+    for (const item of items) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "skin-picker-item"
+        + (item.active ? " active" : "");
+      button.appendChild(skinFigureCard(item.skin, item.variant));
+      if (item.active) {
+        const mark = document.createElement("span");
+        mark.className = "skin-picker-check";
+        mark.innerHTML = '<svg class="icon"><use href="#i-check"/></svg>';
+        button.appendChild(mark);
+      }
+      button.title = item.source || "Saved skin";
+      gateControl(button, reason);
+      button.addEventListener("click", async () => {
+        await useSkinHistory(item.hash);
+        renderSkinPickerSaved();
+      });
+      grid.appendChild(button);
+    }
   }
 }
 
@@ -1357,16 +1361,16 @@ function paintCapeSwatch(canvas, texture) {
     const legacy = img.naturalWidth < 64;
     const sx = legacy ? 0 : 1;
     const sy = legacy ? 0 : 1;
-    // The front face is 10×16 pixels. Draw it into a 40×64 area (same 5:8
-    // ratio) so the swatch is not stretched horizontally.
-    ctx.drawImage(img, sx, sy, 10, 16, 4, 0, 40, 64);
+    // The front face is 10×16 pixels. Draw it into the full 40×64 canvas
+    // (same 5:8 ratio) so the card has no side gaps and no distortion.
+    ctx.drawImage(img, sx, sy, 10, 16, 0, 0, 40, 64);
   };
   img.src = texture;
 }
 
 function capeSwatch(texture) {
   const canvas = document.createElement("canvas");
-  canvas.width = 48;
+  canvas.width = 40;
   canvas.height = 64;
   canvas.className = "cape-swatch";
   paintCapeSwatch(canvas, texture);
@@ -1528,29 +1532,36 @@ async function loadSkinCapes(force = false) {
   renderSkinCapes();
 }
 
-async function setSkinCape(capeId) {
-  if (skinPicker.capesBusy) return;
+function setSkinCape(capeId) {
   const next = String(capeId || "");
-  const active = skinPicker.capes.find((item) => item.active);
-  if ((active ? active.id : "") === next) return;
-  skinPicker.capesBusy = true;
-  const grid = $("#skin-edit-capes");
-  if (grid) grid.classList.add("busy");
+  const prev = skinPicker.cape || "";
+  if (prev === next) return;
+  const seq = ++skinPicker.capeSeq;
+  for (const item of skinPicker.capes) item.active = item.id === next;
+  skinPicker.cape = next;
+  const chosen = skinPicker.capes.find((item) => item.id === next);
+  setCapePreview(next && chosen ? chosen.texture || "" : "");
+  renderSkinCapes();
   setStatus(next ? "Enabling the cape…" : "Hiding the cape…");
-  let result = null;
-  try {
-    result = await call("skin_cape_set", next, skin.account);
-  } catch (_) {
-    result = null;
-  }
-  skinPicker.capesBusy = false;
-  if (grid) grid.classList.remove("busy");
-  if (!result || !result.ok) {
-    setStatus((result && result.error) || "Could not change the cape.", true);
-    return;
-  }
-  setStatus(result.message || "Cape updated.");
-  await loadSkinCapes(true);
+  skinPicker.capeChain = (skinPicker.capeChain || Promise.resolve()).then(async () => {
+    let result = null;
+    try {
+      result = await callQuiet("skin_cape_set", next, skin.account);
+    } catch (_) {
+      result = null;
+    }
+    if (seq !== skinPicker.capeSeq) return;
+    if (!result || !result.ok) {
+      for (const item of skinPicker.capes) item.active = item.id === prev;
+      skinPicker.cape = prev;
+      const back = skinPicker.capes.find((item) => item.id === prev);
+      setCapePreview(prev && back ? back.texture || "" : "");
+      renderSkinCapes();
+      setStatus((result && result.error) || "Could not change the cape.", true);
+      return;
+    }
+    setStatus(result.message || "Cape updated.");
+  });
 }
 
 /* ---------------------------------------------------------- library loading */

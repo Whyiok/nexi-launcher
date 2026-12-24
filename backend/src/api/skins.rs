@@ -6,7 +6,7 @@ use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use serde_json::{json, Map, Value};
@@ -26,6 +26,44 @@ static HISTORY_LOCK: Mutex<()> = Mutex::new(());
 fn cape_cache() -> &'static Mutex<HashMap<String, String>> {
     static CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The last cape list fetched for an account. Switching a cape must not hit
+/// `/minecraft/profile` again: Mojang rate-limits that endpoint (HTTP 429),
+/// and the launcher only needs the list to validate the choice.
+#[derive(Clone)]
+struct CapeListCache {
+    fetched: Instant,
+    items: Vec<Value>,
+}
+
+const CAPE_LIST_STALE_SECS: u64 = 300;
+
+fn cape_list_cache() -> &'static Mutex<HashMap<String, CapeListCache>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, CapeListCache>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn account_cache_key(account: &Value) -> String {
+    let id = util::str_of(account.get("id"));
+    if !id.is_empty() {
+        return id;
+    }
+    util::str_of(account.get("uuid"))
+}
+
+fn cape_rate_limit_message() -> String {
+    "Minecraft is rate-limiting requests right now. Wait a minute and try again.".into()
+}
+
+/// Mojang answers 429 with a bare `{"path": "..."}` body; do not show that to
+/// the player.
+fn cape_error_message(error: &str) -> Option<String> {
+    if error.starts_with("HTTP 429") {
+        Some(cape_rate_limit_message())
+    } else {
+        None
+    }
 }
 
 fn history_dir() -> PathBuf {
@@ -949,16 +987,43 @@ fn skin_capes(state: &Arc<AppState>, account_id: &str) -> Value {
             "error": refresh.message,
         });
     }
+    let cache_key = account_cache_key(&account);
     let capes = match minecraft_capes(&refresh.token) {
-        Ok(capes) => capes,
+        Ok(capes) => {
+            if let Ok(mut cache) = cape_list_cache().lock() {
+                cache.insert(
+                    cache_key.clone(),
+                    CapeListCache {
+                        fetched: Instant::now(),
+                        items: capes.clone(),
+                    },
+                );
+            }
+            capes
+        }
         Err(error) => {
             logging::warn("skins", &format!("Could not read the cape list: {error}"));
-            return json!({
-                "ok": false,
-                "items": [],
-                "online": true,
-                "error": format!("Could not load the capes: {error}"),
-            });
+            // A recent list is still useful when Mojang rate-limits the
+            // profile endpoint: the player can keep switching capes.
+            let cached = cape_list_cache()
+                .lock()
+                .ok()
+                .and_then(|cache| cache.get(&cache_key).map(|entry| entry.clone()))
+                .filter(|entry| entry.fetched.elapsed() < Duration::from_secs(CAPE_LIST_STALE_SECS))
+                .map(|entry| entry.items);
+            match cached {
+                Some(items) => items,
+                None => {
+                    let message = cape_error_message(&error)
+                        .unwrap_or_else(|| format!("Could not load the capes: {error}"));
+                    return json!({
+                        "ok": false,
+                        "items": [],
+                        "online": true,
+                        "error": message,
+                    });
+                }
+            }
         }
     };
     let mut items = Vec::new();
@@ -1017,24 +1082,46 @@ fn skin_cape_set(state: &Arc<AppState>, cape_id: &str, account_id: &str) -> Valu
     if refresh.token.is_empty() {
         return json!({"ok": false, "error": refresh.message});
     }
-    let outcome: Result<Value, String> = (|| {
-        let owned = minecraft_capes(&refresh.token)?;
-        if !cape_id.is_empty()
-            && !owned
+    let cache_key = account_cache_key(&account);
+    // Validate the choice against the list already loaded by the editor
+    // instead of fetching `/minecraft/profile` before every switch.
+    let cached = cape_list_cache()
+        .lock()
+        .ok()
+        .and_then(|cache| cache.get(&cache_key).map(|entry| entry.items.clone()));
+    if !cape_id.is_empty() {
+        if let Some(items) = &cached {
+            if !items
                 .iter()
                 .any(|item| util::str_of(item.get("id")) == cape_id)
-        {
-            return Ok(json!({
-                "ok": false,
-                "error": "This account does not own that cape.",
-            }));
+            {
+                return json!({
+                    "ok": false,
+                    "error": "This account does not own that cape.",
+                });
+            }
         }
+    }
+    let outcome: Result<Value, String> = (|| {
         minecraft_set_cape(&refresh.token, cape_id)?;
         Ok(json!({"ok": true}))
     })();
     match outcome {
-        Ok(value) if value.get("ok") == Some(&Value::Bool(false)) => value,
         Ok(_) => {
+            if let Ok(mut cache) = cape_list_cache().lock() {
+                if let Some(entry) = cache.get_mut(&cache_key) {
+                    for item in entry.items.iter_mut() {
+                        if let Some(map) = item.as_object_mut() {
+                            let active = util::str_of(map.get("id")) == cape_id && !cape_id.is_empty();
+                            map.insert(
+                                "state".into(),
+                                json!(if active { "ACTIVE" } else { "INACTIVE" }),
+                            );
+                        }
+                    }
+                    entry.fetched = Instant::now();
+                }
+            }
             let label = if cape_id.is_empty() { "hidden" } else { cape_id };
             logging::info(
                 "skins",
@@ -1050,7 +1137,9 @@ fn skin_cape_set(state: &Arc<AppState>, cape_id: &str, account_id: &str) -> Valu
         }
         Err(error) => {
             logging::warn("skins", &format!("Cape change failed: {error}"));
-            json!({"ok": false, "error": format!("Could not change the cape: {error}")})
+            let message = cape_error_message(&error)
+                .unwrap_or_else(|| format!("Could not change the cape: {error}"));
+            json!({"ok": false, "error": message})
         }
     }
 }

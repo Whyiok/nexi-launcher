@@ -16,12 +16,12 @@ VSVersionInfo(
         '040904B0',
         [StringStruct('CompanyName', 'Whyiok'),
          StringStruct('FileDescription', 'NEXI Launcher'),
-         StringStruct('FileVersion', '1.3.0.0'),
+         StringStruct('FileVersion', '1.3.1.0'),
          StringStruct('InternalName', 'NEXI Launcher'),
          StringStruct('LegalCopyright', '© 2026 Whyiok'),
          StringStruct('OriginalFilename', 'NEXILauncher.exe'),
          StringStruct('ProductName', 'NEXI Launcher'),
-         StringStruct('ProductVersion', '1.3.0.0')])
+         StringStruct('ProductVersion', '1.3.1.0')])
     ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]

@@ -5,6 +5,7 @@
   "description": "Configure zapret: folder, strategy and the launcher host list.",
   "author": "Whyiok",
   "api": 1,
+  "permissions": ["state", "ui.style"],
   "python": "plugin.py",
   "ui": "ui.js",
   "panel": {

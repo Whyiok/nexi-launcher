@@ -106,8 +106,10 @@ falls back to `python -m nexi.tauri` in the repository.
 
 Besides the two executables, the build stages everything the release needs into
 `..\_dist\tauri\NexiLauncher\`: `backend\plugin_host.py`, an embeddable Python
-runtime in `backend\python\`, `webui\`, `nexi\`, `builtin_plugins\`, `assets\`
-and `LICENSE`. It also writes `..\_dist\tauri\NexiLauncher.zip` and
+runtime in `backend\python\`, `webui\`, `nexi\`, `assets\` and `LICENSE`.
+Built-in plugins are embedded inside `nexi-backend.exe` (from
+`nexi/builtin_plugins.zip`) and unpacked into the launcher data folder, so
+there is no loose `builtin_plugins\` folder in the install. It also writes `..\_dist\tauri\NexiLauncher.zip` and
 `..\_dist\tauri\SHA256SUMS.txt`. The backend runs plugins with the bundled
 `backend\python\python.exe` first, so Python does not need to be installed on
 the PC; a system Python (or `NEXI_PYTHON`) is only a fallback if the bundled

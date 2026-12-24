@@ -28,8 +28,21 @@ pub const RELEASE_REPO: &str = "Whyiok/nexi-launcher";
 pub const LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/Whyiok/nexi-launcher/releases/latest";
 pub const ASSET_NAME: &str = "NEXI-Portable.exe";
-pub const DIR_ASSET_NAME: &str = "NEXILauncher.zip";
+pub const ASSET_NAMES: [&str; 2] = ["NEXI-Portable.exe", "Nexi-Portable.exe"];
+pub const DIR_ASSET_NAMES: [&str; 2] = ["NexiLauncher.zip", "NEXILauncher.zip"];
 pub const EXE_NAME: &str = "NEXILauncher.exe";
+pub const TAURI_EXE_NAME: &str = "nexi-launcher.exe";
+/// Top-level entries of the Tauri folder build (`NexiLauncher.zip`).
+const TAURI_ENTRIES: [&str; 8] = [
+    TAURI_EXE_NAME,
+    "WebView2Loader.dll",
+    "backend",
+    "nexi",
+    "webui",
+    "builtin_plugins",
+    "assets",
+    "LICENSE",
+];
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const DETACHED_PROCESS: u32 = 0x0000_0008;
 
@@ -65,21 +78,81 @@ fn launcher_exe() -> Option<PathBuf> {
     Some(current)
 }
 
-/// True when this process runs from an installed folder build
-/// (``NEXILauncher.zip`` payload with an ``_internal`` folder).
-pub fn is_onedir() -> bool {
-    match launcher_exe().and_then(|path| path.parent().map(Path::to_path_buf)) {
-        Some(dir) => dir.join("_internal").is_dir(),
-        None => false,
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InstallKind {
+    /// Single-file `NEXI-Portable.exe` (pywebview onefile) — or no exe found.
+    Portable,
+    /// pywebview folder build: `NEXILauncher.exe` next to `_internal`.
+    PyFolder,
+    /// Tauri folder build: `nexi-launcher.exe` with `backend`, `webui`, ...
+    TauriFolder,
 }
 
-fn expected_asset_name() -> &'static str {
-    if is_onedir() {
-        DIR_ASSET_NAME
-    } else {
-        ASSET_NAME
+fn install_kind() -> InstallKind {
+    let Some(exe) = launcher_exe() else {
+        return InstallKind::Portable;
+    };
+    if exe
+        .file_name()
+        .map(|name| name.to_string_lossy().eq_ignore_ascii_case(TAURI_EXE_NAME))
+        .unwrap_or(false)
+    {
+        return InstallKind::TauriFolder;
     }
+    if exe
+        .parent()
+        .map(|dir| dir.join("_internal").is_dir())
+        .unwrap_or(false)
+    {
+        return InstallKind::PyFolder;
+    }
+    InstallKind::Portable
+}
+
+/// True when this process runs from an installed folder build
+/// (either the Tauri folder or the pywebview one with `_internal`).
+pub fn is_onedir() -> bool {
+    install_kind() != InstallKind::Portable
+}
+
+/// Release assets this build can install, most preferred first. A portable
+/// build falls back to the folder archive when the release has no portable
+/// executable: the archive is installed into the same folder and becomes the
+/// folder build on the next start.
+fn asset_candidates() -> Vec<&'static str> {
+    let mut names = Vec::new();
+    match install_kind() {
+        InstallKind::Portable => names.extend(ASSET_NAMES),
+        InstallKind::PyFolder | InstallKind::TauriFolder => {}
+    }
+    names.extend(DIR_ASSET_NAMES);
+    names
+}
+
+fn find_asset(data: &Value, candidates: &[&str]) -> Option<(String, Value)> {
+    let items = match data.get("assets") {
+        Some(Value::Array(items)) => items,
+        _ => return None,
+    };
+    for wanted in candidates {
+        for item in items {
+            let name = item.get("name").and_then(Value::as_str).unwrap_or("");
+            if name.eq_ignore_ascii_case(wanted) {
+                return Some((name.to_string(), item.clone()));
+            }
+        }
+    }
+    None
+}
+
+fn is_zip_asset(info: &Value) -> bool {
+    let asset = text_field(info, "asset").to_lowercase();
+    if asset.ends_with(".zip") {
+        return true;
+    }
+    let url = text_field(info, "url").to_lowercase();
+    let path = url.split(['?', '#']).next().unwrap_or("");
+    path.ends_with(".zip")
 }
 
 fn child_env() -> Vec<(OsString, OsString)> {
@@ -145,23 +218,20 @@ pub fn check_latest(current: &str) -> Result<Value, String> {
         return Err("The latest release has no version tag.".into());
     }
     let available = is_newer(&version, current);
-    let wanted = expected_asset_name();
-    let mut asset: Option<Value> = None;
-    if let Some(Value::Array(items)) = data.get("assets") {
-        for item in items {
-            if item.get("name").and_then(Value::as_str) == Some(wanted) {
-                asset = Some(item.clone());
-                break;
-            }
-        }
+    let candidates = asset_candidates();
+    let picked = find_asset(&data, &candidates);
+    if available && picked.is_none() {
+        return Err(format!(
+            "The latest release does not include a launcher build ({}).",
+            candidates.join(", ")
+        ));
     }
-    if available && asset.is_none() {
-        return Err(format!("The latest release does not include {wanted}."));
-    }
+    let mut asset_name = String::new();
     let mut url = String::new();
     let mut size: u64 = 0;
     let mut digest = String::new();
-    if let Some(asset) = &asset {
+    if let Some((name, asset)) = &picked {
+        asset_name = name.clone();
         url = text_field(asset, "browser_download_url");
         size = asset.get("size").and_then(Value::as_u64).unwrap_or(0);
         digest = text_field(asset, "digest");
@@ -177,6 +247,7 @@ pub fn check_latest(current: &str) -> Result<Value, String> {
         "current": current,
         "latest": version,
         "available": available,
+        "asset": asset_name,
         "url": url,
         "size": size,
         "digest": digest,
@@ -244,7 +315,7 @@ where
     if url.is_empty() {
         return Err("The update has no download address.".into());
     }
-    let suffix = if is_onedir() { ".zip" } else { ".exe" };
+    let suffix = if is_zip_asset(info) { ".zip" } else { ".exe" };
     let folder = std::env::temp_dir().join("NexiLauncherUpdate");
     fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
     let target = folder.join(format!("nexi-{version}{suffix}"));
@@ -388,12 +459,28 @@ fn extract_update(archive: &Path) -> Result<PathBuf, String> {
         let _ = fs::remove_dir_all(&folder);
         return Err(error);
     }
-    let exe = root.join(EXE_NAME);
-    if !exe.is_file() || !root.join("_internal").is_dir() {
+    if !has_build(&root) {
         let _ = fs::remove_dir_all(&folder);
         return Err("The downloaded archive does not contain the launcher.".into());
     }
     Ok(root)
+}
+
+fn has_build(root: &Path) -> bool {
+    if root.join(TAURI_EXE_NAME).is_file() {
+        return true;
+    }
+    root.join(EXE_NAME).is_file() && root.join("_internal").is_dir()
+}
+
+fn zip_launcher(root: &Path) -> Result<PathBuf, String> {
+    if root.join(TAURI_EXE_NAME).is_file() {
+        return Ok(root.join(TAURI_EXE_NAME));
+    }
+    if root.join(EXE_NAME).is_file() {
+        return Ok(root.join(EXE_NAME));
+    }
+    Err("The downloaded update is incomplete.".into())
 }
 
 pub fn apply_update(downloaded: &Path) -> Result<(), String> {
@@ -412,7 +499,7 @@ pub fn apply_update(downloaded: &Path) -> Result<(), String> {
         .map(|ext| ext.to_string_lossy().eq_ignore_ascii_case("zip"))
         .unwrap_or(false)
     {
-        let exe = extract_update(&downloaded)?.join(EXE_NAME);
+        let exe = zip_launcher(&extract_update(&downloaded)?)?;
         vec![
             exe.into_os_string(),
             "--nexi-apply-dir".into(),
@@ -632,6 +719,170 @@ fn rollback_dir(target: &Path, backup: &Path) -> bool {
     ok
 }
 
+fn path_present(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
+}
+
+fn move_to_backup(source: &Path, destination: &Path) -> Result<(), String> {
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    if fs::rename(source, destination).is_ok() {
+        return Ok(());
+    }
+    copy_tree_retry(source, destination, Duration::from_secs(120))?;
+    if source.is_dir() {
+        fs::remove_dir_all(source)
+            .map_err(|error| format!("Could not back up {}: {error}", source.display()))?;
+    }
+    Ok(())
+}
+
+fn restore_saved_entry(saved: &Path, destination: &Path) -> Result<(), String> {
+    if destination.is_dir() {
+        let _ = fs::remove_dir_all(destination);
+    } else if path_present(destination) {
+        let _ = fs::remove_file(destination);
+    }
+    if let Some(parent) = destination.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if fs::rename(saved, destination).is_ok() {
+        return Ok(());
+    }
+    if saved.is_dir() {
+        copy_tree_retry(saved, destination, Duration::from_secs(120))
+    } else {
+        fs::copy(saved, destination)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// Put every entry that was moved into `backup` back into `target`.
+fn restore_backup_entries(target: &Path, backup: &Path) -> bool {
+    let mut ok = true;
+    for name in TAURI_ENTRIES {
+        let saved = backup.join(name);
+        if !path_present(&saved) {
+            continue;
+        }
+        if let Err(error) = restore_saved_entry(&saved, &target.join(name)) {
+            ok = false;
+            logging::error(
+                "update",
+                &format!("update helper: could not restore {name}: {error}"),
+            );
+        }
+    }
+    ok
+}
+
+/// Roll back an interrupted Tauri folder update: restore saved entries and
+/// remove files that only exist in the new build.
+fn rollback_tauri_dir(target: &Path, backup: &Path, source: &Path) -> bool {
+    let mut ok = true;
+    for name in TAURI_ENTRIES {
+        let saved = backup.join(name);
+        let destination = target.join(name);
+        if path_present(&saved) {
+            if let Err(error) = restore_saved_entry(&saved, &destination) {
+                ok = false;
+                logging::error(
+                    "update",
+                    &format!("update helper: could not restore {name}: {error}"),
+                );
+            }
+        } else if path_present(&source.join(name)) {
+            if destination.is_dir() {
+                remove_dir_quiet(&destination);
+            } else {
+                let _ = fs::remove_file(&destination);
+            }
+        }
+    }
+    if ok {
+        logging::info("update", "update helper: rolled back to the previous build");
+    }
+    ok
+}
+
+fn replace_tauri_dir(target: &Path, source: &Path) -> Result<(), String> {
+    if !source.join(TAURI_EXE_NAME).is_file() {
+        return Err("The downloaded update is incomplete.".into());
+    }
+    let target_abs = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    let source_abs = fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
+    if source_abs == target_abs {
+        return Err("The update source and target are the same folder.".into());
+    }
+    if target_abs.join(".git").exists() || target_abs.join("Cargo.toml").is_file() {
+        return Err(
+            "This launcher runs from a source checkout; run the built copy to update.".into(),
+        );
+    }
+    fs::create_dir_all(target).map_err(|error| error.to_string())?;
+    let backup = target.join(UPDATE_BACKUP_NAME);
+    if backup.is_dir() {
+        if backup.join(UPDATE_MARKER).is_file() {
+            rollback_tauri_dir(target, &backup, source);
+        }
+        remove_dir_quiet(&backup);
+    }
+    fs::create_dir_all(&backup)
+        .map_err(|error| format!("Could not back up the current build: {error}"))?;
+    let _ = fs::write(backup.join(UPDATE_MARKER), "update in progress");
+    for name in TAURI_ENTRIES {
+        let existing = target.join(name);
+        if !path_present(&existing) {
+            continue;
+        }
+        if let Err(error) = move_to_backup(&existing, &backup.join(name)) {
+            restore_backup_entries(target, &backup);
+            remove_dir_quiet(&backup);
+            return Err(format!("Could not back up the current build: {error}"));
+        }
+    }
+    let install = (|| -> Result<(), String> {
+        for name in TAURI_ENTRIES {
+            let from = source.join(name);
+            if !path_present(&from) {
+                continue;
+            }
+            let to = target.join(name);
+            if name == TAURI_EXE_NAME {
+                let staged = target.join(format!("{TAURI_EXE_NAME}.new"));
+                fs::copy(&from, &staged)
+                    .map_err(|error| format!("Could not stage the new launcher: {error}"))?;
+                let deadline = Instant::now() + Duration::from_secs(120);
+                loop {
+                    match fs::rename(&staged, &to) {
+                        Ok(()) => break,
+                        Err(error) => {
+                            if Instant::now() >= deadline {
+                                let _ = fs::remove_file(&staged);
+                                return Err(format!("Could not replace {}: {error}", to.display()));
+                            }
+                            std::thread::sleep(Duration::from_millis(500));
+                        }
+                    }
+                }
+            } else {
+                copy_tree_retry(&from, &to, Duration::from_secs(180))?;
+            }
+        }
+        Ok(())
+    })();
+    if let Err(error) = install {
+        if rollback_tauri_dir(target, &backup, source) {
+            remove_dir_quiet(&backup);
+        }
+        return Err(error);
+    }
+    remove_dir_quiet(&backup);
+    Ok(())
+}
+
 fn replace_dir(target: &Path) -> Result<(), String> {
     let source = std::env::current_exe()
         .and_then(|path| fs::canonicalize(&path))
@@ -639,8 +890,11 @@ fn replace_dir(target: &Path) -> Result<(), String> {
         .parent()
         .map(Path::to_path_buf)
         .ok_or_else(|| "The downloaded update is incomplete.".to_string())?;
-    if !source.join("_internal").is_dir() || !source.join(EXE_NAME).is_file() {
+    if !has_build(&source) {
         return Err("The downloaded update is incomplete.".into());
+    }
+    if source.join(TAURI_EXE_NAME).is_file() {
+        return replace_tauri_dir(target, &source);
     }
     let target_abs = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
     if source == target_abs {
@@ -721,6 +975,8 @@ fn spawn_detached(exe: &Path, args: &[&str]) -> std::io::Result<()> {
 fn start_installed(mode: &str, target: &Path) {
     let exe = if mode == HELPER_FLAG {
         target.to_path_buf()
+    } else if target.join(TAURI_EXE_NAME).is_file() {
+        target.join(TAURI_EXE_NAME)
     } else {
         target.join(EXE_NAME)
     };

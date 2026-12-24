@@ -51,6 +51,32 @@ mod imp {
     #[link(name = "user32")]
     extern "system" {
         fn GetForegroundWindow() -> HWND;
+        fn MessageBoxW(
+            hwnd: HWND,
+            text: *const u16,
+            caption: *const u16,
+            flags: u32,
+        ) -> i32;
+    }
+
+    /// Native Yes/No confirmation. Used for plugin permission changes so
+    /// page script cannot fake or auto-click the consent prompt.
+    pub fn confirm_impl(title: &str, text: &str) -> bool {
+        const MB_YESNO: u32 = 0x0000_0004;
+        const MB_ICONQUESTION: u32 = 0x0000_0020;
+        const MB_SETFOREGROUND: u32 = 0x0001_0000;
+        const MB_TOPMOST: u32 = 0x0004_0000;
+        const IDYES: i32 = 6;
+        let title_w = wide(title);
+        let text_w = wide(text);
+        unsafe {
+            MessageBoxW(
+                ptr::null_mut(),
+                text_w.as_ptr(),
+                title_w.as_ptr(),
+                MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST,
+            ) == IDYES
+        }
     }
 
     #[link(name = "ole32")]
@@ -236,5 +262,20 @@ pub fn pick_folder(title: &str) -> Result<String, String> {
     {
         let _ = title;
         Ok(String::new())
+    }
+}
+
+/// Ask the user to confirm an action in a native dialog. Returns True when
+/// native dialogs are unavailable (non-Windows), where the page-level
+/// confirmation remains the only prompt.
+pub fn confirm(title: &str, text: &str) -> bool {
+    #[cfg(windows)]
+    {
+        imp::confirm_impl(title, text)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (title, text);
+        true
     }
 }

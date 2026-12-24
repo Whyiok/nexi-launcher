@@ -12,7 +12,8 @@ const PETS = {
 };
 const AXI_DRAG_THRESHOLD = 5;
 const PET_SPOT_KEY = "nexi.petSpot";
-const PET_SPOTS = ["top", "home", "main"];
+/* Axi always lives at the bottom edge of the main panel. */
+const PET_SPOTS = ["main"];
 /* How close a drop has to be to a perch before it snaps onto it. */
 const PET_DROP_MARGIN = 54;
 const PET_TOP_DROP_MARGIN = 26;
@@ -34,7 +35,7 @@ let petKind = "axi";
 let petEnabled = true;
 /* Where the companion lives: the top bar or the bottom of the main menu
    panel. Dragging it onto one of those spots switches and remembers it. */
-let petSpot = "top";
+let petSpot = "main";
 
 function petKnown(kind) {
   return !!PETS[kind];
@@ -117,14 +118,8 @@ function petNear(el, x, y, margin) {
    cursor is merely near it, so releasing close to a surface still lands.
    The main menu panel wins over the top bar; anywhere else keeps the pet. */
 function petDropSpot(x, y) {
-  const aside = document.querySelector(".home-friends");
-  if (petVisible(aside) && petNear(aside, x, y, PET_DROP_MARGIN)) return "home";
   const main = petMainDock();
-  if (petVisible(main) && petNear(main, x, y, PET_DROP_MARGIN)) return "main";
-  const topbar = document.querySelector(".topbar");
-  if (petVisible(topbar) && petNear(topbar, x, y, PET_TOP_DROP_MARGIN)) {
-    return "top";
-  }
+  if (petVisible(main)) return "main";
   return petSpot;
 }
 
@@ -239,7 +234,7 @@ function petClearDrop() {
 /* Move the companion between the top bar and the main menu panel. The FLIP
    transform makes it glide from where it was dropped to its new perch. */
 function applyPetSpot(spot, options) {
-  const next = PET_SPOTS.includes(spot) ? spot : "top";
+  const next = PET_SPOTS.includes(spot) ? spot : "main";
   const target = next === "home" ? petHomeDock()
     : next === "main" ? petMainDock() : petTopSlot();
   if (!axi.el || !target) return;
@@ -304,6 +299,9 @@ const axi = {
   startY: 0,
   lastX: 0,
   lastY: 0,
+  lastMoveTime: 0,
+  velX: 0,
+  velY: 0,
   x: 0,
   y: 0,
   tx: 0,
@@ -339,6 +337,65 @@ function axiFrame() {
   axi.raf = requestAnimationFrame(axiFrame);
 }
 
+/* A fixed element is positioned against its nearest transformed/filtered
+   ancestor rather than the viewport. The bottom dock uses translateX(-50%),
+   so subtract that ancestor's origin before assigning viewport coordinates. */
+function petFixedOrigin() {
+  let node = axi.el.parentElement;
+  while (node && node !== document.body && node !== document.documentElement) {
+    const style = getComputedStyle(node);
+    const transform = style.transform && style.transform !== "none";
+    const filter = style.filter && style.filter !== "none";
+    const perspective = style.perspective && style.perspective !== "none";
+    const contain = style.contain
+      && /(paint|layout|strict|content)/.test(style.contain);
+    const willChange = style.willChange
+      && /(transform|filter|perspective)/.test(style.willChange);
+    if (transform || filter || perspective || contain || willChange) {
+      const box = node.getBoundingClientRect();
+      return {
+        x: box.left + node.clientLeft,
+        y: box.top + node.clientTop,
+      };
+    }
+    node = node.parentElement;
+  }
+  return { x: 0, y: 0 };
+}
+
+/* The main panel ("the window where everything lives"): the companion is
+   kept inside this rectangle while carried and thrown, so it can roam over
+   the content but never escapes the launcher chrome. */
+function petMainBounds() {
+  const main = document.querySelector(".content");
+  const rect = main ? main.getBoundingClientRect() : null;
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  if (!rect || rect.width <= 0 || rect.height <= 0) {
+    return { left: 0, top: 0, right: width, bottom: height };
+  }
+  return {
+    left: Math.max(0, rect.left),
+    top: Math.max(0, rect.top),
+    right: Math.min(width, rect.right),
+    bottom: Math.min(height, rect.bottom),
+  };
+}
+
+/* A viewport layer above the launcher UI. While carried, the companion is
+   moved here so it passes over panels and dialogs instead of disappearing
+   behind them (the dock's stacking context caps its own z-index). */
+function petOverlay() {
+  let layer = document.getElementById("pet-layer");
+  if (!layer) {
+    layer = document.createElement("div");
+    layer.id = "pet-layer";
+    layer.className = "pet-layer";
+    document.body.appendChild(layer);
+  }
+  return layer;
+}
+
 function axiBeginHold() {
   clearTimeout(axi.spotTimer);
   axi.spotTimer = 0;
@@ -348,6 +405,8 @@ function axiBeginHold() {
   const drawn = axi.body ? axi.body.getBoundingClientRect() : null;
   petStopWalking(true);
   const rect = drawn && drawn.width ? drawn : axi.el.getBoundingClientRect();
+  petOverlay().appendChild(axi.el);
+  try { axi.el.setPointerCapture(axi.pointerId); } catch (err) { /* noop */ }
   axi.el.style.transition = "none";
   axi.el.style.position = "fixed";
   axi.el.style.left = `${rect.left}px`;
@@ -357,10 +416,10 @@ function axiBeginHold() {
   axi.el.style.zIndex = "80";
   axi.el.style.transform = "translate3d(0, 0, 0)";
   axi.origin = {
-    left: parseFloat(axi.el.style.left) || rect.left,
-    top: parseFloat(axi.el.style.top) || rect.top,
-    width: parseFloat(axi.el.style.width) || rect.width,
-    height: parseFloat(axi.el.style.height) || rect.height,
+    left: rect.left,
+    top: rect.top,
+    width: rect.width,
+    height: rect.height,
   };
   axi.snapSpot = null;
   axi.el.classList.remove("snapped");
@@ -389,34 +448,57 @@ function axiOnDown(event) {
   axi.pointerId = event.pointerId;
   axi.startX = event.clientX;
   axi.startY = event.clientY;
+  axi.lastX = event.clientX;
+  axi.lastY = event.clientY;
+  axi.lastMoveTime = performance.now();
+  axi.velX = 0;
+  axi.velY = 0;
   try { axi.el.setPointerCapture(event.pointerId); } catch (err) { /* noop */ }
 }
 
 function axiOnMove(event) {
   if (!axi.armed || event.pointerId !== axi.pointerId) return;
+  const now = performance.now();
   const dx = event.clientX - axi.startX;
   const dy = event.clientY - axi.startY;
   if (!axi.holding) {
     if (Math.hypot(dx, dy) < AXI_DRAG_THRESHOLD) return;
     axiBeginHold();
   }
-  axi.moved = true;
+  const dt = (now - axi.lastMoveTime) / 1000;
+  if (dt > 0.001 && dt < 0.2) {
+    const clamp = (value) => Math.max(-3000, Math.min(3000, value));
+    const instX = clamp((event.clientX - axi.lastX) / dt);
+    const instY = clamp((event.clientY - axi.lastY) / dt);
+    axi.velX = axi.velX * 0.6 + instX * 0.4;
+    axi.velY = axi.velY * 0.6 + instY * 0.4;
+  } else if (dt >= 0.2) {
+    axi.velX = 0;
+    axi.velY = 0;
+  }
   axi.lastX = event.clientX;
   axi.lastY = event.clientY;
-  /* Follow the cursor, but latch onto a perch when it is within reach. The
-     snap target is fixed, so the easing in axiFrame() lets the pet glide
-     onto the surface instead of jumping. */
-  const snap = petSnapSurface(axi.lastX, axi.lastY);
-  petSetSnap(snap);
-  const target = snap ? petSnapTarget(snap) : null;
-  if (target) {
-    axi.tx = target.x;
-    axi.ty = target.y;
+  axi.lastMoveTime = now;
+  axi.moved = true;
+  /* Follow the grab point under the cursor, but stay inside the main
+     panel. No magnetic snap while carrying: the perch pulls Axi in only on
+     release, when he falls back to the bottom. */
+  const origin = axi.origin;
+  if (origin) {
+    const box = petMainBounds();
+    const minDx = box.left - origin.left;
+    const maxDx = Math.max(minDx,
+      box.right - origin.width - origin.left);
+    const minDy = box.top - origin.top;
+    const maxDy = Math.max(minDy,
+      box.bottom - origin.height - origin.top);
+    axi.tx = Math.max(minDx, Math.min(maxDx, dx));
+    axi.ty = Math.max(minDy, Math.min(maxDy, dy));
   } else {
     axi.tx = dx;
     axi.ty = dy;
   }
-  petUpdateDrop(axi.lastX, axi.lastY);
+  petClearDrop();
 }
 
 function axiResetInline() {
@@ -465,6 +547,16 @@ function petWalkBounds() {
   const parent = axi.el.parentElement;
   if (!parent) return { min: 0, max: 0 };
   const petWidth = axi.el.getBoundingClientRect().width || 58;
+  if (petSpot === "main") {
+    const box = petMainBounds();
+    const track = parent.getBoundingClientRect();
+    const centreLeft = track.left + track.width / 2 - petWidth / 2;
+    return {
+      min: box.left + 6 - centreLeft,
+      max: Math.max(box.left + 6 - centreLeft,
+        box.right - petWidth - 6 - centreLeft),
+    };
+  }
   const room = Math.max(0, ((parent.clientWidth || 0) - petWidth) / 2 - 6);
   return { min: -room, max: room };
 }
@@ -550,6 +642,130 @@ function petBeginWalk() {
   }, duration + 140);
 }
 
+/* Released mid-air: Axi falls under gravity to the dock at the bottom and
+   lands with a small hop instead of snapping back to his spot. */
+function axiFallToDock() {
+  const from = axi.el.getBoundingClientRect();
+  const dock = petMainDock();
+  const ground = dock && petVisible(dock)
+    ? dock.getBoundingClientRect()
+    : null;
+  const box = petMainBounds();
+  const width = from.width || 58;
+  const height = from.height || 58;
+  const minLeft = box.left + 4;
+  const maxLeft = Math.max(minLeft, box.right - width - 4);
+  const minTop = box.top + 4;
+  const groundY = Math.max(minTop, Math.min(box.bottom - height,
+    (ground ? ground.bottom : box.bottom) - height));
+  let x = Math.max(minLeft, Math.min(from.left, maxLeft));
+  let y = Math.max(minTop, Math.min(from.top, groundY));
+  const offset = petFixedOrigin();
+  const style = axi.el.style;
+  style.transition = "none";
+  style.position = "fixed";
+  style.left = `${from.left - offset.x}px`;
+  style.top = `${from.top - offset.y}px`;
+  style.width = `${width}px`;
+  style.height = `${height}px`;
+  style.transform = "translate3d(0, 0, 0)";
+
+  /* Carry the drag speed into the throw. Releasing after pausing lets the
+     momentum fade so a still drop just falls straight down. */
+  const idle = Math.max(0, performance.now() - (axi.lastMoveTime || 0));
+  const decay = idle <= 90 ? 1 : idle >= 260 ? 0 : 1 - (idle - 90) / 170;
+  const limit = (value, max) => Math.max(-max, Math.min(max, value));
+  let vx = limit(axi.velX * decay, 2200);
+  let vy = limit(axi.velY * decay, 1800);
+  let bounces = 0;
+  let resting = false;
+  let last = performance.now();
+  const started = last;
+
+  const finish = () => {
+    axiResetInline();
+    applyPetSpot("main", { persist: false });
+    /* Apply the landing offset in the same frame with transitions off, so
+       the pet never flashes at the dock's centre. */
+    axi.el.style.transition = "none";
+    axi.el.style.transform = "translate3d(0, 0, 0)";
+    const dockNow = petMainDock();
+    if (dockNow && axi.body) {
+      const track = dockNow.getBoundingClientRect();
+      const centreLeft = track.left + track.width / 2 - width / 2;
+      const boxNow = petMainBounds();
+      const minOffset = boxNow.left + 6 - centreLeft;
+      const maxOffset = Math.max(minOffset,
+        boxNow.right - width - 6 - centreLeft);
+      const settle = Math.max(minOffset, Math.min(maxOffset, x - centreLeft));
+      axi.walkOffset = settle;
+      axi.body.style.transition = "none";
+      axi.body.style.transform = `translateX(${settle.toFixed(1)}px)`;
+    }
+    void axi.el.offsetWidth;
+    requestAnimationFrame(() => {
+      if (!axi.holding && !axi.returning) {
+        axi.el.style.transition = "";
+        axi.el.style.transform = "";
+      }
+    });
+    axiSetFace(petFace(petKind, "idle"));
+    axi.returning = false;
+    petScheduleWalk(1800);
+  };
+
+  const step = (now) => {
+    const dt = Math.min(0.032, Math.max(0.001, (now - last) / 1000));
+    last = now;
+    if (!axi.returning) return;
+    if (!resting) {
+      vy += 3200 * dt;
+      x += vx * dt;
+      y += vy * dt;
+      if (x < minLeft) {
+        x = minLeft;
+        vx = Math.abs(vx) * 0.5;
+      } else if (x > maxLeft) {
+        x = maxLeft;
+        vx = -Math.abs(vx) * 0.5;
+      }
+      if (y < minTop) {
+        y = minTop;
+        vy = Math.max(0, -vy) * 0.3;
+      }
+      if (y >= groundY) {
+        y = groundY;
+        if (vy > 260 && bounces < 2) {
+          vy = -vy * 0.34;
+          vx *= 0.68;
+          bounces += 1;
+        } else {
+          vy = 0;
+          resting = true;
+        }
+      }
+    } else {
+      x += vx * dt;
+      vx *= Math.exp(-6 * dt);
+      if (Math.abs(vx) < 14) vx = 0;
+      if (x < minLeft) { x = minLeft; vx = 0; }
+      else if (x > maxLeft) { x = maxLeft; vx = 0; }
+    }
+    const dx = x - from.left;
+    const dy = y - from.top;
+    const tilt = resting
+      ? 0 : Math.max(-14, Math.min(14, vx / 110));
+    style.transform = `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0) `
+      + `rotate(${tilt.toFixed(2)}deg)`;
+    if ((resting && vx === 0) || now - started > 4000) {
+      finish();
+      return;
+    }
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
 function axiOnUp(event) {
   if (!axi.armed || event.pointerId !== axi.pointerId) return;
   axi.armed = false;
@@ -563,13 +779,6 @@ function axiOnUp(event) {
     return;
   }
   const wasMoved = axi.moved;
-  const canDrop = wasMoved && event.type !== "pointercancel"
-    && Number.isFinite(event.clientX) && Number.isFinite(event.clientY);
-  /* Resolve the drop before clearing pet-dragging: the shelf on the main
-     panel only has a box while the pet is carried. */
-  const drop = canDrop
-    ? axi.snapSpot || petDropSpot(event.clientX, event.clientY)
-    : petSpot;
   axi.holding = false;
   if (axi.raf) {
     cancelAnimationFrame(axi.raf);
@@ -589,22 +798,7 @@ function axiOnUp(event) {
     petScheduleWalk(1500);
     return;
   }
-  if (drop !== petSpot) {
-    applyPetSpot(drop, { persist: true, animate: true });
-    axiSetFace(petFace(petKind, "idle"));
-    axi.returning = false;
-    petScheduleWalk(2800);
-    return;
-  }
-  axi.el.style.transition =
-    "transform .34s cubic-bezier(.2, .8, .3, 1)";
-  axi.el.style.transform = "translate3d(0, 0, 0) rotate(0deg)";
-  setTimeout(() => {
-    axiResetInline();
-    axiSetFace(petFace(petKind, "idle"));
-    axi.returning = false;
-    petScheduleWalk(2400);
-  }, 360);
+  axiFallToDock();
 }
 
 /* A plain click (no drag) is a pat: short emote and a hop. */
@@ -634,9 +828,11 @@ function axiInit() {
     });
   });
   axi.el.addEventListener("pointerdown", axiOnDown);
-  axi.el.addEventListener("pointermove", axiOnMove);
-  axi.el.addEventListener("pointerup", axiOnUp);
-  axi.el.addEventListener("pointercancel", axiOnUp);
+  /* Window-level move/up handlers keep the drag alive even after the sprite
+     is lifted into the overlay layer and passes over other elements. */
+  window.addEventListener("pointermove", axiOnMove);
+  window.addEventListener("pointerup", axiOnUp);
+  window.addEventListener("pointercancel", axiOnUp);
   axi.el.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -659,12 +855,8 @@ function axiInit() {
       axiOnUp({ pointerId: axi.pointerId });
     }
   });
-  /* Restore the perch chosen last time: the top bar or the main menu panel. */
-  let savedSpot = "top";
-  try {
-    savedSpot = localStorage.getItem(PET_SPOT_KEY) || "top";
-  } catch (err) { /* storage may be unavailable */ }
-  applyPetSpot(savedSpot, { persist: false });
+  /* Axi stays at the bottom of the panel regardless of older saved spots. */
+  applyPetSpot("main", { persist: false });
   petScheduleWalk(3200);
 }
 

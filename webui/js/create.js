@@ -778,6 +778,94 @@ function paneDeleteProfile() {
   });
 }
 
+const importState = { scan: null, path: "", picker: null,
+                      fallbackVersion: "", loaderKey: null,
+                      loaderVersion: null };
+
+function syncImportSelectAll() {
+  const button = $("#btn-import-all");
+  if (!button) return;
+  const picker = importState.picker;
+  const all = picker && picker.total > 0
+    && picker.selected.size === picker.total;
+  button.textContent = all ? "Clear all" : "Select all";
+  button.disabled = !picker || picker.total === 0;
+}
+
+function openImportModal(path, scan, fallbackVersion, loaderKey, loaderVersion) {
+  const modal = $("#import-modal");
+  if (!modal) {
+    runImport(path, scan.name, null, fallbackVersion, loaderKey, loaderVersion);
+    return;
+  }
+  importState.scan = scan;
+  importState.path = path;
+  importState.picker = null;
+  importState.fallbackVersion = fallbackVersion;
+  importState.loaderKey = loaderKey;
+  importState.loaderVersion = loaderVersion;
+  const fileLabel = String(path || "").split(/[\\/]/).pop() || "modpack";
+  const formatLabel = {
+    modrinth: "Modrinth modpack",
+    curseforge: "CurseForge modpack",
+    prism: "Prism instance",
+    zip: "Zip archive",
+  }[scan.format] || "Modpack";
+  const sub = $("#import-subtitle");
+  if (sub) sub.textContent = `${fileLabel} · ${formatLabel}`;
+  const nameInput = $("#import-name");
+  if (nameInput) {
+    nameInput.value = scan.name
+      || fileLabel.replace(/\.(mrpack|zip)$/i, "");
+  }
+  const meta = $("#import-meta");
+  if (meta) {
+    meta.replaceChildren();
+    const addChip = (label, value) => {
+      if (!value) return;
+      const chip = document.createElement("span");
+      chip.className = "pack-chip";
+      const strong = document.createElement("strong");
+      strong.textContent = label;
+      chip.append(strong, document.createTextNode(String(value)));
+      meta.appendChild(chip);
+    };
+    const mc = scan.minecraft || fallbackVersion || "";
+    addChip("Minecraft", mc || "?");
+    if (scan.loader) {
+      const label = LOADER_LABELS[scan.loader] || scan.loader;
+      addChip(label, scan.loader_version || "");
+    }
+  }
+  const list = $("#import-files");
+  list.replaceChildren();
+  const entries = (scan.files || []).map((entry) => ({ ...entry }));
+  importState.picker = createPackFileList(list, entries, {
+    countEl: $("#import-count"),
+    onChange: syncImportSelectAll,
+    emptyText: "This archive has no extra files.",
+  });
+  syncImportSelectAll();
+  const submit = $("#btn-import-submit");
+  if (submit) submit.disabled = false;
+  modal.classList.remove("hidden");
+  document.body.classList.add("optimize-open");
+  nameInput?.focus({ preventScroll: true });
+}
+
+function closeImportModal() {
+  const modal = $("#import-modal");
+  if (!modal || modal.classList.contains("hidden")) return;
+  modal.classList.add("hidden");
+  const optimizeOpen = $("#optimize-modal")
+    && !$("#optimize-modal").classList.contains("hidden");
+  const exportOpen = $("#export-modal")
+    && !$("#export-modal").classList.contains("hidden");
+  if (!optimizeOpen && !exportOpen) {
+    document.body.classList.remove("optimize-open");
+  }
+}
+
 async function importModpack() {
   if (S.busy === "import") return;
   const picked = await call("pick_modpack");
@@ -795,22 +883,69 @@ async function importModpack() {
   const key = LOADER_KEYS[loaderSel] || null;
   const build = key && builds.selected >= 0
     ? builds.list[builds.selected].version : null;
+  setStatus("Reading the modpack…");
+  const scan = await call("scan_modpack", picked.path);
+  if (!scan || !scan.ok) {
+    setStatus((scan && scan.error) || "Could not read the modpack.", true);
+    return;
+  }
+  openImportModal(picked.path, scan, fallbackVersion, key, build);
+}
+
+async function runImport(path, name, files, fallbackVersion, loaderKey,
+                         loaderVersion) {
+  if (S.busy === "import") return;
   S.busy = "import";
   syncBusy();
   setStatus("Importing the modpack — this can take a few minutes…");
-  const result = await call("import_modpack", picked.path,
-                            fallbackVersion, key, build);
+  const options = { name: name || "", files: files };
+  const result = await call("import_modpack", path,
+                            fallbackVersion, loaderKey, loaderVersion,
+                            null, null, options);
   S.busy = "";
   syncBusy();
-  if (result.ok) {
+  if (result && result.ok) {
     if (result.state) applyState(result.state);
     else await refreshState();
     setStatus(result.message || "Modpack imported.");
     setScreen("profiles");
   } else {
-    setStatus(result.error || "Could not import the modpack.", true);
+    setStatus((result && result.error) || "Could not import the modpack.",
+              true);
   }
 }
+
+function submitImport() {
+  const state = importState;
+  if (!state.scan || S.busy === "import") return;
+  const name = ($("#import-name")?.value || "").trim();
+  const files = state.picker ? Array.from(state.picker.selected) : null;
+  closeImportModal();
+  runImport(state.path, name, files, state.fallbackVersion,
+            state.loaderKey, state.loaderVersion);
+}
+
+(function initImportUi() {
+  const modal = $("#import-modal");
+  if (!modal) return;
+  $("#btn-import-close")?.addEventListener("click", closeImportModal);
+  $("#btn-import-cancel")?.addEventListener("click", closeImportModal);
+  modal.querySelectorAll("[data-import-close]")
+    .forEach((node) => node.addEventListener("click", closeImportModal));
+  $("#btn-import-submit")?.addEventListener("click", submitImport);
+  $("#btn-import-all")?.addEventListener("click", () => {
+    const picker = importState.picker;
+    if (!picker) return;
+    const all = picker.total > 0 && picker.selected.size === picker.total;
+    picker.setAll(!all);
+    syncImportSelectAll();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !modal.classList.contains("hidden")) {
+      closeImportModal();
+    }
+  });
+})();
 
 function appendCreateLog(line) {
   createLogLines.push(line);

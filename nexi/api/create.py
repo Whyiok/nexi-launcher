@@ -26,7 +26,7 @@ from ..loaders import (
 )
 from ..modpacks import (
     _curseforge_loader, _download_curseforge_manifest,
-    _download_modpack_files, _extract_zip, _modpack_loader,
+    _download_modpack_files, _extract_zip, _modpack_loader, _zip_plan,
 )
 from ..util import InstallCancelled, _version_key, pick_file, pick_folder
 from ..vanilla import (
@@ -872,8 +872,180 @@ class CreateApi:
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
+    def scan_modpack(self, path):
+        """Inspect a modpack archive so the user can pick name and contents."""
+        source = Path(str(path or "").strip().strip('"'))
+        if not source.is_file():
+            return {"ok": False, "error": "The selected archive was not found."}
+        if source.suffix.lower() not in (".mrpack", ".zip"):
+            return {"ok": False, "error": "Pick a .mrpack or .zip file."}
+        try:
+            archive = zipfile.ZipFile(source)
+        except (OSError, zipfile.BadZipFile) as exc:
+            return {"ok": False, "error": f"Could not open the archive: {exc}"}
+
+        files = []
+        seen = set()
+
+        def add_file(relative, size=0, kind="bundle", display=None):
+            relative = str(relative or "").replace("\\", "/").lstrip("/")
+            if not relative or relative.endswith("/") or relative in seen:
+                return
+            seen.add(relative)
+            name = display or relative.rsplit("/", 1)[-1]
+            if relative.startswith("cf:"):
+                top = "mods"
+            else:
+                top = relative.split("/", 1)[0] if "/" in relative else ""
+            files.append({"path": relative, "name": name, "group": top,
+                          "size": int(size or 0), "source": kind})
+
+        with archive:
+            names = {name.replace("\\", "/") for name in archive.namelist()}
+            index = None
+            manifest = None
+            prism_pack = None
+            prism_prefix = ""
+            prism_candidates = sorted(
+                (item for item in names
+                 if item == "mmc-pack.json" or item.endswith("/mmc-pack.json")),
+                key=lambda item: (item.count("/"), item))
+            prism_index = prism_candidates[0] if prism_candidates else ""
+            if prism_index:
+                prism_prefix = prism_index[:-len("mmc-pack.json")]
+                try:
+                    prism_pack = json.loads(
+                        archive.read(prism_index).decode("utf-8"))
+                except (OSError, ValueError, KeyError) as exc:
+                    return {"ok": False,
+                            "error": f"The Prism pack is damaged: {exc}"}
+            elif "modrinth.index.json" in names:
+                try:
+                    index = json.loads(
+                        archive.read("modrinth.index.json").decode("utf-8"))
+                except (OSError, ValueError, KeyError) as exc:
+                    return {"ok": False,
+                            "error": f"The Modrinth pack is damaged: {exc}"}
+            elif "manifest.json" in names:
+                try:
+                    manifest = json.loads(
+                        archive.read("manifest.json").decode("utf-8"))
+                except (OSError, ValueError, KeyError):
+                    manifest = None
+            if not isinstance(index, dict):
+                index = None
+            if not isinstance(manifest, dict):
+                manifest = None
+            if not isinstance(prism_pack, dict):
+                prism_pack = None
+
+            pack_format = "zip"
+            name = source.stem
+            base = ""
+            pack_loader = ""
+            pack_loader_version = ""
+
+            if prism_pack is not None:
+                pack_format = "prism"
+                for component in prism_pack.get("components") or []:
+                    if not isinstance(component, dict):
+                        continue
+                    uid = str(component.get("uid") or "").lower()
+                    value = str(component.get("version")
+                                or component.get("cachedVersion")
+                                or component.get("instanceVersion")
+                                or "").strip()
+                    if uid == "net.minecraft":
+                        base = value
+                    elif uid == "net.fabricmc.fabric-loader":
+                        pack_loader, pack_loader_version = "fabric", value
+                    elif uid == "net.minecraftforge":
+                        pack_loader, pack_loader_version = "forge", value
+                    elif uid == "net.neoforged.neoforge":
+                        pack_loader, pack_loader_version = "neoforge", value
+                    elif uid == "org.quiltmc.quilt-loader":
+                        pack_loader, pack_loader_version = "quilt", value
+                config_name = prism_prefix + "instance.cfg"
+                if config_name in names:
+                    try:
+                        for line in archive.read(config_name).decode(
+                                "utf-8", "replace").splitlines():
+                            if line.startswith("name="):
+                                name = (line.split("=", 1)[1].strip()
+                                        or name)
+                                break
+                    except (OSError, KeyError):
+                        pass
+                prism_game_dir = prism_prefix + ".minecraft"
+                if any(item.startswith(prism_game_dir + "/")
+                       for item in names):
+                    plan = _zip_plan(archive, prism_game_dir)
+                else:
+                    plan = _zip_plan(archive, prism_prefix, strip_top=True)
+                for info, relative in plan:
+                    add_file(relative, info.file_size)
+            elif index is not None:
+                pack_format = "modrinth"
+                dependencies = index.get("dependencies") or {}
+                base = str(dependencies.get("minecraft") or "").strip()
+                pack_loader, pack_loader_version = _modpack_loader(
+                    dependencies)
+                name = str(index.get("name") or source.stem)
+                items = index.get("files") or []
+                if isinstance(items, list):
+                    for item in items[:5000]:
+                        if not isinstance(item, dict):
+                            continue
+                        env = item.get("env") or {}
+                        if str(env.get("client", "")).lower() == "unsupported":
+                            continue
+                        if not item.get("downloads"):
+                            continue
+                        add_file(str(item.get("path") or ""),
+                                 item.get("fileSize") or 0, "download")
+                for prefix in ("overrides", "client-overrides"):
+                    for info, relative in _zip_plan(archive, prefix):
+                        add_file(relative, info.file_size)
+            elif manifest is not None:
+                pack_format = "curseforge"
+                minecraft = manifest.get("minecraft") or {}
+                base = str(minecraft.get("version") or "").strip()
+                pack_loader, pack_loader_version = _curseforge_loader(manifest)
+                name = str(manifest.get("name") or source.stem)
+                items = manifest.get("files") or []
+                if isinstance(items, list):
+                    for item in items[:5000]:
+                        if not isinstance(item, dict):
+                            continue
+                        if item.get("required") is False:
+                            continue
+                        project = str(item.get("projectID") or "").strip()
+                        file_id = str(item.get("fileID") or "").strip()
+                        if not project or not file_id:
+                            continue
+                        add_file(f"cf:{project}:{file_id}", 0, "download",
+                                 display=f"CurseForge {project}/{file_id}")
+                overrides = str(manifest.get("overrides") or "overrides")
+                for prefix in (overrides, "client-overrides"):
+                    for info, relative in _zip_plan(archive, prefix):
+                        add_file(relative, info.file_size)
+            else:
+                for info, relative in _zip_plan(archive, "", strip_top=True):
+                    add_file(relative, info.file_size)
+
+        return {
+            "ok": True,
+            "format": pack_format,
+            "name": name.strip()[:48] or source.stem[:48] or "Modpack",
+            "minecraft": base,
+            "loader": pack_loader,
+            "loader_version": pack_loader_version,
+            "files": files,
+        }
+
     def import_modpack(self, path, version_id=None, loader_key=None,
-                       loader_version=None, icon_url=None, modpack=None):
+                       loader_version=None, icon_url=None, modpack=None,
+                       options=None):
         """Create a profile from a Modrinth .mrpack or a zipped pack."""
         source = Path(str(path or "").strip().strip('"'))
         if not source.is_file():
@@ -999,6 +1171,16 @@ class CreateApi:
                 return {"ok": False,
                         "error": "The pack does not name a loader build."}
             name = name.strip()[:48] or source.stem[:48] or "Modpack"
+            options = options if isinstance(options, dict) else {}
+            custom_name = str(options.get("name") or "").strip()
+            if custom_name:
+                name = (custom_name[:48] or source.stem[:48]
+                        or "Modpack")
+            selected_raw = options.get("files")
+            selected = None
+            if isinstance(selected_raw, list):
+                selected = {str(item).replace("\\", "/")
+                            for item in selected_raw if item}
 
             self.busy = "import"
             self._cancel_event = threading.Event()
@@ -1075,37 +1257,41 @@ class CreateApi:
                     self._status("import", "Downloading modpack files…")
                     downloaded = _download_modpack_files(
                         index.get("files"), game_dir, log, self._progress,
-                        cancel)
+                        cancel, selected=selected)
                 elif manifest is not None and manifest.get("files"):
                     self._status("import", "Downloading CurseForge files…")
                     downloaded = _download_curseforge_manifest(
                         manifest.get("files"), game_dir, log, self._progress,
-                        cancel)
+                        cancel, selected=selected)
 
                 extracted = 0
                 if index is not None:
                     for prefix in ("overrides", "client-overrides"):
                         extracted += _extract_zip(archive, game_dir, prefix,
-                                                  log, cancel)
+                                                  log, cancel,
+                                                  selected=selected)
                 elif manifest is not None:
                     prefixes = [str(manifest.get("overrides") or "overrides"),
                                 "client-overrides"]
                     for prefix in prefixes:
                         extracted += _extract_zip(archive, game_dir, prefix,
-                                                  log, cancel)
+                                                  log, cancel,
+                                                  selected=selected)
                 elif prism_pack is not None:
                     prism_game_dir = prism_prefix + ".minecraft"
                     if any(name.startswith(prism_game_dir + "/")
                            for name in names):
                         extracted = _extract_zip(
-                            archive, game_dir, prism_game_dir, log, cancel)
+                            archive, game_dir, prism_game_dir, log, cancel,
+                            selected=selected)
                     else:
                         extracted = _extract_zip(
                             archive, game_dir, prism_prefix, log, cancel,
-                            strip_top=True)
+                            strip_top=True, selected=selected)
                 else:
                     extracted = _extract_zip(archive, game_dir, "", log,
-                                             cancel, strip_top=True)
+                                             cancel, strip_top=True,
+                                             selected=selected)
                 log(f"Modpack files: {downloaded} downloaded, "
                     f"{extracted} extracted.")
 

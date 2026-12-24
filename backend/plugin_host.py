@@ -1,4 +1,4 @@
-"""Python plugin host for the Rust launcher backend.
+﻿"""Python plugin host for the Rust launcher backend.
 
 The Rust backend starts this file as a child process and talks to it over
 JSON lines on stdin/stdout.  Plugins still live in ``plugins/<name>/plugin.py``
@@ -81,7 +81,7 @@ class Bridge:
             except (OSError, ValueError):
                 pass
 
-    def request(self, method, args=None, timeout=None):
+    def request(self, method, args=None, timeout=None, plugin=None):
         if self._closed.is_set():
             raise RuntimeError("The launcher backend is not connected.")
         ident = next(self._ids)
@@ -89,8 +89,11 @@ class Bridge:
         with self._pending_lock:
             self._pending[ident] = pending
         try:
-            self.write({"type": "request", "id": ident, "method": method,
-                        "args": list(args or [])})
+            message = {"type": "request", "id": ident, "method": method,
+                       "args": list(args or [])}
+            if plugin:
+                message["plugin"] = str(plugin)
+            self.write(message)
             if not pending.event.wait(timeout):
                 raise TimeoutError(f"The launcher did not answer {method}.")
             if "error" in pending.box:
@@ -191,6 +194,14 @@ class Bridge:
         if method == "set_enabled":
             result = manager.set_enabled(_text(args, 0), bool(_arg(args, 1)))
             return _command_snapshot(manager, result)
+        if method == "set_permissions":
+            # The Rust backend already asked the user in a native dialog and
+            # passes confirmed=True; direct Python calls still prompt inside
+            # PluginManager.set_permissions.
+            result = manager.set_permissions(
+                _text(args, 0), _arg(args, 1),
+                confirmed=_arg(args, 2) is True)
+            return _command_snapshot(manager, result)
         if method == "reload_one":
             result = manager.reload_plugin(_text(args, 0))
             return _command_snapshot(manager, result)
@@ -251,13 +262,15 @@ class _AccountRef(dict):
     A plain JSON copy would lose those edits, so mutations notify the core.
     """
 
-    def __init__(self, rpc, value):
+    def __init__(self, rpc, value, plugin_id=""):
         super().__init__(value)
         self._rpc = rpc
+        self._plugin_id = plugin_id or ""
 
     def _sync(self):
         try:
-            self._rpc.request("_update_account", [dict(self)])
+            self._rpc.request("_update_account", [dict(self)],
+                              plugin=self._plugin_id or None)
         except Exception:
             pass
 
@@ -282,58 +295,73 @@ class _AccountRef(dict):
 
 
 class HostProxy:
-    """Stand-in for the Python ``LauncherApi`` handed to plugins."""
+    """Stand-in for the Python ``LauncherApi`` handed to plugins.
 
-    def __init__(self, rpc):
+    Requests made through a scoped proxy carry the plugin id, so the Rust
+    side can check the plugin's permissions again.
+    """
+
+    def __init__(self, rpc, plugin_id=""):
         self._rpc = rpc
         self._lock = threading.RLock()
+        self._plugin_id = str(plugin_id or "")
         self.player = ""
+
+    def scoped(self, plugin_id):
+        """A proxy that tags every request with *plugin_id*."""
+        clone = HostProxy(self._rpc, plugin_id)
+        clone._lock = self._lock
+        clone.player = self.player
+        return clone
+
+    def _request(self, method, args=None):
+        return self._rpc.request(method, args, plugin=self._plugin_id or None)
 
     @property
     def language(self):
         try:
-            return str(self._rpc.request("language", []) or "en")
+            return str(self._request("language", []) or "en")
         except Exception:
             return "en"
 
     @property
     def _accounts(self):
-        value = self._rpc.request("_accounts", [])
+        value = self._request("_accounts", [])
         return value if isinstance(value, list) else []
 
     def state(self):
-        return self._rpc.request("state", [])
+        return self._request("state", [])
 
     def _event(self, kind, **payload):
-        return self._rpc.request("_event", [str(kind), payload])
+        return self._request("_event", [str(kind), payload])
 
     def _running_slugs(self):
-        value = self._rpc.request("_running_slugs", [])
+        value = self._request("_running_slugs", [])
         return value if isinstance(value, list) else []
 
     def _upsert_account(self, account):
-        return self._rpc.request("_upsert_account", [dict(account)])
+        return self._request("_upsert_account", [dict(account)])
 
     def _update_account(self, account):
-        return self._rpc.request("_update_account", [dict(account)])
+        return self._request("_update_account", [dict(account)])
 
     def _account_by_id(self, account_id):
-        value = self._rpc.request("_account_by_id", [str(account_id or "")])
+        value = self._request("_account_by_id", [str(account_id or "")])
         if isinstance(value, dict):
-            return _AccountRef(self._rpc, value)
+            return _AccountRef(self._rpc, value, self._plugin_id)
         return value
 
     def _active_account(self):
-        value = self._rpc.request("_active_account", [])
+        value = self._request("_active_account", [])
         if isinstance(value, dict):
-            return _AccountRef(self._rpc, value)
+            return _AccountRef(self._rpc, value, self._plugin_id)
         return value
 
     def _save(self):
-        return self._rpc.request("_save", [])
+        return self._request("_save", [])
 
     def account_remove(self, account_id):
-        return self._rpc.request("account_remove", [str(account_id or "")])
+        return self._request("account_remove", [str(account_id or "")])
 
     def __getattr__(self, name):
         if name.startswith("__") and name.endswith("__"):
@@ -342,7 +370,7 @@ class HostProxy:
         def call(*args, **kwargs):
             if kwargs:
                 raise TypeError(f"{name}() does not accept keyword arguments")
-            return self._rpc.request(name, list(args))
+            return self._request(name, list(args))
 
         return call
 

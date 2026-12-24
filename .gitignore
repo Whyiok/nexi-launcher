@@ -38,3 +38,16 @@ Desktop.ini
 
 # Local debugging scratch
 _probe/
+
+# Release notes live on GitHub releases, not in the repository
+RELEASE_NOTES_*.md
+SECURITY_FIXES.md
+
+# Local backups and previous binaries
+*.old
+*.old[0-9]*
+*.prev*
+*.bak
+*.tmp
+*.swp
+*~

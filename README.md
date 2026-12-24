@@ -212,7 +212,7 @@ tauri/                    оболочка окна: Tauri, WebView2, трей, 
   src/bridge.rs           мост страница ↔ Rust-ядро
   build.ps1               сборка nexi-launcher.exe и frozen-ядра в _dist\tauri
 nexi/                     Python-модули: плагины, фолбэки и совместимость
-builtin_plugins/          встроенные плагины: Discord Rich Presence, Axi AI
+nexi/builtin_plugins.zip  встроенные плагины (Discord Rich Presence, Axi AI) одним архивом; распаковываются в папку данных лаунчера
 webui/index.html          одностраничный интерфейс
 webui/style.css           дизайн-токены и вёрстка
 webui/i18n.js             словарь интерфейса English/Russian и переводчик DOM
@@ -486,7 +486,7 @@ tauri/                    window shell: Tauri, WebView2, tray, nexi:// protocol
   src/bridge.rs           page ↔ Rust core bridge
   build.ps1               builds nexi-launcher.exe and the frozen backend in _dist\tauri
 nexi/                     Python modules: plugins, fallbacks and compatibility
-builtin_plugins/          built-in plugins: Discord Rich Presence, Axi AI
+nexi/builtin_plugins.zip  bundled built-in plugins (Discord Rich Presence, Axi AI); unpacked into the launcher data folder
 webui/index.html          single-page UI
 webui/style.css           design tokens and layout
 webui/i18n.js             English/Russian interface dictionary and DOM translator

@@ -165,8 +165,8 @@ class BaseApi:
         pet = str(self._saved("pet", "axi") or "axi").strip().lower()
         self.pet = (pet if pet in self.PETS or pet == self.PET_HIDDEN
                     else "axi")
-        spot = str(self._saved("pet_spot", "top") or "top").strip().lower()
-        self.pet_spot = spot if spot in ("top", "home", "main") else "top"
+        # Axi always sits at the bottom edge of the main panel.
+        self.pet_spot = "main"
         # First-run setup is shown until the user finishes or skips it.
         self._onboarded = bool(self._saved("onboarded", False))
         # Terms of Use and Privacy Policy acceptance is recorded once and kept
@@ -973,9 +973,9 @@ class BaseApi:
         return {"ok": True, "state": self.state()}
 
     def set_pet_spot(self, spot):
-        """Remember where the companion sits: the top bar or a bottom perch."""
+        """The companion sits at the bottom edge of the main panel."""
         spot = str(spot or "").strip().lower()
-        if spot not in ("top", "home", "main"):
+        if spot != "main":
             return {"ok": False, "error": "Unknown companion spot."}
         if spot == self.pet_spot:
             return {"ok": True}

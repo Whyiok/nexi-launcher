@@ -357,13 +357,19 @@ fn plugins_write_disabled(state_path: &str, disabled_json: &str) -> bool {
 }
 
 #[pyfunction]
+fn plugins_permission_for_method(method: &str) -> String {
+    plugins::permission_for_method(method).to_string()
+}
+
+#[pyfunction]
 fn plugins_public(
     manifest_json: &str,
     disabled_json: &str,
     actions_json: &str,
     error: &str,
+    grants_json: &str,
 ) -> String {
-    plugins::public(manifest_json, disabled_json, actions_json, error)
+    plugins::public(manifest_json, disabled_json, actions_json, error, grants_json)
 }
 
 #[pyfunction]
@@ -832,6 +838,7 @@ fn nexi_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(plugins_discover, m)?)?;
     m.add_function(wrap_pyfunction!(plugins_disabled_ids, m)?)?;
     m.add_function(wrap_pyfunction!(plugins_write_disabled, m)?)?;
+    m.add_function(wrap_pyfunction!(plugins_permission_for_method, m)?)?;
     m.add_function(wrap_pyfunction!(plugins_public, m)?)?;
     m.add_function(wrap_pyfunction!(plugins_read_script, m)?)?;
     m.add_function(wrap_pyfunction!(plugins_remove_avatar_files, m)?)?;

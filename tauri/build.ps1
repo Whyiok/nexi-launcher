@@ -80,9 +80,11 @@ if (-not $ShellOnly) {
     Expand-Archive -Path $embedZip -DestinationPath $embedDir -Force
 
     # Runtime files the backend and the Python plugin host read from the
-    # install root: webui/ is served by the shell, nexi/ is the Python package
-    # behind plugin_host.py, and the plugin folders hold the Python plugins.
-    foreach ($folder in @("webui", "nexi", "builtin_plugins", "assets")) {
+    # install root: webui/ is served by the shell and nexi/ is the Python
+    # package behind plugin_host.py. Built-in plugins are embedded in
+    # nexi-backend.exe (nexi/builtin_plugins.zip) and in the nexi package, not
+    # shipped as a loose folder.
+    foreach ($folder in @("webui", "nexi", "assets")) {
         $target = Join-Path $out $folder
         if (Test-Path $target) { Remove-Item $target -Recurse -Force }
         Copy-Item (Join-Path $root $folder) $target -Recurse -Force

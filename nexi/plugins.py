@@ -18,19 +18,24 @@ isolated and the error is reported in the Plugins card instead.
 from __future__ import annotations
 
 import base64
+import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
 import shutil
+import stat
 import sys
+import tempfile
 import threading
 import uuid
+import zipfile
 from pathlib import Path
 
 from . import config, secret_store
 from .logging_setup import log
-from .util import _read_json, atomic_write_text
+from .util import _read_json, atomic_write_text, confirm_dialog
 try:  # Rust port lives in nexi_native.pyd; the Python code below is the fallback.
     import json as _json
     from . import nexi_native as _native
@@ -74,12 +79,491 @@ SCRIPT_MAX_BYTES = 2 * 1024 * 1024
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
 ACTION_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 
+# Every fine-grained permission a plugin can ask for, in the order shown to
+# the user.
+PERMISSIONS = (
+    "state",
+    "accounts.read", "accounts.manage", "accounts.login", "accounts.nexi",
+    "accounts.nexi.social",
+    "plugins.read", "plugins.manage", "plugins.call",
+    "ui.mount", "ui.style",
+    "game.launch", "game.control", "game.repair",
+    "content.search", "content.manage",
+    "mods.read", "mods.manage",
+    "instances.read", "instances.manage", "instances.settings",
+    "files.read", "files.manage",
+    "worlds.read", "worlds.manage",
+    "servers.read", "servers.manage",
+    "packs.read", "packs.manage",
+    "logs.read", "logs.open",
+    "network.read", "network.manage",
+    "skins.read", "skins.manage",
+    "shared.read", "shared.manage",
+    "vcs.read", "vcs.manage",
+    "window.read", "window.manage",
+    "settings.manage", "setup.manage", "optimize.manage",
+    "update.check", "update.install",
+    "background.manage", "launcher.other",
+)
+
+# Coarse names written by older manifests and saved grants. They stay valid
+# and expand to their fine-grained permissions.
+LEGACY_PERMISSIONS = {
+    "accounts": ("accounts.read", "accounts.manage", "accounts.login",
+                 "accounts.nexi", "accounts.nexi.social"),
+    "plugins": ("plugins.read", "plugins.manage", "plugins.call"),
+    "launcher": tuple(name for name in PERMISSIONS[11:]),
+}
+
+# Internal marker: changing permissions is never covered by a grantable
+# permission, so a plugin cannot call the management methods even if it has
+# plugin management permissions.
+ADMIN_PERMISSION = "admin"
+
+_METHOD_GROUPS = {
+    "state": ("state", "language", "_running_slugs", "poll"),
+    "accounts.read": ("_accounts", "_account_by_id", "_active_account"),
+    "accounts.manage": ("_upsert_account", "_update_account", "_save",
+                        "account_remove", "account_select",
+                        "account_reorder"),
+    "accounts.login": ("ms_login", "ms_cancel_login", "ms_logout",
+                       "offline", "ely"),
+    "accounts.nexi": ("nexi", "nexi_login", "nexi_verify",
+                      "nexi_cancel_login", "nexi_logout", "nexi_profile",
+                      "nexi_browser_login", "nexi_browser_login_cancel",
+                      "nexi_unlink_minecraft", "nexi_link_start",
+                      "nexi_link_account", "nexi_handle_link",
+                      "set_nexi_base_url"),
+    "accounts.nexi.social": ("nexi_friends", "nexi_friend_accept",
+                             "nexi_friend_decline", "site_profile_url",
+                             "nexi_send_presence", "nexi_sync_profile_playtime",
+                             "nexi_send_server_activity",
+                             "nexi_send_playtime"),
+    "plugins.read": ("plugins_list", "plugins_script",
+                     "plugins_open_folder"),
+    "plugins.call": ("plugins_call",),
+    "plugins.manage": ("plugins_set_enabled", "plugins_reload",
+                       "plugins_reload_one", "plugins_delete",
+                       "plugins_import_zip"),
+    "game.launch": ("play",),
+    "game.control": ("game_stop", "game_restart", "cancel"),
+    "game.repair": ("crash_fix", "crash_plan", "crash_apply",
+                    "verify_files"),
+    "content.search": ("content_search", "content_status",
+                       "content_details", "content_open_url"),
+    "content.manage": ("content_install", "content_uninstall",
+                       "content_update", "pack_install", "pack_uninstall",
+                       "pack_update", "modpack_install", "loader_install"),
+    "mods.read": ("mods_search", "mods_status", "mods_check_updates",
+                  "mods_versions_available", "mods_conflicts",
+                  "mods_fix_plan", "mods_find_source", "modpack_status"),
+    "mods.manage": ("mods_install", "mods_uninstall", "mods_update",
+                    "mods_update_all", "mods_change_version", "mods_toggle",
+                    "mods_ignore_conflict", "mods_fix_conflicts",
+                    "mods_fix_apply", "mods_install_missing",
+                    "modpack_update"),
+    "instances.read": ("versions", "builds", "active_instance",
+                       "profile_contents", "refresh_instances",
+                       "resolve_pack_icons", "screenshot_list",
+                       "screenshot_copy", "resolve_mod_icons", "export_scan"),
+    "instances.manage": ("create", "update_instance", "duplicate_profile",
+                         "delete", "open", "open_instance",
+                         "reorder_instances", "select", "export_profile",
+                         "import_launcher_instance", "pick_modrinth_instance",
+                         "pick_prism_instance", "pick_modpack",
+                         "import_modpack", "import_modpack_upload",
+                         "scan_modpack", "set_profile_icon",
+                         "clear_profile_icon", "set_profile_banner",
+                         "clear_profile_banner", "pick_image"),
+    "instances.settings": ("set_player", "set_ram", "set_game_defaults",
+                           "apply_game_defaults", "instance_set_java_args",
+                           "instance_apply_jvm", "instance_optimize",
+                           "instance_set_auto_backup", "instance_set_account"),
+    "files.read": ("profile_files", "profile_file_read",
+                   "profile_files_search", "profile_file_open"),
+    "files.manage": ("profile_file_write", "profile_file_rename",
+                     "profile_file_delete", "profile_trash",
+                     "profile_trash_restore", "profile_trash_empty",
+                     "profile_file_mkdir", "profile_file_create",
+                     "profile_file_import", "profile_file_undo",
+                     "profile_file_redo"),
+    "worlds.read": ("home_state", "world_map", "world_info", "world_tile",
+                    "world_backups"),
+    "worlds.manage": ("world_action", "world_restore", "world_export",
+                      "world_import", "world_import_upload"),
+    "servers.read": ("servers_list", "servers_ping"),
+    "servers.manage": ("servers_save",),
+    "packs.read": ("packs_state",),
+    "packs.manage": ("packs_save", "pack_action", "pack_toggle"),
+    "logs.read": ("game_logs_read", "logs_read", "share_game_log",
+                  "share_launcher_log"),
+    "logs.open": ("game_logs_open", "logs_open"),
+    "network.read": ("network_log", "network_check"),
+    "network.manage": ("network_clear", "set_proxy", "set_dns"),
+    "skins.read": ("skin_state", "skin_history", "skin_capes",
+                   "skin_cape_texture"),
+    "skins.manage": ("skin_history_use", "skin_history_clear", "skin_pick",
+                     "skin_set_image", "skin_variant", "skin_apply",
+                     "skin_cape_set", "skin_from_site"),
+    "shared.read": ("shared_info", "shared_available"),
+    "shared.manage": ("shared_publish", "shared_unpublish",
+                      "shared_add_member", "shared_remove_member",
+                      "shared_join", "shared_sync", "shared_auto_sync"),
+    "vcs.read": ("vcs_state", "vcs_diff"),
+    "vcs.manage": ("vcs_snapshot", "vcs_restore", "vcs_delete", "vcs_connect",
+                   "vcs_disconnect", "vcs_sync", "vcs_pull"),
+    "window.read": ("window_state",),
+    "window.manage": ("window_minimize", "window_toggle_maximize",
+                      "window_activate", "window_close", "window_resize"),
+    "settings.manage": ("set_default_ram", "set_theme", "set_custom_color",
+                        "set_design", "set_color_mode", "set_snow",
+                        "set_side_expanded", "set_side_width",
+                        "set_builds_position", "set_nav_position",
+                        "set_language", "set_pet", "set_pet_spot",
+                        "complete_onboarding", "accept_legal", "set_java",
+                        "pick_java", "open_shared", "save_ui_cache",
+                        "load_ui_cache", "log_js", "on_close", "busy"),
+    "setup.manage": ("setup_defaults", "apply_setup"),
+    "optimize.manage": ("optimize_plan", "optimize_apply",
+                        "optimize_disable_plan", "optimize_disable"),
+    "update.check": ("update_check",),
+    "update.install": ("update_install", "launcher_restart"),
+    "background.manage": ("background_pick", "background_use",
+                          "background_remove", "background_open_defaults",
+                          "background_clear"),
+}
+_METHOD_PERMISSIONS = {
+    method: permission
+    for permission, methods in _METHOD_GROUPS.items()
+    for method in methods
+}
+_METHOD_PREFIXES = (
+    ("plugins_", "plugins.manage"),
+    ("account_", "accounts.manage"),
+    ("ms_", "accounts.login"),
+    ("nexi_", "accounts.nexi"),
+)
+
+
+def normalize_permissions(names) -> list:
+    """Expand legacy umbrella names and drop unknown or duplicate names."""
+    wanted = set()
+    for raw in names or ():
+        if not isinstance(raw, str):
+            continue
+        name = raw.strip()
+        if name in PERMISSIONS:
+            wanted.add(name)
+        elif name in LEGACY_PERMISSIONS:
+            wanted.update(LEGACY_PERMISSIONS[name])
+    return [name for name in PERMISSIONS if name in wanted]
+
+
+def permission_for_method(method) -> str:
+    """Permission needed for one launcher bridge method ("" = always ok)."""
+    name = str(method or "").strip()
+    if name == "_event":
+        return ""
+    if name in ("plugins_set_permissions", "plugins_set_manifest_permissions"):
+        return ADMIN_PERMISSION
+    found = _METHOD_PERMISSIONS.get(name)
+    if found is not None:
+        return found
+    for prefix, permission in _METHOD_PREFIXES:
+        if name.startswith(prefix):
+            return permission
+    return "launcher.other"
+
+
+def _permission_denied(ident, permission, method=""):
+    detail = f" (needed for {method})" if method else ""
+    return PermissionError(
+        f'Plugin "{ident}" does not have the "{permission}" permission'
+        f"{detail}.")
+
+
+PERMISSIONS_ERROR = (
+    'plugin.json must list the plugin permissions in a "permissions" array '
+    '(use "permissions": [] when it needs none).')
+
+
+def _read_permissions(raw):
+    """Validate the manifest's required ``permissions`` list."""
+    if not isinstance(raw, list):
+        return False, []
+    return True, normalize_permissions(raw)
+
+
+def _fill_manifest_permissions(entry):
+    """Fill permissions for manifests returned by an older native build.
+
+    Older native builds treated a missing field as full access. That is no
+    longer allowed: such a manifest is reported as invalid here so the plugin
+    cannot load until it lists its permissions.
+    """
+    if not isinstance(entry, dict):
+        return entry
+    if "permissions_declared" in entry:
+        if "permissions_analyzed" not in entry:
+            _fill_manifest_analysis(entry)
+        return entry
+    declared, permissions = False, []
+    if entry.get("valid"):
+        folder = entry.get("_folder")
+        try:
+            path = Path(folder) / MANIFEST_NAME
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+            if isinstance(data, dict) and isinstance(
+                    data.get("permissions"), list):
+                declared, permissions = _read_permissions(
+                    data.get("permissions"))
+            else:
+                entry["valid"] = False
+                entry["error"] = PERMISSIONS_ERROR
+        except (OSError, ValueError, TypeError):
+            entry["valid"] = False
+            entry["error"] = PERMISSIONS_ERROR
+    entry["permissions_declared"] = declared
+    entry["permissions"] = permissions
+    if "permissions_analyzed" not in entry:
+        _fill_manifest_analysis(entry)
+    return entry
+
+
+_PY_RECEIVER = r"(?:_api|api|self\._api|self\.api|ctx)"
+_JS_STATE_RE = re.compile(r"\.\s*state\s*\(")
+_JS_MOUNT_RE = re.compile(r"\.\s*mount\s*\(")
+_JS_STYLE_RE = re.compile(r"\.\s*style\s*\(")
+_JS_LAUNCHER_LITERAL_RE = re.compile(
+    r"\.\s*launcher\s*\(\s*([\"'])([^\"']+)\1")
+_JS_LAUNCHER_CALL_RE = re.compile(r"\.\s*launcher\s*\(\s*([^\s)])")
+_PY_STATE_RE = re.compile(_PY_RECEIVER + r"\s*\.\s*state\s*\(")
+_PY_ACCOUNTS_RE = re.compile(
+    _PY_RECEIVER + r"\s*\.\s*"
+    r"(?:add_account|register_account_type|register_auth_provider)\s*\(")
+_PY_ALIAS_RE = re.compile(
+    r"(?m)^[ \t]*([A-Za-z_]\w*)[ \t]*=[ \t]*(?:self\.)?(?:_api|api|ctx)"
+    r"[ \t]*\.[ \t]*launcher\b")
+_PY_ALIAS_GETATTR_RE = re.compile(
+    r"(?m)^[ \t]*([A-Za-z_]\w*)[ \t]*=[ \t]*getattr\([ \t]*"
+    r"(?:self\.)?(?:_api|api|ctx)[ \t]*,[ \t]*[\"']launcher[\"']")
+_PY_DIRECT_LAUNCHER_RE = re.compile(
+    _PY_RECEIVER + r"\s*\.\s*launcher\s*\.\s*([A-Za-z_]\w*)\s*\(")
+_PY_KNOWN_ATTRS = {
+    "_accounts": "accounts.read", "_account_by_id": "accounts.read",
+    "_active_account": "accounts.read", "_upsert_account": "accounts.manage",
+    "_update_account": "accounts.manage", "_save": "accounts.manage",
+    "_running_slugs": "state", "language": "state",
+}
+_SOURCE_MAX = 4 * 1024 * 1024
+
+
+def _strip_js_source(text: str) -> str:
+    """Drop JS comments while keeping strings (method names live there)."""
+    out = []
+    i, size = 0, len(text)
+    while i < size:
+        char = text[i]
+        if char in "\"'`":
+            quote = char
+            out.append(char)
+            i += 1
+            while i < size:
+                char = text[i]
+                out.append(char)
+                i += 1
+                if char == "\\" and i < size:
+                    out.append(text[i])
+                    i += 1
+                    continue
+                if char == quote:
+                    break
+            continue
+        if char == "/" and i + 1 < size and text[i + 1] == "/":
+            while i < size and text[i] not in "\r\n":
+                i += 1
+            continue
+        if char == "/" and i + 1 < size and text[i + 1] == "*":
+            i += 2
+            while i + 1 < size and not (
+                    text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i = min(size, i + 2)
+            out.append(" ")
+            continue
+        out.append(char)
+        i += 1
+    return "".join(out)
+
+
+def _strip_python_source(text: str) -> str:
+    """Drop Python comments and docstrings, keeping single-line strings."""
+    out = []
+    i, size = 0, len(text)
+    while i < size:
+        char = text[i]
+        if char == "#":
+            while i < size and text[i] not in "\r\n":
+                i += 1
+            continue
+        if char in "\"'":
+            if text.startswith(char * 3, i):
+                i += 3
+                while i < size and not text.startswith(char * 3, i):
+                    if text[i] == "\\":
+                        i += 2
+                    else:
+                        i += 1
+                i += 3
+                out.append(" ")
+                continue
+            out.append(char)
+            i += 1
+            while i < size:
+                ch = text[i]
+                out.append(ch)
+                i += 1
+                if ch == "\\" and i < size:
+                    out.append(text[i])
+                    i += 1
+                    continue
+                if ch == char:
+                    break
+            continue
+        out.append(char)
+        i += 1
+    return "".join(out)
+
+
+def _read_source(path, limit=_SOURCE_MAX):
+    if path is None or str(path).strip() == "":
+        return None
+    try:
+        target = Path(str(path))
+        if not target.is_file() or target.stat().st_size > limit:
+            raise OSError("unreadable")
+        return target.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def analyze_permissions(python_path, ui_path):
+    """Permission names a plugin's own code appears to call.
+
+    Returns ``(needed_in_canonical_order, analyzed)``. ``analyzed`` is False
+    when a source file could not be read or the code makes dynamic API calls
+    that cannot be resolved statically, so callers avoid marking permissions
+    as unused in uncertain cases.
+    """
+    needed = set()
+    analyzed = True
+    if ui_path is not None and str(ui_path).strip():
+        source = _read_source(ui_path)
+        if source is None:
+            analyzed = False
+        else:
+            source = _strip_js_source(source)
+            if _JS_STATE_RE.search(source):
+                needed.add("state")
+            if _JS_MOUNT_RE.search(source):
+                needed.add("ui.mount")
+            if _JS_STYLE_RE.search(source):
+                needed.add("ui.style")
+            for match in _JS_LAUNCHER_LITERAL_RE.finditer(source):
+                needed.add(permission_for_method(match.group(2)))
+            for match in _JS_LAUNCHER_CALL_RE.finditer(source):
+                if match.group(1) not in "\"'`":
+                    analyzed = False
+    if python_path is not None and str(python_path).strip():
+        source = _read_source(python_path)
+        if source is None:
+            analyzed = False
+        else:
+            source = _strip_python_source(source)
+            if _PY_STATE_RE.search(source):
+                needed.add("state")
+            if _PY_ACCOUNTS_RE.search(source):
+                needed.add("accounts.manage")
+            aliases = set(_PY_ALIAS_RE.findall(source))
+            aliases.update(_PY_ALIAS_GETATTR_RE.findall(source))
+            for match in _PY_DIRECT_LAUNCHER_RE.finditer(source):
+                needed.add(permission_for_method(match.group(1)))
+            for alias in aliases:
+                escaped = re.escape(alias)
+                for match in re.finditer(
+                        rf"\b{escaped}\s*\.\s*([A-Za-z_]\w*)\s*\(", source):
+                    needed.add(permission_for_method(match.group(1)))
+                for match in re.finditer(
+                        rf"\b{escaped}\s*\.\s*([A-Za-z_]\w*)\b", source):
+                    known = _PY_KNOWN_ATTRS.get(match.group(1))
+                    if known:
+                        needed.add(known)
+            targets = [re.escape(alias) for alias in sorted(aliases)]
+            targets.append(r"(?:self\.)?(?:_api|api|ctx)")
+            targets.append(r"_host\s*\(\s*\)")
+            for target in targets:
+                if re.search(
+                        rf"getattr\s*\(\s*{target}\s*,\s*[^\"'\s)]",
+                        source):
+                    analyzed = False
+                    break
+    return [name for name in PERMISSIONS if name in needed], analyzed
+
+
+def _fill_manifest_analysis(entry):
+    """Attach the code-permission analysis used to mark unused permissions."""
+    if not isinstance(entry, dict):
+        return entry
+    needed, analyzed = analyze_permissions(entry.get("_python"),
+                                           entry.get("_ui"))
+    requested = [name for name in (entry.get("permissions") or [])
+                 if isinstance(name, str)]
+    entry["needed_permissions"] = needed
+    entry["permissions_analyzed"] = bool(analyzed)
+    if analyzed:
+        entry["unused_permissions"] = [
+            name for name in PERMISSIONS
+            if name in requested and name not in needed]
+        entry["undeclared_permissions"] = [
+            name for name in PERMISSIONS
+            if name in needed and name not in requested]
+    else:
+        entry["unused_permissions"] = []
+        entry["undeclared_permissions"] = []
+    return entry
+
+
+def _seal_grants(grants: dict) -> str:
+    """Protect the saved grants from a plain JSON edit of plugins.json."""
+    raw = json.dumps(grants, ensure_ascii=False, separators=(",", ":"))
+    if os.name == "nt":
+        return secret_store.encrypt_secret(raw)
+    return raw
+
+
+def _unseal_grants(blob) -> dict:
+    if not isinstance(blob, str) or not blob:
+        return {}
+    raw = secret_store.decrypt_secret(blob) if os.name == "nt" else blob
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
 DEFAULT_STATE = config.DATA_DIR / "plugins.json"
 DEFAULT_DIR = config.DATA_DIR / "plugins"
 DEFAULT_AVATARS = config.DATA_DIR / "plugin-avatars"
 
 AVATAR_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 AVATAR_MAX_BYTES = 4 * 1024 * 1024
+
+ARCHIVE_MAX_ENTRIES = 2000
+ARCHIVE_MAX_FILE = 32 * 1024 * 1024
+ARCHIVE_MAX_TOTAL = 128 * 1024 * 1024
+ARCHIVE_MAX_SIZE = 64 * 1024 * 1024
 
 
 def default_plugins_dir() -> Path:
@@ -90,23 +574,91 @@ def default_plugins_dir() -> Path:
     return DEFAULT_DIR
 
 
+BUILTIN_ARCHIVE = Path(__file__).resolve().parent / "builtin_plugins.zip"
+BUILTIN_ARCHIVE_MAX_ENTRIES = 2000
+BUILTIN_ARCHIVE_MAX_FILE = 32 * 1024 * 1024
+BUILTIN_ARCHIVE_MAX_TOTAL = 128 * 1024 * 1024
+
+
+def _extract_builtin_archive() -> Path:
+    """Unpack the built-in plugins embedded in the launcher.
+
+    The plugins travel inside the app as one archive (``builtin_plugins.zip``
+    next to this module, bundled into the executable by PyInstaller). They are
+    unpacked into a versioned folder in the launcher's data directory so the
+    plugin host can import their Python modules. Deleting or editing that
+    folder does not change what ships with the launcher: the next start puts
+    the bundled copy back.
+    """
+    root = config.DATA_DIR / "builtin-plugins"
+    try:
+        data = BUILTIN_ARCHIVE.read_bytes()
+    except OSError as exc:
+        log.warning("plugins: bundled builtin_plugins.zip is missing: %s", exc)
+        return root / "missing"
+    tag = hashlib.sha256(data).hexdigest()[:16]
+    target = root / tag
+    marker = target / ".complete"
+    if marker.is_file():
+        return target
+    staging = root / f".{tag}-{os.getpid()}-{threading.get_ident()}"
+    try:
+        if staging.exists():
+            shutil.rmtree(staging)
+        staging.mkdir(parents=True)
+        total = 0
+        with zipfile.ZipFile(io.BytesIO(data)) as bundle:
+            entries = bundle.infolist()
+            if len(entries) > BUILTIN_ARCHIVE_MAX_ENTRIES:
+                raise ValueError("too many files")
+            for info in entries:
+                if info.is_dir():
+                    continue
+                if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                    continue
+                raw = info.filename.replace("\\", "/")
+                parts = [part for part in raw.split("/")
+                         if part and part != "."]
+                if (not parts or raw.startswith("/")
+                        or ".." in parts or ":" in parts[0]
+                        or "__pycache__" in parts):
+                    raise ValueError(f"unsafe path {info.filename!r}")
+                if info.file_size > BUILTIN_ARCHIVE_MAX_FILE:
+                    raise ValueError("a bundled file is too large")
+                total += info.file_size
+                if total > BUILTIN_ARCHIVE_MAX_TOTAL:
+                    raise ValueError("the bundled archive is too large")
+                dest = staging.joinpath(*parts)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with bundle.open(info) as src, open(dest, "wb") as out:
+                    shutil.copyfileobj(src, out)
+        marker_text = tag
+        (staging / ".complete").write_text(marker_text, encoding="ascii")
+        if target.exists():
+            shutil.rmtree(target, ignore_errors=True)
+        os.replace(staging, target)
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        log.warning("plugins: could not unpack builtin_plugins.zip: %s", exc)
+        shutil.rmtree(staging, ignore_errors=True)
+        if not marker.is_file():
+            target.mkdir(parents=True, exist_ok=True)
+        return target
+    return target
+
+
 def default_builtin_dir() -> Path:
     """Folder with the plugins that ship inside the launcher.
 
-    It sits with the app (or the checkout), not in the user's plugin folder,
-    so a bundled plugin cannot be removed, replaced or lost by accident. The
-    frozen builds unpack their data into ``sys._MEIPASS``.
+    The plugins are packed into ``builtin_plugins.zip`` inside the app and
+    unpacked by :func:`_extract_builtin_archive` into the launcher data
+    directory under a content hash. They stay outside the user's plugin folder,
+    so a bundled plugin cannot be removed, replaced or lost with the app
+    folder. ``NEXI_BUILTIN_PLUGINS_DIR`` is a development override only.
     """
     override = os.environ.get("NEXI_BUILTIN_PLUGINS_DIR", "").strip()
     if override:
         return Path(override).expanduser()
-    if getattr(sys, "_MEIPASS", None):
-        base = Path(sys._MEIPASS)
-    elif getattr(sys, "frozen", False):
-        base = Path(sys.executable).resolve().parent
-    else:
-        base = Path(__file__).resolve().parent.parent
-    return base / "builtin_plugins"
+    return _extract_builtin_archive()
 
 
 def default_optional_dir() -> Path:
@@ -148,6 +700,53 @@ def _inside(folder: Path, value) -> Path | None:
         return target
     except (OSError, ValueError):
         return None
+
+
+def _archive_target(root: Path, name: str) -> Path | None:
+    """Resolve one zip member inside *root*, rejecting traversal and drives."""
+    normalized = str(name or "").strip().replace("\\", "/")
+    if (not normalized or normalized.endswith("/") or normalized.startswith("/")
+            or normalized.startswith("~")):
+        return None
+    if len(normalized) >= 2 and normalized[0].isalpha() \
+            and normalized[1] == ":":
+        return None
+    parts = [part for part in normalized.split("/")
+             if part not in ("", ".")]
+    if not parts or any(part == ".." or ":" in part or "\x00" in part
+                        for part in parts):
+        return None
+    if parts[0] == "__MACOSX" or parts[-1] == ".DS_Store":
+        return None
+    try:
+        base = root.resolve()
+        target = (base / Path(*parts)).resolve()
+    except OSError:
+        return None
+    if target != base and base not in target.parents:
+        return None
+    return target
+
+
+def _archive_plugin_root(payload: Path) -> Path | None:
+    """Find the folder holding plugin.json inside an extracted archive."""
+    if (payload / MANIFEST_NAME).is_file():
+        return payload
+    candidates = []
+    for folder, dirs, files in os.walk(payload):
+        dirs[:] = sorted(
+            name for name in dirs
+            if not name.startswith(".") and name != "__MACOSX")
+        here = Path(folder)
+        depth = len(here.relative_to(payload).parts)
+        if MANIFEST_NAME in files and depth <= 3:
+            candidates.append((depth, folder.casefold(), here))
+            if depth >= 3:
+                dirs[:] = []
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    return candidates[0][2]
 
 
 def _text(value, limit=200) -> str:
@@ -223,19 +822,40 @@ class PluginContext:
     """The object handed to a Python plugin's ``setup(api)`` function."""
 
     def __init__(self, manager: "PluginManager", manifest: dict):
-        self._manager = manager
+        # Name-mangled on purpose: plugin code should use the documented API
+        # instead of reaching into the manager that owns grants and loading.
+        self.__manager = manager
         self.manifest = dict(manifest)
         self.id = manifest["id"]
         self.name = manifest["name"]
         self.version = manifest["version"]
         self.folder = Path(manifest.get("_folder")
                            or manager.root / manifest["folder"])
+        self._permissions = manager.effective_permissions(manifest)
+        self._host = None
+        self._launcher_view = _PluginLauncherView(self)
+
+    def has_permission(self, permission) -> bool:
+        """True when the user allowed *permission* for this plugin."""
+        return str(permission or "") in self._permissions
+
+    def require_permission(self, permission):
+        if permission and not self.has_permission(permission):
+            raise _permission_denied(self.id, permission)
+
+    def _raw_host(self):
+        return self.__manager.host
+
+    def _scoped_host(self):
+        if self._host is None:
+            self._host = self.__manager.scoped_host(self.id)
+        return self._host
 
     @property
     def data_dir(self) -> Path:
         """A private, writable folder for this plugin (created on demand)."""
         if self.manifest.get("builtin"):
-            return self._manager.builtin_data_dir(self.id, self.folder)
+            return self.__manager.builtin_data_dir(self.id, self.folder)
         path = self.folder / "data"
         path.mkdir(parents=True, exist_ok=True)
         return path
@@ -246,32 +866,33 @@ class PluginContext:
 
     @property
     def launcher(self):
-        """The launcher bridge itself (plugins run as trusted code).
+        """The launcher bridge, limited to the permissions this plugin has.
 
-        Useful when a plugin needs more than the helpers below, for example
-        ``api.launcher.state()`` or another bridge method that is not wrapped
-        here. Everything the page can call on ``window.pywebview.api`` is
-        available through this object as well.
+        Calls go through a view that checks the plugin's permissions and
+        tags the request with this plugin's id, so the backend can check
+        them again. Methods this plugin did not ask for raise
+        ``PermissionError`` instead of running.
         """
-        return self._manager.host
+        return self._launcher_view
 
     def log(self, message):
         log.info("[plugin %s] %s", self.id, str(message)[:4000])
 
     def status(self, text, error=False):
         """Show a line in the launcher's status bar / toast area."""
-        self._manager.host._event(
+        self.__manager.host._event(
             "status", screen="", text=str(text), error=bool(error))
 
     def event(self, kind, data=None):
         """Send a custom event to this plugin's page script."""
-        self._manager.host._event(
+        self.__manager.host._event(
             "plugin", plugin=self.id, event=str(kind or "event"),
             data=data if isinstance(data, dict) else {"value": data})
 
     def state(self):
-        """A snapshot of the launcher state (profiles, accounts, settings)."""
-        return self._manager.host.state()
+        """A snapshot of the launcher state (needs the ``state`` permission)."""
+        self.require_permission("state")
+        return self._scoped_host().state()
 
     def register_action(self, name, func, description=""):
         """Expose ``func(payload)`` to the page as a plugin action."""
@@ -285,7 +906,7 @@ class PluginContext:
                 "and underscores.")
         if not callable(func):
             raise TypeError("A plugin action must be callable.")
-        self._manager._register_action(self.id, name, func,
+        self.__manager._register_action(self.id, name, func,
                                        _text(description, 300))
 
     def register_account_type(self, kind, label=""):
@@ -295,7 +916,8 @@ class PluginContext:
         The type becomes part of the account store, so accounts survive a
         restart, and the Settings account list shows *label* next to them.
         """
-        self._manager._register_account_type(self.id, kind, label)
+        self.require_permission("accounts.manage")
+        self.__manager._register_account_type(self.id, kind, label)
 
     def register_auth_provider(self, func, description=""):
         """Register a callable that turns a stored account into a launch.
@@ -312,7 +934,8 @@ class PluginContext:
         Raising an exception stops the launch and shows its message, which is
         the right way to report an expired or rejected session.
         """
-        self._manager._register_auth_provider(
+        self.require_permission("accounts.manage")
+        self.__manager._register_auth_provider(
             self.id, func, _text(description, 300))
 
     def add_account(self, account):
@@ -322,7 +945,8 @@ class PluginContext:
         to ``accounts.json`` exactly like a built-in account, so Settings can
         select and remove it.
         """
-        host = self._manager.host
+        self.require_permission("accounts.manage")
+        host = self._scoped_host()
         entry = dict(account or {})
         if not entry.get("type"):
             raise ValueError("An account needs a type.")
@@ -333,6 +957,69 @@ class PluginContext:
             host._save()
         host._event("refresh")
         return dict(stored)
+
+
+class _PluginLauncherView:
+    """Permission-checked view of the launcher bridge for one plugin."""
+
+    _LOCAL = ("_lock", "player")
+
+    def __init__(self, context: PluginContext):
+        object.__setattr__(self, "_PluginLauncherView__context", context)
+
+    def __getattr__(self, name):
+        if name.startswith("__") and name.endswith("__"):
+            raise AttributeError(name)
+        context = object.__getattribute__(self, "_PluginLauncherView__context")
+        if name in self._LOCAL:
+            return getattr(context._raw_host(), name)
+        permission = permission_for_method(name)
+        if permission:
+            context.require_permission(permission)
+        return getattr(context._scoped_host(), name)
+
+
+class _ScopedHost:
+    """Permission-checked fallback for hosts without their own scoping.
+
+    The Rust plugin host tags requests with the plugin id and checks them in
+    the backend. The in-process Python host has no separate channel, so this
+    wrapper still applies the same permission map before delegating.
+    """
+
+    _LOCAL = ("_lock", "player")
+
+    def __init__(self, manager: "PluginManager", plugin_id: str, host):
+        object.__setattr__(self, "_ScopedHost__manager", manager)
+        object.__setattr__(self, "_ScopedHost__plugin_id", str(plugin_id or ""))
+        object.__setattr__(self, "_ScopedHost__host", host)
+
+    def scoped(self, plugin_id):
+        return _ScopedHost(
+            object.__getattribute__(self, "_ScopedHost__manager"),
+            plugin_id,
+            object.__getattribute__(self, "_ScopedHost__host"))
+
+    def __setattr__(self, name, value):
+        if name == "player":
+            setattr(object.__getattribute__(self, "_ScopedHost__host"),
+                    name, value)
+            return
+        object.__setattr__(self, name, value)
+
+    def __getattr__(self, name):
+        if name.startswith("__") and name.endswith("__"):
+            raise AttributeError(name)
+        manager = object.__getattribute__(self, "_ScopedHost__manager")
+        ident = object.__getattribute__(self, "_ScopedHost__plugin_id")
+        host = object.__getattribute__(self, "_ScopedHost__host")
+        if name in self._LOCAL:
+            return getattr(host, name)
+        permission = permission_for_method(name)
+        if permission == ADMIN_PERMISSION or (
+                permission and not manager.has_permission(ident, permission)):
+            raise _permission_denied(ident, permission, name)
+        return getattr(host, name)
 
 
 def _read_account_types(raw) -> list:
@@ -372,8 +1059,9 @@ class PluginManager:
     """Discovers, loads, unloads and calls plugins."""
 
     def __init__(self, host, root=None, state_path=None, builtin_root=None,
-                 avatars_root=None, optional_root=None):
+                 avatars_root=None, optional_root=None, confirm=None):
         self.host = host
+        self._confirm = confirm if callable(confirm) else confirm_dialog
         self.root = Path(root) if root else default_plugins_dir()
         self.builtin_root = (Path(builtin_root) if builtin_root
                              else default_builtin_dir())
@@ -392,6 +1080,76 @@ class PluginManager:
         self._auth_providers = []
         self._errors = {}
         self._disabled = None
+        self._grants_cache = None
+
+    # ----------------------------------------------------------- permissions
+    def _grants(self) -> dict:
+        if self._grants_cache is None:
+            state = self._state()
+            data = _unseal_grants(state.get("permissions_sealed"))
+            grants = {}
+            for ident, value in data.items():
+                if not isinstance(ident, str) or not isinstance(value, list):
+                    continue
+                clean = normalize_permissions(value)
+                if clean:
+                    grants[ident] = clean
+            self._grants_cache = grants
+        return {ident: list(value)
+                for ident, value in self._grants_cache.items()}
+
+    def _write_grants(self, grants: dict):
+        clean = {}
+        for ident, value in grants.items():
+            names = normalize_permissions(value)
+            if isinstance(ident, str) and names:
+                clean[ident] = names
+        self._grants_cache = {ident: list(value)
+                              for ident, value in clean.items()}
+        state = self._state()
+        state.pop("permissions", None)
+        if clean:
+            state["permissions_sealed"] = _seal_grants(clean)
+        else:
+            state.pop("permissions_sealed", None)
+        self._write_state(state)
+
+    def requested_permissions(self, manifest: dict) -> list:
+        """Permissions the manifest explicitly asks for."""
+        return normalize_permissions(manifest.get("permissions") or [])
+
+    def effective_permissions(self, manifest: dict) -> set:
+        """Permissions the plugin really has: requested and granted."""
+        if manifest.get("builtin"):
+            return set(PERMISSIONS)
+        ident = str(manifest.get("id") or "")
+        granted = set(self._grants().get(ident) or [])
+        return set(self.requested_permissions(manifest)) & granted
+
+    def missing_permissions(self, manifest: dict) -> list:
+        if manifest.get("builtin"):
+            return []
+        effective = self.effective_permissions(manifest)
+        return [name for name in self.requested_permissions(manifest)
+                if name not in effective]
+
+    def has_permission(self, plugin_id, permission) -> bool:
+        manifest = self._manifests.get(str(plugin_id or "").strip())
+        if manifest is None:
+            manifest = next(
+                (item for item in self._manifests.values()
+                 if item.get("folder") == plugin_id), None)
+        if manifest is None:
+            return False
+        return str(permission or "") in self.effective_permissions(manifest)
+
+    def scoped_host(self, plugin_id):
+        """The bridge host tagged with *plugin_id* when the host supports it."""
+        host = self.host
+        scoped = getattr(host, "scoped", None)
+        if callable(scoped):
+            return scoped(str(plugin_id or ""))
+        return _ScopedHost(self, str(plugin_id or ""), host)
 
     # ------------------------------------------------------------- storage
     def ensure_dir(self) -> Path:
@@ -503,7 +1261,8 @@ class PluginManager:
         """Manifests inside one plugin folder, sorted by folder name."""
         encoded = _native_call("plugins_scan", str(folder))
         if encoded is not None:
-            return [_path_fields(item) for item in _json.loads(encoded)
+            return [_fill_manifest_permissions(_path_fields(item))
+                    for item in _json.loads(encoded)
                     if isinstance(item, dict)]
         if not folder.is_dir():
             return []
@@ -545,10 +1304,11 @@ class PluginManager:
                                str(self.state_path))
         if encoded is not None:
             self._disabled = None
+            self._grants_cache = None
             for manifest in _json.loads(encoded):
                 if not isinstance(manifest, dict):
                     continue
-                _path_fields(manifest)
+                _fill_manifest_permissions(_path_fields(manifest))
                 key = manifest.get("id") or f"?{manifest.get('folder')}"
                 found[key] = manifest
             self._manifests = found
@@ -556,6 +1316,7 @@ class PluginManager:
             return found
         self.ensure_dir()
         self._install_optional()
+        self._grants_cache = None
         for root, builtin in ((self.builtin_root, True), (self.root, False)):
             for manifest in self._scan(root):
                 manifest["builtin"] = builtin
@@ -577,7 +1338,8 @@ class PluginManager:
         encoded = _native_call("plugins_read_manifest", str(folder))
         if encoded is not None:
             entry = _json.loads(encoded)
-            return _path_fields(entry) if isinstance(entry, dict) else None
+            return (_fill_manifest_permissions(_path_fields(entry))
+                    if isinstance(entry, dict) else None)
         path = folder / MANIFEST_NAME
         if not path.is_file():
             return None
@@ -586,7 +1348,8 @@ class PluginManager:
             "description": "", "author": "", "homepage": "",
             "api": API_VERSION, "folder": folder.name, "valid": False,
             "error": "", "builtin": False,
-            "i18n": {}, "_folder": folder,
+            "i18n": {}, "permissions_declared": False, "permissions": [],
+            "_folder": folder,
             "_python": None, "_ui": None, "_avatar": None,
         }
         try:
@@ -655,7 +1418,14 @@ class PluginManager:
         }
         entry["account_types"] = _read_account_types(data.get("account_types"))
         entry["i18n"] = _read_i18n(data.get("i18n"))
+        if not isinstance(data.get("permissions"), list):
+            entry["error"] = PERMISSIONS_ERROR
+            return entry
+        declared, permissions = _read_permissions(data.get("permissions"))
+        entry["permissions_declared"] = declared
+        entry["permissions"] = permissions
         entry["valid"] = True
+        _fill_manifest_analysis(entry)
         return entry
 
     # --------------------------------------------------------------- loading
@@ -670,11 +1440,20 @@ class PluginManager:
         encoded = _json_dumps(payload)
         encoded = None if encoded is None else _native_call(
             "plugins_public", encoded, _json.dumps(sorted(self._disabled_ids())),
-            _json.dumps(actions), self._errors.get(ident) or "")
+            _json.dumps(actions), self._errors.get(ident) or "",
+            _json.dumps(self._grants()))
         if encoded is not None:
             entry = _json.loads(encoded)
             if isinstance(entry, dict):
+                for key in ("needed_permissions", "permissions_analyzed",
+                            "unused_permissions", "undeclared_permissions"):
+                    value = manifest.get(key)
+                    if key not in entry and value is not None:
+                        entry[key] = value
                 return entry
+        requested = self.requested_permissions(manifest)
+        effective = self.effective_permissions(manifest)
+        missing = [name for name in requested if name not in effective]
         entry = {
             "id": ident,
             "name": manifest.get("name") or manifest.get("folder") or "",
@@ -696,12 +1475,23 @@ class PluginManager:
             "account_types": [
                 {"id": item.get("id"), "label": item.get("label") or ""}
                 for item in (manifest.get("account_types") or [])],
+            "permissions": requested,
+            "permissions_declared": bool(manifest.get("permissions_declared")),
+            "needed_permissions": list(manifest.get("needed_permissions") or []),
+            "permissions_analyzed": bool(manifest.get("permissions_analyzed")),
+            "unused_permissions": list(manifest.get("unused_permissions") or []),
+            "undeclared_permissions": list(
+                manifest.get("undeclared_permissions") or []),
+            "granted_permissions": [name for name in PERMISSIONS
+                                    if name in effective],
+            "missing_permissions": missing,
             "actions": [],
             "error": manifest.get("error") or "",
         }
         if ident:
-            entry["enabled"] = bool(entry["valid"]) and (
-                ident not in self._disabled_ids())
+            entry["enabled"] = (bool(entry["valid"])
+                                and ident not in self._disabled_ids()
+                                and not missing)
             if entry["enabled"]:
                 actions = self._actions.get(ident) or {}
                 entry["actions"] = [
@@ -802,6 +1592,8 @@ class PluginManager:
     def _load_one(self, ident, manifest):
         if ident in self._modules:
             return
+        if self.missing_permissions(manifest):
+            return
         python = manifest.get("_python")
         if python is None:
             # A UI-only plugin still gets a context so its data folder and
@@ -884,6 +1676,13 @@ class PluginManager:
                 return {"ok": False, "error": manifest["error"]
                         or "This plugin cannot be enabled.",
                         "plugins": self.payload()["plugins"]}
+            missing = self.missing_permissions(manifest)
+            if enabled and missing:
+                return {"ok": False,
+                        "error": "This plugin needs permissions: "
+                                 + ", ".join(missing),
+                        "missing_permissions": missing,
+                        "plugins": self.payload()["plugins"]}
             disabled = self._disabled_ids()
             if enabled:
                 disabled.discard(ident)
@@ -894,6 +1693,155 @@ class PluginManager:
                 self._load_one(ident, manifest)
             else:
                 self._unload_one(ident)
+            data = self.payload()
+            data["ok"] = True
+            return data
+
+    def set_permissions(self, plugin_id, permissions,
+                        confirmed=False) -> dict:
+        """Replace the permissions the user granted to one plugin.
+
+        Only permissions the manifest asks for can be granted; built-in
+        plugins are trusted and cannot be edited. Every real change is
+        confirmed by the user through a native dialog outside the page, so
+        plugin code cannot silently grant itself anything. Revoking a
+        permission the plugin needs unloads it until it is granted again.
+        """
+        ident = str(plugin_id or "").strip()
+        with self._lock:
+            if not self._manifests:
+                self.discover()
+            manifest = self._manifests.get(ident)
+            if manifest is None:
+                return {"ok": False, "error": "That plugin is not installed.",
+                        "plugins": self.payload()["plugins"]}
+            if manifest.get("builtin"):
+                return {"ok": False,
+                        "error": "Built-in plugins are trusted and their "
+                                 "permissions cannot be changed.",
+                        "plugins": self.payload()["plugins"]}
+            offered = normalize_permissions(
+                permissions if isinstance(permissions, (list, tuple, set))
+                else [])
+            requested = set(self.requested_permissions(manifest))
+            clean = [name for name in offered if name in requested]
+            grants = self._grants()
+            current = list(grants.get(ident) or [])
+            if clean != current and not confirmed:
+                label = manifest.get("name") or ident
+                added = [name for name in clean if name not in current]
+                removed = [name for name in current if name not in clean]
+                changes = ([f"+ {name}" for name in added]
+                           + [f"- {name}" for name in removed])
+                text = (
+                    f'Plugin "{label}" ({ident}) wants to change its '
+                    "permissions:\n\n" + "\n".join(changes)
+                    + "\n\nOnly continue if you made this change in the "
+                    "launcher's Plugins settings.")
+                try:
+                    allowed = bool(self._confirm(
+                        "Nexi Launcher - plugin permissions", text))
+                except Exception:  # noqa: BLE001 - fail closed
+                    log.exception("plugins: permission confirmation failed")
+                    allowed = False
+                if not allowed:
+                    return {"ok": False, "cancelled": True,
+                            "error": "Permission change was cancelled.",
+                            "plugins": self.payload()["plugins"]}
+            if clean:
+                grants[ident] = clean
+            else:
+                grants.pop(ident, None)
+            self._write_grants(grants)
+            if manifest.get("valid"):
+                if self.missing_permissions(manifest):
+                    self._unload_one(ident)
+                elif (not self._is_off(ident) and ident not in self._modules
+                      and ident not in self._contexts):
+                    self._load_one(ident, manifest)
+            data = self.payload()
+            data["ok"] = True
+            return data
+
+    def set_manifest_permissions(self, plugin_id, permissions,
+                                 confirmed=False) -> dict:
+        """Replace the permission list a user plugin asks for in plugin.json.
+
+        Built-in manifests ship with the launcher and stay read-only. Asking
+        the user before rewriting a plugin's manifest protects against plugin
+        code changing its own declaration silently; grants are pruned to the
+        new list.
+        """
+        ident = str(plugin_id or "").strip()
+        with self._lock:
+            if not self._manifests:
+                self.discover()
+            manifest = self._manifests.get(ident)
+            if manifest is None:
+                return {"ok": False, "error": "That plugin is not installed.",
+                        "plugins": self.payload()["plugins"]}
+            if manifest.get("builtin"):
+                return {"ok": False,
+                        "error": "Built-in plugins are trusted and their "
+                                 "permissions cannot be changed.",
+                        "plugins": self.payload()["plugins"]}
+            clean = normalize_permissions(
+                permissions if isinstance(permissions, (list, tuple, set))
+                else [])
+            current = self.requested_permissions(manifest)
+            if clean != current:
+                if not confirmed:
+                    label = manifest.get("name") or ident
+                    added = [name for name in clean if name not in current]
+                    removed = [name for name in current if name not in clean]
+                    changes = ([f"+ {name}" for name in added]
+                               + [f"- {name}" for name in removed])
+                    text = (
+                        f'Plugin "{label}" ({ident}) wants to change its '
+                        "permission list in plugin.json:\n\n"
+                        + "\n".join(changes)
+                        + "\n\nOnly continue if you made this change in the "
+                        "launcher's Plugins settings.")
+                    try:
+                        allowed = bool(self._confirm(
+                            "Nexi Launcher - plugin permissions", text))
+                    except Exception:  # noqa: BLE001 - fail closed
+                        log.exception(
+                            "plugins: permission list confirmation failed")
+                        allowed = False
+                    if not allowed:
+                        return {"ok": False, "cancelled": True,
+                                "error": "Permission change was cancelled.",
+                                "plugins": self.payload()["plugins"]}
+                folder = manifest.get("_folder")
+                if folder is None:
+                    return {"ok": False,
+                            "error": "The plugin folder is missing.",
+                            "plugins": self.payload()["plugins"]}
+                path = Path(folder) / MANIFEST_NAME
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8-sig"))
+                    if not isinstance(data, dict):
+                        raise ValueError("plugin.json must contain an object.")
+                    data["permissions"] = clean
+                    atomic_write_text(
+                        path, json.dumps(data, ensure_ascii=False, indent=2)
+                        + "\n")
+                except (OSError, ValueError, TypeError) as exc:
+                    return {"ok": False,
+                            "error": f"Could not save plugin.json: {exc}",
+                            "plugins": self.payload()["plugins"]}
+                grants = self._grants()
+                existing = list(grants.get(ident) or [])
+                kept = [name for name in PERMISSIONS
+                        if name in existing and name in clean]
+                if kept != existing or (ident in grants and not kept):
+                    if kept:
+                        grants[ident] = kept
+                    else:
+                        grants.pop(ident, None)
+                    self._write_grants(grants)
+                return self.reload_plugin(ident)
             data = self.payload()
             data["ok"] = True
             return data
@@ -920,6 +1868,10 @@ class PluginManager:
             if ident in disabled:
                 disabled.discard(ident)
                 self._write_disabled(disabled)
+            grants = self._grants()
+            if ident in grants:
+                grants.pop(ident, None)
+                self._write_grants(grants)
             try:
                 if folder is not None:
                     shutil.rmtree(folder)
@@ -928,6 +1880,147 @@ class PluginManager:
                         "error": f"Could not delete the plugin: {exc}"}
             self._remove_avatar_files(ident)
             return self.payload()
+
+    def import_zip(self, archive_path) -> dict:
+        """Install or update a plugin from a .zip archive.
+
+        The archive may hold ``plugin.json`` at its root or inside one top
+        folder. Every member is checked before extraction so a malicious zip
+        cannot escape the plugins directory. An existing user plugin with the
+        same id is replaced; built-in plugins are left alone.
+        """
+        source = Path(str(archive_path or "")).expanduser()
+        if not source.is_file():
+            return {"ok": False,
+                    "error": "The plugin archive was not found."}
+        if source.suffix.lower() != ".zip":
+            return {"ok": False,
+                    "error": "Plugin archives must be .zip files."}
+        try:
+            if source.stat().st_size > ARCHIVE_MAX_SIZE:
+                return {"ok": False,
+                        "error": "The plugin archive is too large (max 64 MB)."}
+        except OSError as exc:
+            return {"ok": False,
+                    "error": f"Could not read the plugin archive: {exc}"}
+        log.info("plugins: importing archive %s", source)
+        with self._lock:
+            self.ensure_dir()
+            temp = Path(tempfile.mkdtemp(prefix=".import-", dir=str(self.root)))
+            try:
+                payload = temp / "payload"
+                payload.mkdir(parents=True, exist_ok=True)
+                try:
+                    archive = zipfile.ZipFile(source)
+                except (OSError, zipfile.BadZipFile) as exc:
+                    return {"ok": False,
+                            "error": f"The plugin file is not a valid zip "
+                                     f"archive: {exc}"}
+                with archive:
+                    infos = archive.infolist()
+                    if len(infos) > ARCHIVE_MAX_ENTRIES:
+                        return {"ok": False,
+                                "error": "The plugin archive has too many "
+                                         "files."}
+                    total = 0
+                    for info in infos:
+                        if info.is_dir():
+                            continue
+                        mode = info.external_attr >> 16
+                        if stat.S_ISLNK(mode):
+                            continue
+                        name = info.filename.replace("\\", "/")
+                        if (name.startswith("__MACOSX/")
+                                or name.endswith(".DS_Store")):
+                            continue
+                        if info.file_size > ARCHIVE_MAX_FILE:
+                            return {"ok": False,
+                                    "error": "A file in the plugin archive "
+                                             "is too large (max 32 MB)."}
+                        total += info.file_size
+                        if total > ARCHIVE_MAX_TOTAL:
+                            return {"ok": False,
+                                    "error": "The plugin archive unpacks to "
+                                             "more than 128 MB."}
+                        target = _archive_target(payload, name)
+                        if target is None:
+                            continue
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        try:
+                            with archive.open(info) as src, \
+                                    open(target, "wb") as dst:
+                                copied = 0
+                                while True:
+                                    chunk = src.read(256 * 1024)
+                                    if not chunk:
+                                        break
+                                    copied += len(chunk)
+                                    if copied > ARCHIVE_MAX_FILE:
+                                        return {
+                                            "ok": False,
+                                            "error": "A file in the plugin "
+                                                     "archive is too large "
+                                                     "(max 32 MB)."}
+                                    dst.write(chunk)
+                        except (OSError, zipfile.BadZipFile) as exc:
+                            return {
+                                "ok": False,
+                                "error": f"Could not unpack the plugin "
+                                         f"archive: {exc}"}
+                plugin_root = _archive_plugin_root(payload)
+                if plugin_root is None:
+                    return {"ok": False,
+                            "error": "The archive does not contain a "
+                                     "plugin.json manifest."}
+                manifest = self._read_manifest(plugin_root)
+                if manifest is None:
+                    return {"ok": False,
+                            "error": "The archive does not contain a valid "
+                                     "plugin.json manifest."}
+                if not manifest.get("valid"):
+                    return {"ok": False,
+                            "error": manifest.get("error")
+                            or "The plugin manifest is not valid."}
+                ident = str(manifest.get("id") or "")
+                if not self._manifests:
+                    self.discover()
+                existing = self._manifests.get(ident)
+                if existing and existing.get("builtin"):
+                    return {"ok": False,
+                            "error": f"\"{ident}\" ships with the launcher "
+                                     "and cannot be replaced."}
+                if existing:
+                    old_folder = existing.get("_folder")
+                    self._unload_one(ident)
+                    self._manifests.pop(ident, None)
+                    if old_folder is not None:
+                        try:
+                            old_path = Path(old_folder)
+                            if old_path.exists():
+                                shutil.rmtree(old_path)
+                        except OSError as exc:
+                            return {"ok": False,
+                                    "error": "Could not replace the old "
+                                             f"plugin: {exc}"}
+                target = self.root / ident
+                if target.exists():
+                    try:
+                        shutil.rmtree(target)
+                    except OSError as exc:
+                        return {"ok": False,
+                                "error": "Could not install the plugin: "
+                                         f"{exc}"}
+                try:
+                    shutil.move(str(plugin_root), str(target))
+                except OSError as exc:
+                    return {"ok": False,
+                            "error": f"Could not install the plugin: {exc}"}
+                data = self.refresh()
+                data["imported"] = ident
+                log.info("plugins: imported %s from %s", ident, source)
+                return data
+            finally:
+                shutil.rmtree(temp, ignore_errors=True)
 
     def reload_plugin(self, plugin_id) -> dict:
         """Re-read one plugin from disk and load it again.
@@ -1044,18 +2137,28 @@ class PluginManager:
         return None
 
     def _is_off(self, ident) -> bool:
-        """True when a plugin is switched off, bundled ones included."""
-        return ident in self._disabled_ids()
+        """True when a plugin is switched off or lacks a needed permission."""
+        if ident in self._disabled_ids():
+            return True
+        manifest = self._manifests.get(ident)
+        return bool(manifest is not None
+                    and self.missing_permissions(manifest))
 
     def call(self, plugin_id, action, payload=None) -> dict:
         ident = str(plugin_id or "").strip()
         name = str(action or "").strip()
         with self._lock:
-            disabled = self._is_off(ident)
+            switched_off = ident in self._disabled_ids()
+            manifest = self._manifests.get(ident)
+            missing = (self.missing_permissions(manifest)
+                       if manifest is not None else [])
             details = (self._actions.get(ident) or {}).get(name)
             error = self._errors.get(ident)
-        if disabled:
+        if switched_off:
             return {"ok": False, "error": "That plugin is disabled."}
+        if missing:
+            return {"ok": False, "error": "That plugin needs permissions: "
+                                          + ", ".join(missing)}
         if error:
             return {"ok": False, "error": error}
         if details is None:
@@ -1080,6 +2183,10 @@ class PluginManager:
             if not manifest["valid"]:
                 return {"ok": False, "error": manifest["error"]
                         or "This plugin is not valid."}
+            missing = self.missing_permissions(manifest)
+            if missing:
+                return {"ok": False, "error": "That plugin needs permissions: "
+                                              + ", ".join(missing)}
             if self._is_off(ident):
                 return {"ok": False, "error": "That plugin is disabled."}
             path = manifest.get("_ui")

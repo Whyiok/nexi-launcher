@@ -3139,7 +3139,7 @@ fn import_launcher_instance_folder(
         }));
     }
     let path_text = archive_path.to_string_lossy().to_string();
-    let result = super::content::import_modpack(state, &path_text, None, None, None, None, None);
+    let result = super::content::import_modpack(state, &path_text, None, None, None, None, None, None);
     let _ = fs::remove_file(&archive_path);
     result
 }
@@ -3288,7 +3288,7 @@ pub fn import_modpack_upload(state: &Arc<AppState>, args: &[Value]) -> Result<Va
     let result = match write_result {
         Ok(()) => {
             let path_text = target.to_string_lossy().to_string();
-            super::content::import_modpack(state, &path_text, None, None, None, None, None)
+            super::content::import_modpack(state, &path_text, None, None, None, None, None, None)
         }
         Err(error) => Ok(json!({"ok": false, "error": error.to_string()})),
     };

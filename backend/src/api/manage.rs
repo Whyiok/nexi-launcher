@@ -1781,6 +1781,7 @@ fn modpack_update(state: &Arc<AppState>, args: &[Value]) -> Value {
             None,
             icon_arg,
             Some(payload),
+            None,
         ) {
             Ok(result) => result,
             Err(error) => json!({"ok": false, "error": error}),

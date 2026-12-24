@@ -210,8 +210,8 @@ function searchCatalog() {
         () => backupWorlds()],
       ["Optimize this build", "Review performance mods, settings and flags",
         "i-spark", () => optimizeProfile()],
-      ["Export profile", "Save this build as a .mrpack", "i-archive",
-        () => exportProfile()],
+      ["Export profile", "Save this build as a modpack or Prism instance",
+        "i-archive", () => openExportModal()],
     );
   }
   for (const [title, sub, icon, run] of actions) {

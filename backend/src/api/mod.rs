@@ -128,6 +128,34 @@ pub fn dispatch(state: &Arc<AppState>, method: &str, args: &[Value]) -> Result<V
     if method.is_empty() || method.starts_with('_') {
         return Err(format!("AttributeError: Unknown bridge method: {method}"));
     }
+    vcs::clear_backup_id();
+    vcs::auto_backup_for_method(state, method, args);
+    let result = dispatch_inner(state, method, args);
+    let Some(backup_id) = vcs::take_backup_id() else {
+        return result;
+    };
+    match result {
+        Ok(Value::Object(mut map)) => {
+            let failed = matches!(map.get("ok"), Some(Value::Bool(false)))
+                || map
+                    .get("error")
+                    .map(|value| match value {
+                        Value::Null => false,
+                        Value::String(text) => !text.is_empty(),
+                        _ => true,
+                    })
+                    .unwrap_or(false);
+            if !failed {
+                map.entry("backup_id".to_string())
+                    .or_insert_with(|| json!(backup_id));
+            }
+            Ok(Value::Object(map))
+        }
+        other => other,
+    }
+}
+
+fn dispatch_inner(state: &Arc<AppState>, method: &str, args: &[Value]) -> Result<Value, String> {
     match method {
         // ---- base ---------------------------------------------------------
         "log_js" => base::log_js(state, args),

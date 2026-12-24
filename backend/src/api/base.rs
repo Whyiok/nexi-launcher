@@ -144,7 +144,7 @@ pub fn set_side_width(state: &Arc<AppState>, args: &[Value]) -> Result<Value, St
 
 pub fn set_pet_spot(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
     let spot = util::str_of(arg(args, 0)).trim().to_lowercase();
-    if !["top", "home", "main"].contains(&spot.as_str()) {
+    if spot != "main" {
         return Ok(json!({"ok": false, "error": "Unknown companion spot."}));
     }
     let mut core = state.core.lock().unwrap();

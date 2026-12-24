@@ -151,8 +151,118 @@ pub fn webui_dir() -> PathBuf {
     root_dir().join("webui")
 }
 
+/// The built-in plugins ship inside the backend executable as one archive
+/// (``nexi/builtin_plugins.zip``, shared with the Python build).
+const BUILTIN_PLUGINS_ZIP: &[u8] = include_bytes!("../../nexi/builtin_plugins.zip");
+const BUILTIN_MAX_ENTRIES: usize = 2000;
+const BUILTIN_MAX_FILE: u64 = 32 * 1024 * 1024;
+const BUILTIN_MAX_TOTAL: u64 = 128 * 1024 * 1024;
+
+fn extract_builtin_plugins() -> Result<PathBuf, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Cursor, Read};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let digest = Sha256::digest(BUILTIN_PLUGINS_ZIP);
+    let tag: String = digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
+    let root = data_dir().join("builtin-plugins");
+    let target = root.join(&tag);
+    if target.join(".complete").is_file() {
+        return Ok(target);
+    }
+    std::fs::create_dir_all(&root).map_err(|error| error.to_string())?;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    let staging = root.join(format!(".{tag}-{}-{stamp}", std::process::id()));
+    if staging.exists() {
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+    std::fs::create_dir_all(&staging).map_err(|error| error.to_string())?;
+    let outcome = (|| -> Result<(), String> {
+        let mut archive = zip::ZipArchive::new(Cursor::new(BUILTIN_PLUGINS_ZIP))
+            .map_err(|error| format!("invalid archive: {error}"))?;
+        if archive.len() > BUILTIN_MAX_ENTRIES {
+            return Err("too many files".into());
+        }
+        let staging_text = staging.to_string_lossy().to_string();
+        let mut total: u64 = 0;
+        for index in 0..archive.len() {
+            let mut member = archive
+                .by_index(index)
+                .map_err(|error| format!("could not read archive: {error}"))?;
+            if member.is_dir() {
+                continue;
+            }
+            if let Some(mode) = member.unix_mode() {
+                if mode & 0o170000 == 0o120000 {
+                    continue;
+                }
+            }
+            let raw = member.name().replace('\\', "/");
+            if raw.starts_with("__MACOSX/") || raw.ends_with(".DS_Store") {
+                continue;
+            }
+            if member.size() > BUILTIN_MAX_FILE {
+                return Err("a bundled file is too large".into());
+            }
+            total = total.saturating_add(member.size());
+            if total > BUILTIN_MAX_TOTAL {
+                return Err("the bundled archive is too large".into());
+            }
+            let dest_text = crate::modpacks::zip_member_target(&staging_text, &raw);
+            if dest_text.is_empty() {
+                return Err(format!("unsafe path in the bundled archive: {raw}"));
+            }
+            let dest = PathBuf::from(dest_text);
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+            }
+            let mut out = std::fs::File::create(&dest).map_err(|error| error.to_string())?;
+            let mut limited = (&mut member).take(BUILTIN_MAX_FILE + 1);
+            let copied = std::io::copy(&mut limited, &mut out).map_err(|error| error.to_string())?;
+            if copied > BUILTIN_MAX_FILE {
+                return Err("a bundled file is too large".into());
+            }
+        }
+        std::fs::write(staging.join(".complete"), &tag).map_err(|error| error.to_string())?;
+        Ok(())
+    })();
+    if let Err(error) = outcome {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+    if target.join(".complete").is_file() {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Ok(target);
+    }
+    if target.exists() {
+        std::fs::remove_dir_all(&target).map_err(|error| error.to_string())?;
+    }
+    if let Err(error) = std::fs::rename(&staging, &target) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(error.to_string());
+    }
+    Ok(target)
+}
+
+/// Cache folder holding the unpacked built-in plugins (inside the launcher
+/// data directory, not next to the app). The archive is embedded in the
+/// backend executable, so the plugins cannot be removed or replaced by
+/// editing the install folder.
 pub fn builtin_plugins_dir() -> PathBuf {
-    root_dir().join("builtin_plugins")
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        extract_builtin_plugins().unwrap_or_else(|error| {
+            crate::logging::warn(
+                "plugins",
+                &format!("could not unpack built-in plugins: {error}"),
+            );
+            data_dir().join("builtin-plugins").join("missing")
+        })
+    })
+    .clone()
 }
 
 pub fn optional_plugins_dir() -> PathBuf {

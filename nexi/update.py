@@ -55,12 +55,20 @@ RELEASE_REPO = "Whyiok/nexi-launcher"
 LATEST_RELEASE_API = (
     f"https://api.github.com/repos/{RELEASE_REPO}/releases/latest")
 ASSET_NAME = "NEXI-Portable.exe"
-ASSET_NAMES = (ASSET_NAME,)
-# Installed builds run from a folder (exe plus ``_internal``) and update from
-# the zipped folder asset instead of the single-file executable.
-DIR_ASSET_NAME = "NEXILauncher.zip"
-DIR_ASSET_NAMES = (DIR_ASSET_NAME,)
+ASSET_NAMES = ("NEXI-Portable.exe", "Nexi-Portable.exe")
+# Installed folder builds update from the zipped folder asset instead of the
+# single-file executable. The Tauri build ships ``NexiLauncher.zip`` while
+# older pywebview releases used ``NEXILauncher.zip``; asset names are matched
+# case-insensitively.
+DIR_ASSET_NAME = "NexiLauncher.zip"
+DIR_ASSET_NAMES = ("NexiLauncher.zip", "NEXILauncher.zip")
 EXE_NAME = "NEXILauncher.exe"
+TAURI_EXE_NAME = "nexi-launcher.exe"
+# Top-level entries of the Tauri folder build (``NexiLauncher.zip``).
+TAURI_ENTRIES = (
+    TAURI_EXE_NAME, "WebView2Loader.dll", "backend", "nexi", "webui",
+    "builtin_plugins", "assets", "LICENSE",
+)
 USER_AGENT = f"NexiLauncher/{VERSION}"
 
 CREATE_NO_WINDOW = 0x08000000
@@ -74,16 +82,37 @@ HELPER_FLAGS = (HELPER_FLAG, DIR_HELPER_FLAG)
 RESTART_FLAG = "--nexi-restart"
 
 
+def launcher_exe() -> Path:
+    """The launcher executable being updated (the Tauri shell under Tauri)."""
+    shell = os.environ.get("NEXI_TAURI_EXE", "").strip()
+    if shell and Path(shell).is_file():
+        return Path(shell).resolve()
+    return Path(sys.executable).resolve()
+
+
+def _install_kind() -> str:
+    try:
+        exe = launcher_exe()
+    except OSError:
+        return "portable"
+    if exe.name.lower() == TAURI_EXE_NAME:
+        return "tauri"
+    if (exe.parent / "_internal").is_dir():
+        return "folder"
+    return "portable"
+
+
 def is_onedir() -> bool:
     """True when this process runs from an installed folder build."""
-    try:
-        return (Path(sys.executable).resolve().parent / "_internal").is_dir()
-    except OSError:
-        return False
+    return _install_kind() != "portable"
 
 
 def expected_asset_names() -> tuple:
-    return DIR_ASSET_NAMES if is_onedir() else ASSET_NAMES
+    """Release assets this build can install, most preferred first."""
+    names = ASSET_NAMES if _install_kind() == "portable" else ()
+    # A portable build falls back to the folder archive when the release has
+    # no portable executable.
+    return tuple(names) + DIR_ASSET_NAMES
 
 
 # PyInstaller one-file builds tell child processes where their extraction
@@ -165,21 +194,25 @@ def check_latest(current: str = VERSION) -> dict:
         raise UpdateError("The latest release has no version tag.")
     available = is_newer(version, current)
     names = expected_asset_names()
+    assets = [item for item in data.get("assets") or []
+              if isinstance(item, dict)]
     asset = None
     for name in names:
-        for item in data.get("assets") or []:
-            if isinstance(item, dict) and item.get("name") == name:
+        for item in assets:
+            if str(item.get("name") or "").lower() == name.lower():
                 asset = item
                 break
         if asset is not None:
             break
     if available and asset is None:
-        raise UpdateError(
-            f"The latest release does not include {names[0]}.")
+        raise UpdateError("The latest release does not include a launcher "
+                          f"build ({', '.join(names)}).")
+    asset_name = ""
     url = ""
     size = 0
     digest = ""
     if asset is not None:
+        asset_name = str(asset.get("name") or "")
         url = str(asset.get("browser_download_url") or "")
         try:
             size = int(asset.get("size") or 0)
@@ -195,6 +228,7 @@ def check_latest(current: str = VERSION) -> dict:
         "current": current,
         "latest": version,
         "available": available,
+        "asset": asset_name,
         "url": url,
         "size": size,
         "digest": digest,
@@ -240,7 +274,9 @@ def download_update(info: dict, on_progress=None, cancel=None) -> Path:
     url = str(info.get("url") or "").strip()
     if not url:
         raise UpdateError("The update has no download address.")
-    suffix = ".zip" if is_onedir() else ".exe"
+    asset = str(info.get("asset") or "").lower()
+    url_path = url.split("?", 1)[0].split("#", 1)[0].lower()
+    suffix = ".zip" if asset.endswith(".zip") or url_path.endswith(".zip") else ".exe"
     folder = Path(tempfile.gettempdir()) / "NexiLauncherUpdate"
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / f"nexi-{version}{suffix}"
@@ -312,12 +348,20 @@ def _extract_update(archive: Path) -> Path:
         shutil.rmtree(folder, ignore_errors=True)
         raise UpdateError(f"The downloaded update is not a valid archive: "
                           f"{exc}") from exc
-    exe = root / EXE_NAME
-    if not exe.is_file() or not (root / "_internal").is_dir():
+    if not (root / TAURI_EXE_NAME).is_file() and not (
+            (root / EXE_NAME).is_file() and (root / "_internal").is_dir()):
         shutil.rmtree(folder, ignore_errors=True)
         raise UpdateError("The downloaded archive does not contain the "
                           "launcher.")
     return root
+
+
+def _zip_launcher(root: Path) -> Path:
+    if (root / TAURI_EXE_NAME).is_file():
+        return root / TAURI_EXE_NAME
+    if (root / EXE_NAME).is_file():
+        return root / EXE_NAME
+    raise UpdateError("The downloaded update is incomplete.")
 
 
 def apply_update(downloaded: Path) -> None:
@@ -325,14 +369,14 @@ def apply_update(downloaded: Path) -> None:
     ok, reason = can_replace_running_exe()
     if not ok:
         raise UpdateError(reason)
-    target = Path(sys.executable).resolve()
+    target = launcher_exe()
     downloaded = Path(downloaded).resolve()
     if not downloaded.is_file():
         raise UpdateError("The downloaded update is missing.")
     if downloaded.suffix.lower() == ".zip":
         # The new folder build lives in a temp directory of its own; it copies
         # itself over the installation after the old process is gone.
-        exe = _extract_update(downloaded) / EXE_NAME
+        exe = _zip_launcher(_extract_update(downloaded))
         argv = [str(exe), DIR_HELPER_FLAG, str(target.parent),
                 str(os.getpid())]
     else:
@@ -456,6 +500,20 @@ def _copy_tree_retry(source: Path, destination: Path,
             time.sleep(0.5)
 
 
+def _copy_file_retry(source: Path, destination: Path,
+                     timeout: float) -> None:
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            shutil.copyfile(source, destination)
+            return
+        except OSError as exc:
+            if time.monotonic() >= deadline:
+                raise UpdateError(
+                    f"Could not replace {destination}: {exc}") from exc
+            time.sleep(0.5)
+
+
 def _rollback_dir(target: Path, backup: Path) -> bool:
     """Put the program files saved in ``backup`` back into the install.
 
@@ -487,11 +545,131 @@ def _rollback_dir(target: Path, backup: Path) -> bool:
     return ok
 
 
+def _restore_saved_entry(saved: Path, destination: Path) -> None:
+    try:
+        if destination.is_dir():
+            shutil.rmtree(destination, ignore_errors=True)
+        else:
+            destination.unlink(missing_ok=True)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(saved, destination)
+    except OSError:
+        if saved.is_dir():
+            _copy_tree_retry(saved, destination, 120)
+        else:
+            shutil.copyfile(saved, destination)
+
+
+def _restore_backup_entries(target: Path, backup: Path) -> bool:
+    ok = True
+    for name in TAURI_ENTRIES:
+        saved = backup / name
+        if not saved.exists():
+            continue
+        try:
+            _restore_saved_entry(saved, target / name)
+        except Exception:
+            ok = False
+            log.exception("update helper: could not restore %s", name)
+    return ok
+
+
+def _rollback_tauri_dir(target: Path, backup: Path, source: Path) -> bool:
+    ok = True
+    for name in TAURI_ENTRIES:
+        saved = backup / name
+        destination = target / name
+        if saved.exists():
+            try:
+                _restore_saved_entry(saved, destination)
+            except Exception:
+                ok = False
+                log.exception("update helper: could not restore %s", name)
+        elif (source / name).exists():
+            if destination.is_dir():
+                shutil.rmtree(destination, ignore_errors=True)
+            else:
+                destination.unlink(missing_ok=True)
+    if ok:
+        log.info("update helper: rolled back to the previous build")
+    return ok
+
+
+def _replace_tauri_dir(source: Path, target: Path) -> None:
+    if not (source / TAURI_EXE_NAME).is_file():
+        raise UpdateError("The downloaded update is incomplete.")
+    resolved = target.resolve()
+    if source == resolved:
+        raise UpdateError("The update source and target are the same folder.")
+    if (resolved / ".git").exists() or (resolved / "Cargo.toml").is_file():
+        raise UpdateError("This launcher runs from a source checkout; "
+                          "run the built copy to update.")
+    target.mkdir(parents=True, exist_ok=True)
+    backup = target / UPDATE_BACKUP_NAME
+    if backup.is_dir():
+        if (backup / UPDATE_MARKER).is_file():
+            _rollback_tauri_dir(target, backup, source)
+        shutil.rmtree(backup, ignore_errors=True)
+    backup.mkdir(parents=True, exist_ok=True)
+    (backup / UPDATE_MARKER).write_text("update in progress", encoding="utf-8")
+    for name in TAURI_ENTRIES:
+        existing = target / name
+        if not existing.exists():
+            continue
+        try:
+            try:
+                os.replace(existing, backup / name)
+            except OSError:
+                if existing.is_dir():
+                    _copy_tree_retry(existing, backup / name, 120)
+                    shutil.rmtree(existing)
+                else:
+                    shutil.copyfile(existing, backup / name)
+        except Exception as exc:
+            _restore_backup_entries(target, backup)
+            shutil.rmtree(backup, ignore_errors=True)
+            raise UpdateError(
+                f"Could not back up the current build: {exc}") from exc
+    staged_exe = target / (TAURI_EXE_NAME + ".new")
+    try:
+        for name in TAURI_ENTRIES:
+            origin = source / name
+            if not origin.exists():
+                continue
+            if name == TAURI_EXE_NAME:
+                shutil.copyfile(origin, staged_exe)
+                deadline = time.monotonic() + 120
+                while True:
+                    try:
+                        os.replace(staged_exe, target / TAURI_EXE_NAME)
+                        break
+                    except OSError as exc:
+                        if time.monotonic() >= deadline:
+                            raise UpdateError(
+                                f"Could not replace "
+                                f"{target / TAURI_EXE_NAME}: {exc}") from exc
+                        time.sleep(0.5)
+            elif origin.is_dir():
+                _copy_tree_retry(origin, target / name, 180)
+            else:
+                _copy_file_retry(origin, target / name, 120)
+    except Exception:
+        staged_exe.unlink(missing_ok=True)
+        if _rollback_tauri_dir(target, backup, source):
+            shutil.rmtree(backup, ignore_errors=True)
+        raise
+    shutil.rmtree(backup, ignore_errors=True)
+
+
 def _replace_dir(target: Path) -> None:
     source = Path(sys.executable).resolve().parent
-    if not (source / "_internal").is_dir() or not (
-            source / EXE_NAME).is_file():
+    if not ((source / TAURI_EXE_NAME).is_file() or (
+            (source / "_internal").is_dir()
+            and (source / EXE_NAME).is_file())):
         raise UpdateError("The downloaded update is incomplete.")
+    if (source / TAURI_EXE_NAME).is_file():
+        _replace_tauri_dir(source, target)
+        return
     if source == target.resolve():
         raise UpdateError("The update source and target are the same folder.")
     target.mkdir(parents=True, exist_ok=True)
@@ -610,7 +788,12 @@ def _restart_helper(pid: int) -> None:
 
 
 def _start_installed(mode: str, target: Path) -> None:
-    exe = target if mode == HELPER_FLAG else target / EXE_NAME
+    if mode == HELPER_FLAG:
+        exe = target
+    elif (target / TAURI_EXE_NAME).is_file():
+        exe = target / TAURI_EXE_NAME
+    else:
+        exe = target / EXE_NAME
     for attempt in range(3):
         try:
             subprocess.Popen([str(exe)], cwd=str(exe.parent),

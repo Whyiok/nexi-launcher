@@ -969,13 +969,57 @@ class ProfilesApi:
                     continue
                 yield current / filename
 
-    def export_profile(self, path=None):
-        """Write the selected profile as a Modrinth ``.mrpack`` archive.
+    @staticmethod
+    def _dir_file_stats(folder):
+        files = 0
+        size = 0
+        for dirpath, dirnames, filenames in os.walk(folder):
+            dirnames.sort(key=str.lower)
+            for filename in filenames:
+                files += 1
+                try:
+                    size += (Path(dirpath) / filename).stat().st_size
+                except OSError:
+                    pass
+        return files, size
 
-        Downloads come from Modrinth when the mod is tracked there; every
-        other jar and all config files are bundled under ``overrides/``.
-        Worlds, screenshots and logs are never included.
-        """
+    @classmethod
+    def _export_world_screenshot_files(cls, game_dir, selected=None):
+        """World folders and screenshots chosen for export."""
+        game = Path(game_dir)
+        saves = game / "saves"
+        if saves.is_dir():
+            try:
+                worlds = sorted((item for item in saves.iterdir()
+                                 if item.is_dir()), key=lambda p: p.name.lower())
+            except OSError:
+                worlds = []
+            for world in worlds:
+                key = f"saves/{world.name}"
+                if selected is not None and key not in selected:
+                    continue
+                for dirpath, dirnames, filenames in os.walk(world):
+                    dirnames.sort(key=str.lower)
+                    for filename in sorted(filenames, key=str.lower):
+                        path = Path(dirpath) / filename
+                        if path.is_file():
+                            yield path
+        shots = game / "screenshots"
+        if shots.is_dir():
+            try:
+                screenshots = sorted((item for item in shots.iterdir()
+                                      if item.is_file()),
+                                     key=lambda p: p.name.lower())
+            except OSError:
+                screenshots = []
+            for shot in screenshots:
+                key = f"screenshots/{shot.name}"
+                if selected is not None and key not in selected:
+                    continue
+                yield shot
+
+    def export_scan(self):
+        """List every file an export can include for the active profile."""
         with self._lock:
             instance = self.active_instance()
             if instance is None:
@@ -983,16 +1027,231 @@ class ProfilesApi:
             root = Path(instance["_root"])
             name = str(instance.get("name") or root.name)
             summary = self._summary(instance)
+        game_dir = instance_game_dir(root)
+        mods_dir = instance_mods_dir(root)
+        mods = []
+        if mods_dir.is_dir():
+            try:
+                for item in sorted(mods_dir.iterdir(),
+                                   key=lambda entry: entry.name.lower()):
+                    if not item.is_file():
+                        continue
+                    lower = item.name.lower()
+                    if not (lower.endswith(".jar")
+                            or lower.endswith(".jar.disabled")):
+                        continue
+                    mods.append({
+                        "path": f"mods/{item.name}",
+                        "name": item.name,
+                        "size": item.stat().st_size,
+                        "disabled": lower.endswith(".jar.disabled"),
+                    })
+            except OSError:
+                mods = []
+        files = []
+        for extra in self._export_extra_files(game_dir):
+            relative = extra.relative_to(game_dir).as_posix()
+            top = relative.split("/", 1)[0] if "/" in relative else ""
+            try:
+                size = extra.stat().st_size
+            except OSError:
+                size = 0
+            files.append({"path": relative, "name": extra.name,
+                          "group": top, "size": size})
+        saves = game_dir / "saves"
+        if saves.is_dir():
+            try:
+                worlds = sorted((item for item in saves.iterdir()
+                                 if item.is_dir()),
+                                key=lambda p: p.name.lower())
+            except OSError:
+                worlds = []
+            for world in worlds:
+                count, size = self._dir_file_stats(world)
+                files.append({
+                    "path": f"saves/{world.name}",
+                    "name": world.name,
+                    "group": "saves",
+                    "size": size,
+                    "files": count,
+                    "directory": True,
+                })
+        shots = game_dir / "screenshots"
+        if shots.is_dir():
+            try:
+                screenshots = sorted((item for item in shots.iterdir()
+                                      if item.is_file()),
+                                     key=lambda p: p.name.lower())
+            except OSError:
+                screenshots = []
+            for shot in screenshots:
+                try:
+                    size = shot.stat().st_size
+                except OSError:
+                    size = 0
+                files.append({
+                    "path": f"screenshots/{shot.name}",
+                    "name": shot.name,
+                    "group": "screenshots",
+                    "size": size,
+                })
+        return {
+            "ok": True,
+            "name": name,
+            "version": "1.0.0",
+            "minecraft": str(summary.get("base") or ""),
+            "loader": str(summary.get("loader") or ""),
+            "loader_version": str(summary.get("loader_version") or ""),
+            "mods": mods,
+            "files": files,
+        }
+
+    def _export_other_format(self, kind, target, name, root, game_dir,
+                             jars, summary, base, loader, loader_version,
+                             pack_version="1.0.0", selected=None):
+        """CurseForge zip or Prism instance archive with every mod bundled."""
+        safe_loader = loader if loader in ("fabric", "quilt", "forge",
+                                           "neoforge") else ""
+        version = loader_version or ("latest" if safe_loader else "")
+        if kind == "curseforge":
+            mod_loaders = []
+            if safe_loader and loader_version:
+                mod_loaders.append({
+                    "id": f"{safe_loader}-{loader_version}",
+                    "primary": True})
+            manifest = {
+                "minecraft": {"version": base, "modLoaders": mod_loaders},
+                "manifestType": "minecraftModpack",
+                "manifestVersion": 1,
+                "name": name,
+                "version": pack_version,
+                "author": "Nexi Launcher",
+                "files": [],
+                "overrides": "overrides",
+            }
+            prefix = "overrides"
+            header_name = "manifest.json"
+            header_text = json.dumps(manifest, indent=2, ensure_ascii=False)
+            header_extra = None
+        else:
+            components = []
+            if base:
+                components.append({"uid": "net.minecraft", "version": base})
+            uid = {
+                "fabric": "net.fabricmc.fabric-loader",
+                "quilt": "org.quiltmc.quilt-loader",
+                "forge": "net.minecraftforge",
+                "neoforge": "net.neoforged",
+            }.get(safe_loader, "")
+            if uid and version:
+                components.append({"uid": uid, "version": version})
+            pack = {"formatVersion": 1, "components": components}
+            cfg = f"InstanceType=OneSix\nname={name}\n"
+            prefix = "minecraft"
+            header_name = "mmc-pack.json"
+            header_text = json.dumps(pack, indent=2, ensure_ascii=False)
+            header_extra = ("instance.cfg", cfg)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        partial = target.with_suffix(target.suffix + ".part")
+        copied = 0
+        try:
+            with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED,
+                                 allowZip64=True) as archive:
+                archive.writestr(header_name, header_text)
+                if header_extra:
+                    archive.writestr(header_extra[0], header_extra[1])
+                for jar in jars:
+                    archive.write(jar, f"{prefix}/mods/{jar.name}")
+                    copied += 1
+                for extra in self._export_extra_files(game_dir):
+                    relative = extra.relative_to(game_dir).as_posix()
+                    if selected is not None and relative not in selected:
+                        continue
+                    archive.write(extra, f"{prefix}/{relative}")
+                    copied += 1
+                for extra in self._export_world_screenshot_files(
+                        game_dir, selected):
+                    relative = extra.relative_to(game_dir).as_posix()
+                    archive.write(extra, f"{prefix}/{relative}")
+                    copied += 1
+            os.replace(partial, target)
+        except OSError as exc:
+            try:
+                partial.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return {"ok": False,
+                    "error": f"Could not write the modpack: {exc}"}
+        label = "CurseForge" if kind == "curseforge" else "Prism"
+        log.info("Profile exported (%s): slug=%r path=%r bundled=%d", kind,
+                 summary.get("slug"), str(target), copied)
+        return {
+            "ok": True,
+            "format": kind,
+            "message": (f'Exported "{name}" for {label}: '
+                        f"{copied} bundled files."),
+            "path": str(target),
+        }
+
+    def export_profile(self, path=None, fmt=None, options=None):
+        """Write the selected profile as a modpack archive.
+
+        Formats: ``mrpack`` (Modrinth, downloads from Modrinth when tracked),
+        ``curseforge`` (``manifest.json`` with every mod in ``overrides/``)
+        and ``prism`` (``instance.cfg`` + ``mmc-pack.json``). Logs, crash
+        reports and debug files are never included; worlds and screenshots
+        can be picked like any other file. ``options`` may carry a custom
+        ``name``, pack ``version`` and the list of relative ``files`` to
+        include (all files when omitted).
+        """
+        options = options if isinstance(options, dict) else {}
+        selected_raw = options.get("files")
+        selected = None
+        if isinstance(selected_raw, list):
+            selected = {str(item).replace("\\", "/")
+                        for item in selected_raw if item}
+        kind = str(fmt or "").strip().lower()
+        if not kind and path:
+            suffix = Path(str(path)).suffix.lower()
+            kind = "mrpack" if suffix == ".mrpack" else "curseforge"
+        kind = {"modrinth": "mrpack", "cf": "curseforge",
+                "multimc": "prism", "": "mrpack"}.get(kind, kind)
+        if kind not in ("mrpack", "curseforge", "prism"):
+            return {"ok": False, "error": f"Unknown export format: {fmt}"}
+        with self._lock:
+            instance = self.active_instance()
+            if instance is None:
+                return {"ok": False, "error": "Select a profile first."}
+            root = Path(instance["_root"])
+            name = str(instance.get("name") or root.name)
+            summary = self._summary(instance)
+        custom_name = str(options.get("name") or "").strip()
+        if custom_name:
+            name = custom_name[:64]
+        pack_version = (str(options.get("version") or "").strip()[:32]
+                        or "1.0.0")
         if not path:
-            default_name = f"{safe_filename(name)}.mrpack"
+            safe = safe_filename(name)
+            if kind == "mrpack":
+                default_name = f"{safe}.mrpack"
+                filters = (("Modrinth modpack", "*.mrpack"),
+                           ("Zip archive", "*.zip"),
+                           ("All files", "*.*"))
+                default_ext = "mrpack"
+            elif kind == "curseforge":
+                default_name = f"{safe}-CurseForge.zip"
+                filters = (("CurseForge modpack", "*.zip"),
+                           ("All files", "*.*"))
+                default_ext = "zip"
+            else:
+                default_name = f"{safe}-Prism.zip"
+                filters = (("Prism instance", "*.zip"),
+                           ("All files", "*.*"))
+                default_ext = "zip"
             initial = Path.home() / "Downloads"
             try:
                 picked = pick_save(
-                    "Export profile",
-                    (("Modrinth modpack", "*.mrpack"),
-                     ("Zip archive", "*.zip"),
-                     ("All files", "*.*")),
-                    "mrpack", default_name,
+                    "Export profile", filters, default_ext, default_name,
                     str(initial if initial.is_dir() else Path.home()))
             except OSError as exc:
                 return {"ok": False,
@@ -1001,8 +1260,12 @@ class ProfilesApi:
                 return {"ok": False, "cancelled": True}
             path = picked
         target = Path(str(path))
-        if target.suffix.lower() not in (".mrpack", ".zip"):
-            target = target.with_suffix(".mrpack")
+        suffix = target.suffix.lower()
+        if kind == "mrpack":
+            if suffix not in (".mrpack", ".zip"):
+                target = target.with_suffix(".mrpack")
+        elif suffix != ".zip":
+            target = target.with_suffix(".zip")
 
         game_dir = instance_game_dir(root)
         mods_dir = instance_mods_dir(root)
@@ -1022,6 +1285,18 @@ class ProfilesApi:
                         or item.name.lower().endswith(".jar.disabled"))]
             except OSError:
                 jars = []
+
+        if selected is not None:
+            jars = [jar for jar in jars
+                    if f"mods/{jar.name}" in selected]
+
+        base = str(summary.get("base") or "")
+        loader = str(summary.get("loader") or "any")
+        loader_version = str(summary.get("loader_version") or "")
+        if kind in ("curseforge", "prism"):
+            return self._export_other_format(
+                kind, target, name, root, game_dir, jars, summary, base,
+                loader, loader_version, pack_version, selected)
 
         entries = []
         bundled_mods = []
@@ -1075,7 +1350,7 @@ class ProfilesApi:
         index = {
             "formatVersion": 1,
             "game": "minecraft",
-            "versionId": "1.0.0",
+            "versionId": pack_version,
             "name": name[:64],
             "summary": (f"Minecraft {summary.get('base') or '?'} · "
                         f"{summary.get('loader_label') or 'vanilla'}"
@@ -1107,6 +1382,13 @@ class ProfilesApi:
                     archive.write(jar, f"overrides/mods/{jar.name}")
                     copied += 1
                 for extra in self._export_extra_files(game_dir):
+                    relative = extra.relative_to(game_dir).as_posix()
+                    if selected is not None and relative not in selected:
+                        continue
+                    archive.write(extra, f"overrides/{relative}")
+                    copied += 1
+                for extra in self._export_world_screenshot_files(
+                        game_dir, selected):
                     relative = extra.relative_to(game_dir).as_posix()
                     archive.write(extra, f"overrides/{relative}")
                     copied += 1

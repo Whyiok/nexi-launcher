@@ -2533,6 +2533,7 @@ fn extract_zip(
     screen: &str,
     cancel: Option<&AtomicBool>,
     strip_top: bool,
+    selected: Option<&HashSet<String>>,
 ) -> Result<usize, String> {
     let prefix = prefix.trim_matches('/');
     let prefix = if prefix.is_empty() {
@@ -2645,6 +2646,11 @@ fn extract_zip(
                 None => continue,
             }
         }
+        if let Some(selected) = selected {
+            if !selected.contains(&relative) {
+                continue;
+            }
+        }
         let target_text = crate::modpacks::zip_member_target(&base_text, &relative);
         if target_text.is_empty() {
             screen_log(
@@ -2709,6 +2715,7 @@ fn download_modpack_files(
     state: &Arc<AppState>,
     screen: &str,
     cancel: Option<&AtomicBool>,
+    selected: Option<&HashSet<String>>,
 ) -> Result<usize, String> {
     let mut jobs: Vec<Job> = Vec::new();
     let game_text = game_dir.to_string_lossy().to_string();
@@ -2727,6 +2734,12 @@ fn download_modpack_files(
                 _ => continue,
             };
             let path_value = val_str(item.get("path"));
+            if let Some(selected) = selected {
+                let key = path_value.replace('\\', "/");
+                if !selected.contains(&key) {
+                    continue;
+                }
+            }
             let target_text = crate::modpacks::zip_member_target(&game_text, &path_value);
             if target_text.is_empty() {
                 screen_log(
@@ -2764,6 +2777,7 @@ fn download_curseforge_manifest_files(
     state: &Arc<AppState>,
     screen: &str,
     cancel: Option<&AtomicBool>,
+    selected: Option<&HashSet<String>>,
 ) -> Result<usize, String> {
     let mut entries: Vec<(String, String)> = Vec::new();
     let mut seen: HashSet<(String, String)> = HashSet::new();
@@ -2783,6 +2797,11 @@ fn download_curseforge_manifest_files(
             let key = (project.clone(), file_id.clone());
             if seen.contains(&key) {
                 continue;
+            }
+            if let Some(selected) = selected {
+                if !selected.contains(&format!("cf:{project}:{file_id}")) {
+                    continue;
+                }
             }
             seen.insert(key.clone());
             entries.push(key);
@@ -2864,6 +2883,7 @@ pub fn import_modpack(
     loader_version: Option<&str>,
     icon_url: Option<&str>,
     modpack: Option<Value>,
+    options: Option<Value>,
 ) -> Result<Value, String> {
     let source_path = PathBuf::from(path.trim().trim_matches('"'));
     if !source_path.is_file() {
@@ -3107,6 +3127,31 @@ pub fn import_modpack(
             "Modpack".to_string()
         }
     };
+    let options = options.filter(Value::is_object);
+    let selected: Option<HashSet<String>> = options
+        .as_ref()
+        .and_then(|value| value.get("files"))
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|item| item.as_str())
+                .map(|item| item.replace('\\', "/"))
+                .filter(|item| !item.is_empty())
+                .collect()
+        });
+    let mut name = name;
+    if let Some(custom) = options
+        .as_ref()
+        .and_then(|value| value.get("name"))
+        .map(|value| val_str(Some(value)).trim().to_string())
+    {
+        if !custom.is_empty() {
+            let trimmed: String = custom.chars().take(48).collect();
+            if !trimmed.is_empty() {
+                name = trimmed;
+            }
+        }
+    }
     let icon_url = icon_url.unwrap_or("").to_string();
 
     let cancel = cancel_begin(state, "import");
@@ -3220,6 +3265,7 @@ pub fn import_modpack(
                 state,
                 screen,
                 Some(cancel.as_ref()),
+                selected.as_ref(),
             )?;
         } else if manifest.is_some() && manifest_files.is_some() {
             status(state, screen, "Downloading CurseForge files…", false);
@@ -3229,6 +3275,7 @@ pub fn import_modpack(
                 state,
                 screen,
                 Some(cancel.as_ref()),
+                selected.as_ref(),
             )?;
         }
 
@@ -3243,6 +3290,7 @@ pub fn import_modpack(
                     screen,
                     Some(cancel.as_ref()),
                     false,
+                    selected.as_ref(),
                 )?;
             }
         } else if manifest.is_some() {
@@ -3255,6 +3303,7 @@ pub fn import_modpack(
                     screen,
                     Some(cancel.as_ref()),
                     false,
+                    selected.as_ref(),
                 )?;
             }
         } else if prism_pack.is_some() {
@@ -3269,6 +3318,7 @@ pub fn import_modpack(
                     screen,
                     Some(cancel.as_ref()),
                     false,
+                    selected.as_ref(),
                 )?;
             } else {
                 extracted += extract_zip(
@@ -3279,6 +3329,7 @@ pub fn import_modpack(
                     screen,
                     Some(cancel.as_ref()),
                     true,
+                    selected.as_ref(),
                 )?;
             }
         } else {
@@ -3290,6 +3341,7 @@ pub fn import_modpack(
                 screen,
                 Some(cancel.as_ref()),
                 true,
+                selected.as_ref(),
             )?;
         }
         screen_log(
@@ -3470,6 +3522,7 @@ fn modpack_install(state: &Arc<AppState>, project_id: &str, _slug: &str, source:
                 None,
                 Some(&icon_url),
                 Some(Value::Object(meta)),
+                None,
             )
         })();
         let _ = fs::remove_dir_all(&tmp);
@@ -3644,6 +3697,413 @@ pub fn modpack_install_api(state: &Arc<AppState>, args: &[Value]) -> Result<Valu
     ))
 }
 
+fn push_pack_file(
+    files: &mut Vec<Value>,
+    seen: &mut HashSet<String>,
+    relative: &str,
+    size: u64,
+    source: &str,
+    display: Option<&str>,
+) {
+    let normalized = relative.replace('\\', "/");
+    let normalized = normalized.trim_start_matches('/').to_string();
+    if normalized.is_empty() || normalized.ends_with('/') || seen.contains(&normalized) {
+        return;
+    }
+    seen.insert(normalized.clone());
+    let name = display
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| {
+            normalized
+                .rsplit('/')
+                .next()
+                .unwrap_or(&normalized)
+                .to_string()
+        });
+    let group = if normalized.starts_with("cf:") {
+        "mods"
+    } else {
+        normalized.split_once('/').map(|(top, _)| top).unwrap_or("")
+    };
+    files.push(json!({
+        "path": normalized,
+        "name": name,
+        "group": group,
+        "size": size,
+        "source": source,
+    }));
+}
+
+fn scan_zip_plan(
+    archive_path: &Path,
+    prefix: &str,
+    strip_top: bool,
+) -> Result<Vec<(String, u64)>, String> {
+    let prefix = prefix.trim_matches('/');
+    let prefix = if prefix.is_empty() {
+        String::new()
+    } else {
+        format!("{prefix}/")
+    };
+    let file = fs::File::open(archive_path).map_err(|error| error.to_string())?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|error| error.to_string())?;
+    let total_members = archive.len();
+    if total_members > MAX_ARCHIVE_ENTRIES {
+        return Err(format!(
+            "Modpack archive has too many entries ({total_members}); maximum allowed: {MAX_ARCHIVE_ENTRIES}."
+        ));
+    }
+    let mut items: Vec<(String, u64)> = Vec::new();
+    for index in 0..total_members {
+        let info = archive
+            .by_index(index)
+            .map_err(|error| error.to_string())?;
+        if info.is_dir() {
+            continue;
+        }
+        if let Some(mode) = info.unix_mode() {
+            if mode & 0o170000 == 0o120000 {
+                continue;
+            }
+        }
+        let raw_name = info.name().replace('\\', "/");
+        let relative = if prefix.is_empty() {
+            raw_name.clone()
+        } else if let Some(rest) = raw_name.strip_prefix(&prefix) {
+            rest.to_string()
+        } else {
+            continue;
+        };
+        if info.size() > MAX_EXTRACT_FILE_SIZE {
+            continue;
+        }
+        items.push((relative, info.size()));
+    }
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut strip = String::new();
+    if strip_top && prefix.is_empty() {
+        let tops: HashSet<&str> = items
+            .iter()
+            .filter_map(|(relative, _)| relative.split('/').next())
+            .collect();
+        if tops.len() == 1 {
+            let top = *tops.iter().next().unwrap();
+            let inside = items
+                .iter()
+                .filter(|(relative, _)| relative.contains('/'))
+                .count();
+            let seconds: HashSet<&str> = items
+                .iter()
+                .filter_map(|(relative, _)| relative.split_once('/').map(|(_, rest)| rest))
+                .filter_map(|rest| rest.split('/').next())
+                .collect();
+            let top_lower = top.to_lowercase();
+            if inside == items.len()
+                && !MODPACK_GAME_DIRS.contains(&top_lower.as_str())
+                && seconds
+                    .iter()
+                    .any(|second| MODPACK_GAME_DIRS.contains(second))
+            {
+                strip = format!("{top}/");
+            }
+        }
+    }
+    if strip.is_empty() {
+        return Ok(items);
+    }
+    Ok(items
+        .into_iter()
+        .filter_map(|(relative, size)| {
+            relative
+                .strip_prefix(&strip)
+                .map(|rest| (rest.to_string(), size))
+        })
+        .collect())
+}
+
+pub fn scan_modpack(state: &Arc<AppState>, path: &str) -> Result<Value, String> {
+    let _ = state;
+    let source_path = PathBuf::from(path.trim().trim_matches('"'));
+    if !source_path.is_file() {
+        return Ok(json!({"ok": false, "error": "The selected archive was not found."}));
+    }
+    let suffix = util::suffix_lower(&source_path);
+    if suffix != ".mrpack" && suffix != ".zip" {
+        return Ok(json!({"ok": false, "error": "Pick a .mrpack or .zip file."}));
+    }
+    let file = match fs::File::open(&source_path) {
+        Ok(file) => file,
+        Err(error) => {
+            return Ok(json!({
+                "ok": false,
+                "error": format!("Could not open the archive: {error}"),
+            }));
+        }
+    };
+    let mut archive = match zip::ZipArchive::new(file) {
+        Ok(archive) => archive,
+        Err(error) => {
+            return Ok(json!({
+                "ok": false,
+                "error": format!("Could not open the archive: {error}"),
+            }));
+        }
+    };
+    let names: HashSet<String> = archive
+        .file_names()
+        .map(|name| name.replace('\\', "/"))
+        .collect();
+    let read_archive_json = |archive: &mut zip::ZipArchive<fs::File>,
+                             name: &str|
+     -> Result<Value, String> {
+        let mut member = archive.by_name(name).map_err(|error| error.to_string())?;
+        let mut text = String::new();
+        member
+            .read_to_string(&mut text)
+            .map_err(|error| error.to_string())?;
+        serde_json::from_str::<Value>(&text).map_err(|error| error.to_string())
+    };
+
+    let mut prism_pack: Option<Value> = None;
+    let mut prism_prefix = String::new();
+    let mut index: Option<Value> = None;
+    let mut manifest: Option<Value> = None;
+
+    let mut prism_candidates: Vec<&String> = names
+        .iter()
+        .filter(|name| name.as_str() == "mmc-pack.json" || name.ends_with("/mmc-pack.json"))
+        .collect();
+    prism_candidates.sort_by_key(|name| (name.matches('/').count(), (*name).clone()));
+    let prism_index = prism_candidates
+        .first()
+        .map(|name| (*name).clone())
+        .unwrap_or_default();
+    if !prism_index.is_empty() {
+        prism_prefix = prism_index[..prism_index.len() - "mmc-pack.json".len()].to_string();
+        match read_archive_json(&mut archive, &prism_index) {
+            Ok(value) => prism_pack = Some(value),
+            Err(error) => {
+                return Ok(json!({
+                    "ok": false,
+                    "error": format!("The Prism pack is damaged: {error}"),
+                }));
+            }
+        }
+    } else if names.contains("modrinth.index.json") {
+        match read_archive_json(&mut archive, "modrinth.index.json") {
+            Ok(value) => index = Some(value),
+            Err(error) => {
+                return Ok(json!({
+                    "ok": false,
+                    "error": format!("The Modrinth pack is damaged: {error}"),
+                }));
+            }
+        }
+    } else if names.contains("manifest.json") {
+        if let Ok(value) = read_archive_json(&mut archive, "manifest.json") {
+            manifest = Some(value);
+        }
+    }
+    let prism_pack = prism_pack.filter(Value::is_object);
+    let index = index.filter(Value::is_object);
+    let manifest = manifest.filter(Value::is_object);
+
+    let stem = source_path
+        .file_stem()
+        .map(|value| value.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let mut pack_format = "zip".to_string();
+    let mut name = stem.clone();
+    let mut base = String::new();
+    let mut pack_loader = String::new();
+    let mut pack_loader_version = String::new();
+    let mut files: Vec<Value> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    if let Some(prism) = &prism_pack {
+        pack_format = "prism".to_string();
+        if let Some(components) = prism.get("components").and_then(Value::as_array) {
+            for component in components {
+                if !component.is_object() {
+                    continue;
+                }
+                let uid = val_str(component.get("uid")).to_lowercase();
+                let mut component_version = val_str(component.get("version")).trim().to_string();
+                if component_version.is_empty() {
+                    component_version = val_str(component.get("cachedVersion")).trim().to_string();
+                }
+                if component_version.is_empty() {
+                    component_version = val_str(component.get("instanceVersion")).trim().to_string();
+                }
+                match uid.as_str() {
+                    "net.minecraft" => base = component_version,
+                    "net.fabricmc.fabric-loader" => {
+                        pack_loader = "fabric".into();
+                        pack_loader_version = component_version;
+                    }
+                    "net.minecraftforge" => {
+                        pack_loader = "forge".into();
+                        pack_loader_version = component_version;
+                    }
+                    "net.neoforged.neoforge" => {
+                        pack_loader = "neoforge".into();
+                        pack_loader_version = component_version;
+                    }
+                    "org.quiltmc.quilt-loader" => {
+                        pack_loader = "quilt".into();
+                        pack_loader_version = component_version;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let config_name = format!("{prism_prefix}instance.cfg");
+        if names.contains(&config_name) {
+            if let Ok(mut member) = archive.by_name(&config_name) {
+                let mut text = String::new();
+                if member.read_to_string(&mut text).is_ok() {
+                    for line in text.lines() {
+                        if let Some(rest) = line.strip_prefix("name=") {
+                            let value = rest.trim();
+                            if !value.is_empty() {
+                                name = value.to_string();
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let prism_game_dir = format!("{prism_prefix}.minecraft");
+        let marker = format!("{prism_game_dir}/");
+        let (prefix, strip) = if names.iter().any(|item| item.starts_with(&marker)) {
+            (prism_game_dir, false)
+        } else {
+            (prism_prefix.clone(), true)
+        };
+        for (relative, size) in scan_zip_plan(&source_path, &prefix, strip)? {
+            push_pack_file(&mut files, &mut seen, &relative, size, "bundle", None);
+        }
+    } else if let Some(index_value) = &index {
+        pack_format = "modrinth".to_string();
+        let dependencies = index_value.get("dependencies").cloned().unwrap_or(json!({}));
+        base = val_str(dependencies.get("minecraft")).trim().to_string();
+        let parsed = crate::modpacks::modpack_loader(&dependencies.to_string());
+        pack_loader = parsed.0;
+        pack_loader_version = parsed.1;
+        let candidate = val_str(index_value.get("name"));
+        if !candidate.is_empty() {
+            name = candidate;
+        }
+        if let Some(Value::Array(items)) = index_value.get("files") {
+            for item in items.iter().take(5000) {
+                if !item.is_object() {
+                    continue;
+                }
+                if let Some(env) = item.get("env") {
+                    if val_str(env.get("client")).to_lowercase() == "unsupported" {
+                        continue;
+                    }
+                }
+                let downloads = item
+                    .get("downloads")
+                    .and_then(Value::as_array)
+                    .map(|list| list.len())
+                    .unwrap_or(0);
+                if downloads == 0 {
+                    continue;
+                }
+                let path_value = val_str(item.get("path"));
+                let size = item.get("fileSize").and_then(Value::as_u64).unwrap_or(0);
+                push_pack_file(&mut files, &mut seen, &path_value, size, "download", None);
+            }
+        }
+        for prefix in ["overrides", "client-overrides"] {
+            for (relative, size) in scan_zip_plan(&source_path, prefix, false)? {
+                push_pack_file(&mut files, &mut seen, &relative, size, "bundle", None);
+            }
+        }
+    } else if let Some(manifest_value) = &manifest {
+        pack_format = "curseforge".to_string();
+        let minecraft = manifest_value.get("minecraft").cloned().unwrap_or(json!({}));
+        base = val_str(minecraft.get("version")).trim().to_string();
+        let parsed = crate::modpacks::curseforge_loader(&manifest_value.to_string());
+        pack_loader = parsed.0;
+        pack_loader_version = parsed.1;
+        let candidate = val_str(manifest_value.get("name"));
+        if !candidate.is_empty() {
+            name = candidate;
+        }
+        if let Some(Value::Array(items)) = manifest_value.get("files") {
+            for item in items.iter().take(5000) {
+                if !item.is_object() {
+                    continue;
+                }
+                if item.get("required").map(|value| *value == Value::Bool(false)).unwrap_or(false) {
+                    continue;
+                }
+                let project = val_str(item.get("projectID")).trim().to_string();
+                let file_id = val_str(item.get("fileID")).trim().to_string();
+                if project.is_empty() || file_id.is_empty() {
+                    continue;
+                }
+                let key = format!("cf:{project}:{file_id}");
+                let display = format!("CurseForge {project}/{file_id}");
+                push_pack_file(
+                    &mut files,
+                    &mut seen,
+                    &key,
+                    0,
+                    "download",
+                    Some(&display),
+                );
+            }
+        }
+        let overrides = val_str(manifest_value.get("overrides"));
+        let overrides = if overrides.is_empty() {
+            "overrides".to_string()
+        } else {
+            overrides
+        };
+        for prefix in [overrides.as_str(), "client-overrides"] {
+            for (relative, size) in scan_zip_plan(&source_path, prefix, false)? {
+                push_pack_file(&mut files, &mut seen, &relative, size, "bundle", None);
+            }
+        }
+    } else {
+        for (relative, size) in scan_zip_plan(&source_path, "", true)? {
+            push_pack_file(&mut files, &mut seen, &relative, size, "bundle", None);
+        }
+    }
+
+    let trimmed: String = name.trim().chars().take(48).collect();
+    let final_name = if !trimmed.is_empty() {
+        trimmed
+    } else {
+        let fallback: String = stem.chars().take(48).collect();
+        if fallback.is_empty() {
+            "Modpack".to_string()
+        } else {
+            fallback
+        }
+    };
+    Ok(json!({
+        "ok": true,
+        "format": pack_format,
+        "name": final_name,
+        "minecraft": base,
+        "loader": pack_loader,
+        "loader_version": pack_loader_version,
+        "files": files,
+    }))
+}
+
+pub fn scan_modpack_api(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    scan_modpack(state, &arg_str(args, 0))
+}
+
 pub fn import_modpack_api(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
     let path = arg_str(args, 0);
     let version_id = arg(args, 1).filter(|v| !v.is_null()).map(|v| util::str_of(Some(v)));
@@ -3651,6 +4111,7 @@ pub fn import_modpack_api(state: &Arc<AppState>, args: &[Value]) -> Result<Value
     let loader_version = arg(args, 3).filter(|v| !v.is_null()).map(|v| util::str_of(Some(v)));
     let icon_url = arg(args, 4).filter(|v| !v.is_null()).map(|v| util::str_of(Some(v)));
     let modpack = arg(args, 5).filter(|v| v.is_object()).cloned();
+    let options = arg(args, 6).filter(|v| v.is_object()).cloned();
     import_modpack(
         state,
         &path,
@@ -3659,6 +4120,7 @@ pub fn import_modpack_api(state: &Arc<AppState>, args: &[Value]) -> Result<Value
         loader_version.as_deref(),
         icon_url.as_deref(),
         modpack,
+        options,
     )
 }
 
@@ -3680,6 +4142,7 @@ pub fn dispatch(
         "pack_update" => Some(pack_update_api(state, args)),
         "modpack_install" => Some(modpack_install_api(state, args)),
         "import_modpack" => Some(import_modpack_api(state, args)),
+        "scan_modpack" => Some(scan_modpack_api(state, args)),
         _ => None,
     }
 }

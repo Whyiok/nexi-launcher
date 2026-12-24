@@ -346,7 +346,12 @@ fn handle_host_request(running: &Arc<Running>, state: &Arc<AppState>, message: &
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let outcome = crate::api::plugins::host_request(state, &method, &args);
+    let plugin = message
+        .get("plugin")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let outcome = crate::api::plugins::host_request(state, &method, &args, plugin.as_deref());
     let reply = match outcome {
         Ok(result) => json!({"type": "response", "id": id, "ok": true, "result": result}),
         Err(error) => json!({"type": "response", "id": id, "ok": false, "error": error}),
