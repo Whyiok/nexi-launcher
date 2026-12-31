@@ -192,7 +192,7 @@ pub fn permission_for_method(method: &str) -> &'static str {
         "plugins_set_enabled" | "plugins_reload" | "plugins_reload_one"
         | "plugins_delete" | "plugins_import_zip" => "plugins.manage",
         "play" => "game.launch",
-        "game_stop" | "game_restart" | "cancel" => "game.control",
+        "game_stop" | "game_kill" | "game_restart" | "cancel" => "game.control",
         "crash_fix" | "crash_plan" | "crash_apply" | "verify_files" => "game.repair",
         "content_search" | "content_status" | "content_details" | "content_open_url" => {
             "content.search"
@@ -259,9 +259,9 @@ pub fn permission_for_method(method: &str) -> &'static str {
         "window_minimize" | "window_toggle_maximize" | "window_activate"
         | "window_close" | "window_resize" => "window.manage",
         "set_default_ram" | "set_theme" | "set_custom_color" | "set_design"
-        | "set_color_mode" | "set_snow" | "set_side_expanded" | "set_side_width"
+        | "set_color_mode" | "set_snow" | "set_mojang_skins" | "set_side_expanded" | "set_side_width"
         | "set_builds_position" | "set_nav_position" | "set_language" | "set_pet"
-        | "set_pet_spot" | "complete_onboarding" | "accept_legal" | "set_java"
+        | "set_pet_spot" | "set_home_pick" | "complete_onboarding" | "accept_legal" | "set_java"
         | "pick_java" | "open_shared" | "save_ui_cache" | "load_ui_cache"
         | "log_js" | "on_close" | "busy" => "settings.manage",
         "setup_defaults" | "apply_setup" => "setup.manage",

@@ -12,21 +12,22 @@ const THEME_NAMES = {
   yellow: "Yellow",
   custom: "Custom"
 };
+// One black-and-white mark for every accent theme.
 const THEME_BRAND_ICONS = {
-  mint: "star_icon.svg",
-  orange: "star_icon_orange.svg",
-  indigo: "star_icon_blue.svg",
-  white: "star_icon_white.svg",
-  red: "star_icon_red.svg",
-  yellow: "star_icon_yellow.svg",
-  custom: "star_icon_custom.svg",
+  mint: "nexi-logo.svg",
+  orange: "nexi-logo.svg",
+  indigo: "nexi-logo.svg",
+  white: "nexi-logo.svg",
+  red: "nexi-logo.svg",
+  yellow: "nexi-logo.svg",
+  custom: "nexi-logo.svg",
 };
 const MODES = ["dark", "light"];
 const NAV_POSITIONS = ["top", "left"];
 const NAV_TAB_SCREENS = ["home", "profiles", "prism", "skins", "axi", "settings"];
 const BUILDS_POSITIONS = ["side", "profiles"];
-const DESIGNS = ["classic", "material"];
-const DESIGN_NAMES = { classic: "Classic look", material: "M3 Expressive" };
+const DESIGNS = ["classic", "material", "ore"];
+const DESIGN_NAMES = { classic: "Classic look", material: "M3 Expressive", ore: "Ore UI" };
 const LANGUAGES = ["en", "ru"];
 const PET_OPTIONS = ["axi"];
 let activeTheme = "";
@@ -95,7 +96,7 @@ function goBack() { goScreenHistory(-1); }
 function goForward() { goScreenHistory(1); }
 
 function applyTheme(theme) {
-  const next = THEMES.includes(theme) ? theme : "mint";
+  const next = THEMES.includes(theme) ? theme : "white";
   if (next === activeTheme) return;
   activeTheme = next;
   document.documentElement.dataset.theme = next;
@@ -114,16 +115,15 @@ function applyTheme(theme) {
     applyCustomColorToTheme(S.custom_color);
   }
   
-  // The wordmark icon is a separate SVG per accent so it keeps its sparkle
-  // colour in every theme.
+  // One black-and-white mark for every accent theme.
   const brandIcon = document.querySelector(".brand-icon");
-  if (brandIcon) brandIcon.src = THEME_BRAND_ICONS[next] || THEME_BRAND_ICONS.mint;
+  if (brandIcon) brandIcon.src = THEME_BRAND_ICONS[next] || THEME_BRAND_ICONS.white;
   const friendsLogo = document.querySelector("#friends-signin-logo");
   if (friendsLogo) {
-    friendsLogo.src = THEME_BRAND_ICONS[next] || THEME_BRAND_ICONS.mint;
+    friendsLogo.src = THEME_BRAND_ICONS[next] || THEME_BRAND_ICONS.white;
   }
   for (const logo of document.querySelectorAll(".nexi-id-logo")) {
-    logo.src = THEME_BRAND_ICONS[next] || THEME_BRAND_ICONS.mint;
+    logo.src = THEME_BRAND_ICONS[next] || THEME_BRAND_ICONS.white;
   }
   if (typeof refreshMaterialTokens === "function") refreshMaterialTokens();
   if (typeof refreshHomePanorama === "function") refreshHomePanorama();
@@ -187,9 +187,16 @@ function applyWinter(enabled) {
   document.body.classList.toggle("snowfall", on);
 }
 
+/* Appearance can hide the Nexi logo and NEXI wordmark in the top bar. */
+function applyBrandHidden(hidden) {
+  document.body.classList.toggle("brand-hidden", hidden === true);
+}
+
 /* Classic is Nexi's own look. "material" swaps the whole interface to
    Google's M3 Expressive language through the [data-design="material"] layer
-   in style.css; the same accent and colour mode still drive it. */
+   in style.css; "ore" is supplied by the Ore UI plugin, which styles the
+   [data-design="ore"] layer through the plugin API. The same accent and
+   colour mode still drive all three. */
 function applyDesign(design) {
   const next = DESIGNS.includes(design) ? design : "classic";
   if (next === activeDesign) return;
@@ -572,10 +579,12 @@ function applyState(next) {
   saveBrowserState();
   S = next;
   selectionConfirmed = S.selected;
+  if (typeof applyHomePick === "function") applyHomePick(S.home_pick);
   applyTheme(S.theme);
   applyMode(S.color_mode);
   applyDesign(S.design);
   applyWinter(S.snow !== false);
+  applyBrandHidden(S.hide_brand === true);
   applyNavPosition(S.nav_position);
   // While the rail edge is being dragged, a state poll must not fight the
   // pointer for the width.

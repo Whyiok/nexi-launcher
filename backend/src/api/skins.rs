@@ -978,6 +978,14 @@ fn skin_capes(state: &Arc<AppState>, account_id: &str) -> Value {
     {
         return json!({"ok": true, "items": [], "online": false, "active": ""});
     }
+    if !state.core.lock().unwrap().mojang_skins {
+        return json!({
+            "ok": false,
+            "items": [],
+            "online": true,
+            "error": "Fetching skins from Mojang is disabled in Settings.",
+        });
+    }
     let refresh = ms_refresh(state, &account);
     if refresh.token.is_empty() {
         return json!({
@@ -1060,6 +1068,12 @@ fn skin_cape_texture(state: &Arc<AppState>, url: &str, account_id: &str) -> Valu
             "error": "Sign in with a Microsoft account to see the capes.",
         });
     }
+    if !state.core.lock().unwrap().mojang_skins {
+        return json!({
+            "ok": false,
+            "error": "Fetching skins from Mojang is disabled in Settings.",
+        });
+    }
     let texture = cape_texture(url);
     if texture.is_empty() {
         return json!({"ok": false, "error": "Could not load that cape texture."});
@@ -1075,6 +1089,12 @@ fn skin_cape_set(state: &Arc<AppState>, cape_id: &str, account_id: &str) -> Valu
         return json!({
             "ok": false,
             "error": "Sign in with a Microsoft account to change the cape.",
+        });
+    }
+    if !state.core.lock().unwrap().mojang_skins {
+        return json!({
+            "ok": false,
+            "error": "Fetching skins from Mojang is disabled in Settings.",
         });
     }
     let cape_id = cape_id.trim();

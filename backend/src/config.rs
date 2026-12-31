@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 pub const APP_NAME: &str = "NEXI Launcher";
 pub const LEGACY_DATA_DIR_NAME: &str = "NexiLauncher";
 pub const DATA_DIR_NAME: &str = "nexi-launcher";
-pub const VERSION: &str = "1.3.0-beta";
+pub const VERSION: &str = "1.4.0-beta";
 pub const OS_NAME: &str = "windows";
 pub const ARCH: &str = "x64";
 

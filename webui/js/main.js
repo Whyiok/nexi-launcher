@@ -383,19 +383,31 @@ function bind() {
       selectHomeBuild(row.dataset.slug);
     });
   }
-  const serversBox = $("#home-servers");
-  if (serversBox) {
-    serversBox.addEventListener("click", (event) => {
-      const row = event.target.closest("[data-server]");
-      if (row) homePlayServer(row.dataset.slug, row.dataset.server);
-    });
+  const homeCardClick = (event) => {
+    // The launch button starts the card directly; the row itself only
+    // selects it, so a stray click cannot begin a launch.
+    const launch = event.target.closest("[data-launch-kind]");
+    if (launch) {
+      if (launch.dataset.launchKind === "server") {
+        homePlayServer(launch.dataset.slug, launch.dataset.server);
+      } else {
+        homePlayWorld(launch.dataset.slug, launch.dataset.world);
+      }
+      return;
+    }
+    const serverRow = event.target.closest(".home-pick[data-server]");
+    if (serverRow) {
+      selectHomeServer(serverRow.dataset.slug, serverRow.dataset.server,
+                       serverRow.dataset.name);
+      return;
+    }
+    const worldRow = event.target.closest(".home-pick[data-world]");
+    if (worldRow) selectHomeWorld(worldRow.dataset.slug, worldRow.dataset.world);
+  };
+  for (const id of ["home-favorites", "home-servers", "home-worlds"]) {
+    const box = $("#" + id);
+    if (box) box.addEventListener("click", homeCardClick);
   }
-  $("#home-worlds").addEventListener("click", (event) => {
-    // The map button opens the viewer; the world row starts the game.
-    if (event.target.closest(".home-world-map")) return;
-    const row = event.target.closest("[data-world]");
-    if (row) homePlayWorld(row.dataset.slug, row.dataset.world);
-  });
   $("#btn-empty-create").addEventListener("click", () => {
     resetCreateMode();
     setScreen("create");
@@ -456,6 +468,10 @@ function bind() {
     const option = event.target.closest("[data-winter-option]");
     if (option) changeWinter(option.dataset.winterOption === "on");
   });
+  $("#brand-seg").addEventListener("click", (event) => {
+    const option = event.target.closest("[data-brand-option]");
+    if (option) changeHideBrand(option.dataset.brandOption === "hide");
+  });
   $("#nav-seg").addEventListener("click", (event) => {
     const option = event.target.closest("[data-nav-option]");
     if (option) changeNavPosition(option.dataset.navOption);
@@ -489,6 +505,7 @@ function bind() {
   $("#btn-play").addEventListener("click", play);
   $("#btn-stop").addEventListener("click", stopGame);
   $("#btn-restart").addEventListener("click", restartGame);
+  $("#btn-kill").addEventListener("click", killGame);
   $("#profile-menu").addEventListener("click", async (event) => {
     const item = event.target.closest("[data-profile-action]");
     if (!item || item.disabled) return;
@@ -808,6 +825,13 @@ function bind() {
     }
   });
   $("#btn-mod-install").addEventListener("click", installMod);
+  const pickVersion = $("#btn-mod-select-version");
+  if (pickVersion) {
+    pickVersion.addEventListener("click", () => {
+      const hit = mods.selected >= 0 ? mods.hits[mods.selected] : null;
+      if (hit) openInstallVersionPicker(hit);
+    });
+  }
   $("#btn-mod-uninstall").addEventListener("click", uninstallMod);
   $("#btn-mod-open-page").addEventListener("click", openModPage);
   $("#btn-mod-page-close").addEventListener("click", () => closeModPage());
@@ -890,6 +914,10 @@ function bind() {
   $("#game-log-console").addEventListener("scroll", () => {
     const el = $("#game-log-console");
     gameLogs.stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
+  });
+  $("#log-console").addEventListener("scroll", () => {
+    const el = $("#log-console");
+    logs.stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
   });
 
   const skinAccount = $("#skin-account-toggle");

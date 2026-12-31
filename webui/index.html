@@ -12,7 +12,7 @@
 <body class="nav-left">
 <div class="boot-splash" id="boot-splash">
   <div class="boot-splash-inner">
-    <img class="boot-splash-logo" src="star_icon.svg" alt="">
+    <canvas class="boot-splash-logo" id="boot-splash-logo" width="152" height="152" role="img" aria-label="Nexi"></canvas>
     <div class="boot-splash-brand">
       <span class="boot-splash-name">NEXI</span>
       <span class="boot-splash-sub">launcher</span>
@@ -112,7 +112,11 @@
   <symbol id="i-trash" viewBox="0 0 24 24">
     <path d="M5 7h14M10 7V5.2h4V7M7 7l.9 12.1c0 .5.4.9.9.9h6.4c.5 0 .9-.4.9-.9L17 7"/>
   </symbol>
+  <symbol id="i-star" viewBox="0 0 24 24">
+    <path d="m12 4.5 2.3 4.67 5.15.75-3.73 3.63.88 5.13L12 16.26l-4.6 2.42.88-5.13-3.73-3.63 5.15-.75L12 4.5Z"/>
+  </symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></symbol>
+  <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6.5 9.2 5.5 5.6 5.5-5.6"/></symbol>
   <symbol id="i-min" viewBox="0 0 24 24"><path d="M6.4 12h11.2"/></symbol>
   <symbol id="i-max" viewBox="0 0 24 24">
     <rect x="6.2" y="6.2" width="11.6" height="11.6" rx="1.3"/>
@@ -165,6 +169,26 @@
   <symbol id="i-external" viewBox="0 0 24 24">
     <path d="M13.4 5H5.8c-.9 0-1.6.7-1.6 1.6v11.6c0 .9.7 1.6 1.6 1.6h11.6c.9 0 1.6-.7 1.6-1.6v-7.6"/>
     <path d="M14.4 4.4h5.2v5.2M19.4 4.6l-7.2 7.2"/>
+  </symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="8.2"/>
+    <path d="M3.8 12h16.4M12 3.8c2.2 2.3 3.4 5 3.4 8.2s-1.2 5.9-3.4 8.2c-2.2-2.3-3.4-5-3.4-8.2s1.2-5.9 3.4-8.2Z"/>
+  </symbol>
+  <symbol id="i-code" viewBox="0 0 24 24">
+    <path d="m8.6 7.4-5 4.6 5 4.6M15.4 7.4l5 4.6-5 4.6M13.6 4.8l-3.2 14.4"/>
+  </symbol>
+  <symbol id="i-bug" viewBox="0 0 24 24">
+    <rect x="7.4" y="8" width="9.2" height="11.4" rx="4.6"/>
+    <path d="M9 8a3 3 0 0 1 6 0M3.6 13h3.8M16.6 13h3.8M4.8 7.8l2.6 1.8M19.2 7.8l-2.6 1.8M4.8 19.4l2.6-1.8M19.2 19.4l-2.6-1.8"/>
+  </symbol>
+  <symbol id="i-book" viewBox="0 0 24 24">
+    <path d="M4.2 5.4c2.6-.8 5.2-.5 7.8 1 2.6-1.5 5.2-1.8 7.8-1v12.6c-2.6-.8-5.2-.5-7.8 1-2.6-1.5-5.2-1.8-7.8-1V5.4Z"/>
+    <path d="M12 6.4v12.6"/>
+  </symbol>
+  <symbol id="i-discord" viewBox="0 0 24 24">
+    <path d="M8.2 6.4c2.4-.8 5.2-.8 7.6 0 2 2.5 3.2 5.8 3 9.6-1.3 1-2.8 1.8-4.4 2.2l-1-1.8c.7-.2 1.4-.5 2-.9-2.4 1-5.2 1-7.6 0 .6.4 1.3.7 2 .9l-1 1.8c-1.6-.4-3.1-1.2-4.4-2.2-.2-3.8 1-7.1 3.8-9.6Z"/>
+    <circle cx="9.4" cy="12.6" r="1.1"/>
+    <circle cx="14.6" cy="12.6" r="1.1"/>
   </symbol>
   <symbol id="i-share" viewBox="0 0 24 24">
     <path d="M12 15.2V4.6M7.8 8.8 12 4.6l4.2 4.2"/>
@@ -235,6 +259,13 @@
       <path d="m3.8299 4.8948c-0.14551 0.25205-0.14553 2.6584 0 2.9104 0.14553 0.25204 2.2292 1.4552 2.5203 1.4552v-2.9104z" fill="#d6d2d2"/>
     </g>
   </symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24">
+    <path d="M2.8 12S6.2 6.8 12 6.8 21.2 12 21.2 12 17.8 17.2 12 17.2 2.8 12 2.8 12Z"/>
+    <circle cx="12" cy="12" r="2.7"/>
+  </symbol>
+  <symbol id="i-download" viewBox="0 0 24 24">
+    <path d="M12 4.4v10.2m0 0-4-4m4 4 4-4M5 19.6h14"/>
+  </symbol>
 </svg>
 
 <!-- Snowfall covers the whole window: title bar, rail, screens and the
@@ -247,7 +278,7 @@
     <div class="titlebar-drag pywebview-drag-region"></div>
     <div class="topbar-left">
       <div class="brand-lockup">
-        <img class="brand-icon" src="star_icon.svg" alt=""
+        <img class="brand-icon" src="nexi-logo.svg" alt=""
              aria-hidden="true">
         <div class="brand">
           <span class="brand-main">NEXI</span>
@@ -279,7 +310,7 @@
         <input id="search-quick" type="text" placeholder="Search"
                autocomplete="off" spellcheck="false"
                aria-label="Search (Ctrl+K)">
-        <kbd>Enter</kbd>
+        <kbd>Ctrl K</kbd>
       </div>
     </div>
     <div class="topbar-right">
@@ -394,6 +425,7 @@
         <button class="home-play" id="home-play" type="button">
           <span class="home-play-glyph">
             <svg class="icon"><use href="#i-play" id="home-play-icon"/></svg>
+            <img class="home-play-glyph-img hidden" id="home-play-glyph-img" alt="">
           </span>
           <span class="home-play-text">
             <span class="home-play-label" id="home-play-label">Play</span>
@@ -401,17 +433,29 @@
           </span>
         </button>
         <div class="home-scroll">
+          <section class="home-section" id="home-favorites-section" hidden>
+            <div class="home-section-head">
+              <span class="eyebrow">Favorites</span>
+            </div>
+            <div class="home-worlds" id="home-favorites"></div>
+          </section>
           <section class="home-section" id="home-servers-section" hidden>
             <div class="home-section-head">
               <span class="eyebrow">Recent servers</span>
             </div>
             <div class="home-servers" id="home-servers"></div>
           </section>
-          <section class="home-section">
+          <section class="home-section" id="home-worlds-section">
             <div class="home-section-head">
               <span class="eyebrow">Recent worlds</span>
             </div>
             <div class="home-worlds" id="home-worlds"></div>
+          </section>
+          <section class="home-section" id="home-hidden-section" hidden>
+            <div class="home-section-head">
+              <span class="eyebrow">Hidden from Home</span>
+            </div>
+            <div class="home-hidden-list" id="home-hidden-list"></div>
           </section>
         </div>
       </div>
@@ -458,7 +502,7 @@
              and who is online.</p>
           <button class="nexi-id-btn" id="btn-friends-signin" type="button">
             <img class="nexi-id-logo" id="friends-signin-logo" alt=""
-                 src="star_icon.svg">Sign in to Nexi
+                 src="nexi-logo.svg">Sign in to Nexi
           </button>
           <button class="btn ghost hidden" id="btn-friends-signin-cancel"
                   type="button">
@@ -555,11 +599,15 @@
               <div class="play-row hidden" id="play-running">
                 <button class="btn ghost" id="btn-stop" type="button">
                   <svg class="icon"><use href="#i-stop"/></svg>
-                  Stop
+                  <span id="stop-label">Stop</span>
                 </button>
                 <button class="btn primary" id="btn-restart" type="button">
                   <svg class="icon"><use href="#i-refresh"/></svg>
                   Restart
+                </button>
+                <button class="btn danger hidden" id="btn-kill" type="button">
+                  <svg class="icon"><use href="#i-x"/></svg>
+                  Kill
                 </button>
               </div>
             </div>
@@ -1029,7 +1077,7 @@
                       <div class="optimize-card export-card">
                         <div class="optimize-card-head">
                           <span class="optimize-card-badge" aria-hidden="true">
-                            <svg class="icon"><use href="#i-archive"/></svg>
+                            <svg class="icon"><use href="#i-export"/></svg>
                           </span>
                           <div class="optimize-card-text">
                             <span class="setting-name">Export this build</span>
@@ -1540,7 +1588,7 @@
           </div>
           <div class="content-filter" id="mods-loader-field">
             <select class="input" id="mods-loader" aria-label="Mod loader">
-              <option value="any" data-icon="#i-builds">Any loader</option>
+              <option value="any" data-icon="#i-builds">Any</option>
               <option value="fabric" data-icon="loader-fabric.png">Fabric</option>
               <option value="quilt" data-icon="loader-quilt.svg">Quilt</option>
               <option value="forge" data-icon="loader-forge.svg">Forge</option>
@@ -1592,8 +1640,12 @@
           </button>
           <div class="mod-actions">
             <div class="mod-action-row">
-              <button class="btn primary" id="btn-mod-install"
+              <button class="btn primary mod-split-main" id="btn-mod-install"
                       type="button" disabled>Install</button>
+              <button class="btn primary mod-version-btn mod-split-tail hidden"
+                      id="btn-mod-select-version" type="button" disabled
+                      aria-label="Select version" title="Choose which version to install"
+                      ><svg class="icon"><use href="#i-chevron-down"/></svg></button>
             </div>
             <div class="mod-action-row hidden" id="mod-manage">
               <button class="btn danger" id="btn-mod-uninstall" type="button"
@@ -1751,7 +1803,7 @@
         <section class="card settings-card" id="nexi-card">
           <div class="card-head">
             <span class="eyebrow nexi-eyebrow">
-              <img class="nexi-brand" src="star_icon.svg" alt="">
+              <img class="nexi-brand" src="nexi-logo.svg" alt="">
               Nexi site
             </span>
             <span class="status-pill" id="nexi-status">not signed in</span>
@@ -1785,7 +1837,7 @@
                 </button>
                 <button class="nexi-id-btn" id="btn-nexi-browser"
                         type="button">
-                  <img class="nexi-id-logo" alt="" src="star_icon.svg">Sign in
+                  <img class="nexi-id-logo" alt="" src="nexi-logo.svg">Sign in
                   through the site
                 </button>
               </div>
@@ -2001,17 +2053,17 @@
         <section class="card settings-card wide">
           <div class="card-head">
             <span class="eyebrow">APPEARANCE</span>
-            <span class="count path" id="theme-name">Mint</span>
+            <span class="count path" id="theme-name">White</span>
           </div>
 
           <div class="theme-grid" id="theme-grid" role="radiogroup"
                aria-label="Launcher theme">
-            <button class="theme-option on" type="button" role="radio"
-                    aria-checked="true" data-theme-option="mint">
+            <button class="theme-option" type="button" role="radio"
+                    aria-checked="false" data-theme-option="mint">
               <span class="theme-swatch"></span>
               <span class="theme-text">
                 <span class="theme-name">Mint</span>
-                <span class="theme-hex">#6EE7B7 · default</span>
+                <span class="theme-hex">#6EE7B7</span>
               </span>
             </button>
             <button class="theme-option" type="button" role="radio"
@@ -2030,6 +2082,51 @@
                 <span class="theme-hex">#5B6CFF</span>
               </span>
             </button>
+            <button class="theme-option on" type="button" role="radio"
+                    aria-checked="true" data-theme-option="white">
+              <span class="theme-swatch"></span>
+              <span class="theme-text">
+                <span class="theme-name">White</span>
+                <span class="theme-hex">#F8FAFC · default</span>
+              </span>
+            </button>
+            <button class="theme-option" type="button" role="radio"
+                    aria-checked="false" data-theme-option="red">
+              <span class="theme-swatch"></span>
+              <span class="theme-text">
+                <span class="theme-name">Red</span>
+                <span class="theme-hex">#DC2626</span>
+              </span>
+            </button>
+            <button class="theme-option" type="button" role="radio"
+                    aria-checked="false" data-theme-option="yellow">
+              <span class="theme-swatch"></span>
+              <span class="theme-text">
+                <span class="theme-name">Yellow</span>
+                <span class="theme-hex">#FFCC00</span>
+              </span>
+            </button>
+            <button class="theme-option" type="button" role="radio"
+                    aria-checked="false" data-theme-option="custom">
+              <span class="theme-swatch"></span>
+              <span class="theme-text">
+                <span class="theme-name">Custom</span>
+                <span class="theme-hex">Your colour</span>
+              </span>
+            </button>
+          </div>
+          <div class="custom-color-picker" id="custom-color-picker"
+               style="display: none">
+            <div class="setting-row">
+              <div class="setting-text">
+                <span class="setting-name">Custom accent colour</span>
+              </div>
+              <input class="color-input" id="custom-color-input"
+                     type="color" value="#6EE7B7"
+                     aria-label="Custom accent colour">
+            </div>
+            <button class="btn primary" id="apply-custom-color"
+                    type="button">Apply colour</button>
           </div>
 
           <p class="hint">Accent colour of the whole launcher — buttons,
@@ -2097,6 +2194,19 @@
                    aria-label="Snowfall">
                 <button type="button" data-winter-option="on">On</button>
                 <button type="button" data-winter-option="off">Off</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-text">
+                <span class="setting-name">Top bar logo</span>
+                <p class="hint">Show the Nexi logo and wordmark in the top
+                   bar. Turn it off for a clean bar.</p>
+              </div>
+              <div class="seg" id="brand-seg" role="radiogroup"
+                   aria-label="Top bar logo">
+                <button type="button" data-brand-option="show">On</button>
+                <button type="button" data-brand-option="hide">Off</button>
               </div>
             </div>
 
@@ -2400,6 +2510,17 @@
                  official hosts if the mirror does not answer.</span>
             </span>
           </label>
+          <label class="defaults-apply-option net-option">
+            <input type="checkbox" id="mojang-skins">
+            <span class="defaults-apply-copy">
+              <span class="setting-name">Fetch skins from Mojang</span>
+              <span class="hint">On: show Minecraft account avatars and capes
+                 using Mojang skin services. Off: the launcher sends no
+                 requests for skins to Mojang or mc-heads.net — avatars show
+                 letters and capes stay unavailable. Your own skin files and
+                 uploading a skin still work.</span>
+            </span>
+          </label>
           <div class="row-head tight">
             <p class="hint">Probe every game host once and see which ones this
                network can reach. The full event history lives in the Logs
@@ -2587,6 +2708,15 @@
               aria-haspopup="dialog" aria-controls="status-history"
               aria-expanded="false"><span id="status-label">Ready.</span></button>
     </div>
+    <!-- While a game is being prepared this chip stays in the bar even when
+         the launch panel itself is hidden. -->
+    <button class="status-task hidden" id="status-task" type="button"
+            title="Show launch progress" aria-label="Show launch progress"
+            aria-controls="launch-panel" aria-expanded="false">
+      <span class="status-task-spinner" aria-hidden="true"></span>
+      <span class="status-task-label">Launching</span>
+      <span class="status-task-time" id="status-task-time">0:00</span>
+    </button>
     <div class="status-history" id="status-history" role="dialog"
          aria-label="Status history" hidden>
       <div class="status-history-head">
@@ -2599,6 +2729,48 @@
         </button>
       </div>
       <ol class="status-history-list" id="status-history-list"></ol>
+    </div>
+    <!-- The launch panel opens above the status bar while a build starts. It
+         lists the launch steps and turns into the running state's timer. -->
+    <div class="launch-panel hidden" id="launch-panel" role="dialog"
+         aria-label="Launch progress" aria-live="polite">
+      <div class="launch-panel-head">
+        <span class="launch-panel-eyebrow">Launching</span>
+        <span class="launch-panel-time" id="launch-panel-time">0:00</span>
+        <button class="launch-panel-close" id="launch-panel-close" type="button"
+                title="Hide launch progress" aria-label="Hide launch progress">
+          <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <div class="launch-panel-title" id="launch-panel-title">Minecraft</div>
+      <ol class="launch-stages" id="launch-stages" aria-label="Launch steps">
+        <li class="launch-stage" data-launch-stage="account">
+          <span class="launch-stage-mark" aria-hidden="true"></span>
+          <span class="launch-stage-label">Account</span>
+        </li>
+        <li class="launch-stage" data-launch-stage="java">
+          <span class="launch-stage-mark" aria-hidden="true"></span>
+          <span class="launch-stage-label">Java</span>
+        </li>
+        <li class="launch-stage" data-launch-stage="files">
+          <span class="launch-stage-mark" aria-hidden="true"></span>
+          <span class="launch-stage-label">Game files</span>
+        </li>
+        <li class="launch-stage" data-launch-stage="start">
+          <span class="launch-stage-mark" aria-hidden="true"></span>
+          <span class="launch-stage-label">Start game</span>
+        </li>
+      </ol>
+      <div class="launch-panel-detail" id="launch-panel-detail">Checking your account…</div>
+      <div class="launch-panel-actions">
+        <button class="btn ghost sm launch-panel-log" id="launch-panel-logs"
+                type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-logs"/></svg>
+          <span>Open logs</span>
+        </button>
+        <button class="btn ghost sm launch-panel-cancel" id="launch-panel-cancel"
+                type="button">Cancel launch</button>
+      </div>
     </div>
   </footer>
 </div>
@@ -2680,6 +2852,7 @@
 <div class="window-resize bottomright" data-window-resize="bottomright" aria-hidden="true"></div>
 
 <div class="profile-tip" id="profile-tip" role="tooltip"></div>
+<div class="ellipsis-tip" id="ellipsis-tip" role="tooltip"></div>
 
 <div class="ctx-menu" id="profile-menu" role="menu" aria-label="Profile actions">
   <button class="ctx-item" type="button" role="menuitem" data-profile-action="open-folder">
@@ -2898,6 +3071,48 @@
     <p class="mirror-text" id="mod-version-text"></p>
     <div class="mod-version-list" id="mod-version-list"></div>
     <p class="hint mirror-action hidden" id="mod-version-status"></p>
+  </div>
+</div>
+
+<!-- Version picker for installing a mod from the browser: versions on the
+     left, changelog and details on the right, install action in the footer. -->
+<div class="mirror-modal hidden" id="mod-install-version-modal" role="dialog"
+     aria-modal="true" aria-labelledby="version-picker-title">
+  <div class="mirror-backdrop" data-version-picker-close></div>
+  <div class="mirror-card version-picker-card">
+    <div class="version-picker-head">
+      <span class="version-picker-icon" aria-hidden="true">
+        <svg class="icon"><use href="#i-mods"/></svg>
+      </span>
+      <h2 class="version-picker-title" id="version-picker-title">Select version</h2>
+      <button class="btn ghost version-picker-close" id="btn-version-picker-close"
+              type="button" aria-label="Close">
+        <svg class="icon"><use href="#i-x"/></svg>
+      </button>
+    </div>
+    <div class="version-picker-body">
+      <aside class="version-picker-side">
+        <label class="version-picker-search">
+          <svg class="icon"><use href="#i-search"/></svg>
+          <input type="search" id="version-picker-search"
+                 placeholder="Search versions..." autocomplete="off"
+                 spellcheck="false" aria-label="Search versions">
+        </label>
+        <div class="version-picker-list" id="version-picker-list"
+             role="listbox" aria-label="Versions"></div>
+        <button class="version-picker-incompatible" id="version-picker-incompatible"
+                type="button" aria-pressed="false">
+          <svg class="icon"><use href="#i-eye"/></svg>
+          <span id="version-picker-incompatible-label">Show incompatible</span>
+        </button>
+      </aside>
+      <section class="version-picker-detail" id="version-picker-detail"></section>
+    </div>
+    <div class="version-picker-foot">
+      <button class="btn ghost" id="version-picker-cancel" type="button">Cancel</button>
+      <button class="btn primary" id="version-picker-install" type="button"
+              disabled>Install</button>
+    </div>
   </div>
 </div>
 
@@ -3375,7 +3590,7 @@
      aria-labelledby="welcome-title">
   <div class="welcome-card">
     <div class="welcome-head">
-      <img class="welcome-icon" src="star_icon.svg" alt="" aria-hidden="true">
+      <img class="welcome-icon" src="nexi-logo.svg" alt="" aria-hidden="true">
       <span class="welcome-brand">
         <span class="welcome-brand-name">NEXI</span>
         <span class="welcome-brand-sub">launcher setup</span>
@@ -3439,7 +3654,7 @@
             <span class="theme-swatch"></span>
             <span class="theme-text">
               <span class="theme-name">Mint</span>
-              <span class="theme-hex">#6EE7B7 · default</span>
+              <span class="theme-hex">#6EE7B7</span>
             </span>
           </button>
           <button class="theme-option" type="button" role="radio"
@@ -3456,6 +3671,38 @@
             <span class="theme-text">
               <span class="theme-name">Indigo</span>
               <span class="theme-hex">#5B6CFF</span>
+            </span>
+          </button>
+          <button class="theme-option" type="button" role="radio"
+                  aria-checked="false" data-theme-option="white">
+            <span class="theme-swatch"></span>
+            <span class="theme-text">
+              <span class="theme-name">White</span>
+              <span class="theme-hex">#F8FAFC · default</span>
+            </span>
+          </button>
+          <button class="theme-option" type="button" role="radio"
+                  aria-checked="false" data-theme-option="red">
+            <span class="theme-swatch"></span>
+            <span class="theme-text">
+              <span class="theme-name">Red</span>
+              <span class="theme-hex">#DC2626</span>
+            </span>
+          </button>
+          <button class="theme-option" type="button" role="radio"
+                  aria-checked="false" data-theme-option="yellow">
+            <span class="theme-swatch"></span>
+            <span class="theme-text">
+              <span class="theme-name">Yellow</span>
+              <span class="theme-hex">#FFCC00</span>
+            </span>
+          </button>
+          <button class="theme-option" type="button" role="radio"
+                  aria-checked="false" data-theme-option="custom">
+            <span class="theme-swatch"></span>
+            <span class="theme-text">
+              <span class="theme-name">Custom</span>
+              <span class="theme-hex">Your colour</span>
             </span>
           </button>
         </div>
@@ -3756,6 +4003,7 @@
 <script src="js/mods.js"></script>
 <script src="js/loaders.js"></script>
 <script src="js/logs.js"></script>
+<script src="js/launch.js"></script>
 <script src="js/network.js"></script>
 <script src="js/pet.js"></script>
 <script src="js/festive.js"></script>
@@ -3768,6 +4016,7 @@
 <script src="js/versions.js"></script>
 <script src="js/manage.js"></script>
 <script src="js/plugins.js"></script>
+<script src="js/boot-splash.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>

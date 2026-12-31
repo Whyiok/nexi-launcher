@@ -78,6 +78,14 @@ fn runtime() -> &'static Mutex<GameRuntime> {
     RUNTIME.get_or_init(|| Mutex::new(GameRuntime::default()))
 }
 
+/// Tell the page which launch step is running now (account, java, files, start).
+fn emit_launch_stage(state: &Arc<AppState>, slug: &str, stage: &str) {
+    let mut payload = Map::new();
+    payload.insert("slug".into(), json!(slug));
+    payload.insert("stage".into(), json!(stage));
+    emit(state, "launch_stage", payload);
+}
+
 fn game_line(state: &Arc<AppState>, line: &str) {
     let mut payload = Map::new();
     payload.insert("line".into(), json!(line));
@@ -1715,6 +1723,115 @@ fn remember_state(state: &Arc<AppState>) {
     let _ = STATE_FOR_WATCH.set(state.clone());
 }
 
+/// Ask every visible top-level window of the game to close, exactly like the
+/// window's own X button. Minecraft handles WM_CLOSE by saving the world and
+/// quitting normally.
+#[cfg(windows)]
+fn request_window_close(pid: u32) -> bool {
+    use std::ffi::c_void;
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(
+            callback: unsafe extern "system" fn(*mut c_void, isize) -> i32,
+            lparam: isize,
+        ) -> i32;
+        fn GetWindowThreadProcessId(hwnd: *mut c_void, pid: *mut u32) -> u32;
+        fn IsWindowVisible(hwnd: *mut c_void) -> i32;
+        fn PostMessageW(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> i32;
+    }
+    const WM_CLOSE: u32 = 0x0010;
+
+    struct Target {
+        pid: u32,
+        posted: bool,
+    }
+
+    unsafe extern "system" fn close_window(hwnd: *mut c_void, lparam: isize) -> i32 {
+        let target = &mut *(lparam as *mut Target);
+        let mut owner: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut owner);
+        if owner == target.pid && IsWindowVisible(hwnd) != 0 {
+            if PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0 {
+                target.posted = true;
+            }
+        }
+        1
+    }
+
+    let mut target = Target { pid, posted: false };
+    unsafe {
+        EnumWindows(close_window, &mut target as *mut Target as isize);
+    }
+    target.posted
+}
+
+/// Close the game gracefully. Returns true when the close request was handed
+/// to the game right away; otherwise a short background retry waits for the
+/// game window (Minecraft opens it a moment after the process starts).
+fn request_close_game(process: &Arc<GameProcess>) -> bool {
+    #[cfg(windows)]
+    {
+        if request_window_close(process.pid) {
+            return true;
+        }
+        let process = process.clone();
+        let _ = std::thread::Builder::new()
+            .name("nexi-game-close".into())
+            .spawn(move || {
+                for _ in 0..24 {
+                    std::thread::sleep(Duration::from_millis(250));
+                    if process.poll().is_some() {
+                        return;
+                    }
+                    if request_window_close(process.pid) {
+                        return;
+                    }
+                }
+            });
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(child) = &process.child {
+            let _ = child.lock().unwrap().kill();
+            return true;
+        }
+        false
+    }
+}
+
+/// Drop a finished or killed process from the runtime and tell the UI it is
+/// no longer running. Returns false when another watcher already did it.
+fn finish_stopped_process(
+    state: &Arc<AppState>,
+    slug: &str,
+    process: &Arc<GameProcess>,
+    message: &str,
+) -> bool {
+    let removed = {
+        let mut rt = runtime().lock().unwrap();
+        let same = rt
+            .processes
+            .get(slug)
+            .map(|current| Arc::ptr_eq(current, process))
+            .unwrap_or(false);
+        if same {
+            rt.processes.remove(slug);
+        }
+        rt.stop_requested.remove(&process.pid);
+        same
+    };
+    forget_session(slug, Some(process.pid));
+    if removed {
+        let mut payload = Map::new();
+        payload.insert("running".into(), json!(false));
+        payload.insert("slug".into(), json!(slug));
+        payload.insert("message".into(), json!(message));
+        emit_gameproc(Some(state), payload);
+    }
+    removed
+}
+
 fn kill_game(process: &Arc<GameProcess>) {
     #[cfg(windows)]
     {
@@ -1809,6 +1926,7 @@ pub fn play(state: &Arc<AppState>, args: &[Value]) -> Value {
         rt.launch_cancel.insert(slug.clone(), cancel.clone());
     }
     let cancelled = |cancel: &Arc<AtomicBool>| cancel.load(Ordering::SeqCst);
+    emit_launch_stage(state, &slug, "account");
 
     // Resolve the account / identity.
     let mut account = {
@@ -1991,6 +2109,7 @@ pub fn play(state: &Arc<AppState>, args: &[Value]) -> Value {
             .map_err(LaunchErr::Fail)?;
         let version_value: Value =
             serde_json::from_str(&version_json).unwrap_or(Value::Null);
+        emit_launch_stage(state, &slug, "java");
 
         let java = match super::loaders::ensure_java(state, &version_json, Some(cancel.as_ref())) {
             Ok(path) => path,
@@ -2004,6 +2123,7 @@ pub fn play(state: &Arc<AppState>, args: &[Value]) -> Value {
         };
         game_line(state, &format!("Java: {java}"));
         check_cancel(&cancel)?;
+        emit_launch_stage(state, &slug, "files");
 
         let game_dir = instance_game_dir(&PathBuf::from(str_of(instance.get("_root"))));
         let _ = fs::create_dir_all(&game_dir);
@@ -2027,8 +2147,14 @@ pub fn play(state: &Arc<AppState>, args: &[Value]) -> Value {
         check_cancel(&cancel)?;
         let root_path = PathBuf::from(str_of(instance.get("_root")));
         super::content::sync_datapacks_to_worlds(&root_path);
+        // Defaults are only a starting point for a profile that has never
+        // been configured. Once options.txt exists it belongs to the player
+        // and must not be overwritten on every launch.
         if let Some(defaults) = instance.get("game_defaults") {
-            if defaults.is_object() && defaults.get("apply_on_launch") != Some(&Value::Bool(false)) {
+            if defaults.is_object()
+                && defaults.get("apply_on_launch") != Some(&Value::Bool(false))
+                && !game_dir.join("options.txt").exists()
+            {
                 match super::profiles::write_game_options(&game_dir, defaults) {
                     Ok(_) => game_line(state, "Game defaults written to options.txt."),
                     Err(error) => crate::logging::warn(
@@ -2242,6 +2368,7 @@ pub fn play(state: &Arc<AppState>, args: &[Value]) -> Value {
             &format!("--- launching {label} as {player} ({ram} GB, {mode}) ---"),
         );
         check_cancel(&cancel)?;
+        emit_launch_stage(state, &slug, "start");
         let mut cmd = Command::new(&command[0]);
         cmd.args(&command[1..])
             .current_dir(&game_dir)
@@ -2494,27 +2621,77 @@ pub fn game_stop(state: &Arc<AppState>) -> Value {
         payload.insert("running".into(), json!(false));
         payload.insert("slug".into(), json!(slug));
         payload.insert("message".into(), json!("Game stopped."));
-        emit(state, "gameproc", payload);
+        emit_gameproc(Some(state), payload);
         return json!({"ok": true, "message": "Game stopped."});
     };
     if process.poll().is_some() {
-        {
-            let mut rt = runtime().lock().unwrap();
-            let same = rt
-                .processes
-                .get(&slug)
-                .map(|current| Arc::ptr_eq(current, &process))
-                .unwrap_or(false);
-            if same {
-                rt.processes.remove(&slug);
-            }
+        finish_stopped_process(state, &slug, &process, "Game stopped.");
+        return json!({"ok": true, "message": "Game stopped."});
+    }
+    // Stop is graceful: ask the game window to close so Minecraft saves the
+    // world and shuts down on its own. The process watcher reports when it
+    // really exits; until then the UI offers Kill for a forced termination.
+    let already_closing = {
+        let mut rt = runtime().lock().unwrap();
+        let had = rt.stop_requested.contains(&process.pid);
+        rt.stop_requested.insert(process.pid);
+        had
+    };
+    if !already_closing {
+        request_close_game(&process);
+    }
+    json!({
+        "ok": true,
+        "stopping": true,
+        "message": "Closing the game and saving the world\u{2026}"
+    })
+}
+
+pub fn game_kill(state: &Arc<AppState>) -> Value {
+    adopt_previous_sessions();
+    remember_state(state);
+    let slug = {
+        let core = state.core.lock().unwrap();
+        match core.active_instance_index() {
+            Some(index) => str_of(core.instances[index].get("_slug")),
+            None => core.selected_slug.clone(),
         }
-        forget_session(&slug, Some(process.pid));
+    };
+    let (launch_cancel, process, launching) = {
+        let rt = runtime().lock().unwrap();
+        (
+            rt.launch_cancel.get(&slug).cloned(),
+            rt.processes.get(&slug).cloned(),
+            rt.launching.contains(&slug),
+        )
+    };
+    if let Some(cancel) = &launch_cancel {
+        cancel.store(true, Ordering::SeqCst);
+    }
+    if launching
+        && process
+            .as_ref()
+            .map(|item| item.poll().is_some())
+            .unwrap_or(true)
+    {
+        let mut payload = Map::new();
+        payload.insert("ok".into(), json!(false));
+        payload.insert("cancelled".into(), json!(true));
+        payload.insert("slug".into(), json!(slug));
+        payload.insert("message".into(), json!("Launch cancelled."));
+        emit(state, "play", payload);
+        return json!({"ok": true, "cancelled": true, "message": "Launch cancelled."});
+    }
+    let Some(process) = process else {
         let mut payload = Map::new();
         payload.insert("running".into(), json!(false));
         payload.insert("slug".into(), json!(slug));
         payload.insert("message".into(), json!("Game stopped."));
-        emit(state, "gameproc", payload);
+        emit_gameproc(Some(state), payload);
+        return json!({"ok": true, "message": "Game stopped."});
+    };
+    if process.poll().is_some() {
+        finish_stopped_process(state, &slug, &process, "Game stopped.");
         return json!({"ok": true, "message": "Game stopped."});
     }
     {
@@ -2522,31 +2699,13 @@ pub fn game_stop(state: &Arc<AppState>) -> Value {
         rt.stop_requested.insert(process.pid);
     }
     kill_game(&process);
-    let stopped;
-    {
-        let mut rt = runtime().lock().unwrap();
-        stopped = rt
-            .processes
-            .get(&slug)
-            .map(|current| Arc::ptr_eq(current, &process))
-            .unwrap_or(false);
-        if stopped {
-            rt.processes.remove(&slug);
-        }
-    }
-    forget_session(&slug, Some(process.pid));
-    if stopped {
-        let mut payload = Map::new();
-        payload.insert("running".into(), json!(false));
-        payload.insert("slug".into(), json!(slug));
-        payload.insert("message".into(), json!("Game stopped."));
-        emit(state, "gameproc", payload);
-    }
-    json!({"ok": true, "message": "Game stopped."})
+    finish_stopped_process(state, &slug, &process, "Game killed.");
+    json!({"ok": true, "message": "Game killed."})
 }
 
 pub fn game_restart(state: &Arc<AppState>) -> Value {
     adopt_previous_sessions();
+    remember_state(state);
     let slug = {
         let core = state.core.lock().unwrap();
         match core.active_instance_index() {
@@ -2557,7 +2716,17 @@ pub fn game_restart(state: &Arc<AppState>) -> Value {
     if runtime().lock().unwrap().launching.contains(&slug) {
         return json!({"ok": false, "error": "The game is already starting."});
     }
-    game_stop(state);
+    let process = runtime().lock().unwrap().processes.get(&slug).cloned();
+    if let Some(process) = process {
+        if process.poll().is_none() {
+            {
+                let mut rt = runtime().lock().unwrap();
+                rt.stop_requested.insert(process.pid);
+            }
+            kill_game(&process);
+            finish_stopped_process(state, &slug, &process, "Game stopped.");
+        }
+    }
     play(state, &[])
 }
 
@@ -2571,6 +2740,7 @@ pub fn dispatch(
     match method {
         "play" => Some(Ok(play(state, args))),
         "game_stop" => Some(Ok(game_stop(state))),
+        "game_kill" => Some(Ok(game_kill(state))),
         "game_restart" => Some(Ok(game_restart(state))),
         "crash_fix" => Some(Ok(crash_fix(state, &arg_str(args, 0), &arg_str(args, 1)))),
         "crash_plan" => Some(Ok(crash_plan(state, &arg_str(args, 0)))),

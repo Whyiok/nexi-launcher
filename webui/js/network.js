@@ -178,6 +178,8 @@ function renderNetworkSettings() {
   });
   const mirror = $("#modrinth-mirror");
   if (mirror) mirror.checked = !!S.modrinth_mirror;
+  const mojangSkins = $("#mojang-skins");
+  if (mojangSkins) mojangSkins.checked = S.mojang_skins !== false;
 }
 
 async function saveProxySetting() {
@@ -241,9 +243,33 @@ async function toggleModrinthMirror() {
   }
 }
 
+async function toggleMojangSkins() {
+  const box = $("#mojang-skins");
+  if (!box) return;
+  box.disabled = true;
+  try {
+    const result = await call("set_mojang_skins", box.checked);
+    if (!result || !result.ok) {
+      box.checked = !box.checked;
+      setStatus((result && result.error)
+        || "Could not save the Mojang skin setting.", true);
+      return;
+    }
+    if (result.state) applyState(result.state);
+    box.checked = result.mojang_skins !== false;
+    setStatus(result.mojang_skins !== false
+      ? "Mojang skin fetching enabled."
+      : "Mojang skin fetching disabled.");
+  } finally {
+    box.disabled = false;
+  }
+}
+
 function bindNetworkSettings() {
   const mirror = $("#modrinth-mirror");
   if (mirror) mirror.addEventListener("change", toggleModrinthMirror);
+  const mojangSkins = $("#mojang-skins");
+  if (mojangSkins) mojangSkins.addEventListener("change", toggleMojangSkins);
   const bind = (inputId, buttonId, handler) => {
     const button = $("#" + buttonId);
     if (button) button.addEventListener("click", handler);

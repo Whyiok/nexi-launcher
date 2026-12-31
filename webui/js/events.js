@@ -25,6 +25,9 @@ function queueModsReload(slug) {
 function handleEvent(ev) {
   switch (ev.t) {
     case "status":
+      if (typeof launchTaskMessage === "function" && !ev.screen && ev.text) {
+        launchTaskMessage(ev.text);
+      }
       if (typeof optimizeHandleStatus === "function") {
         optimizeHandleStatus(ev);
       }
@@ -142,21 +145,30 @@ function handleEvent(ev) {
         setStatus("Nexi sign-in cancelled.");
       }
       break;
+    case "launch_stage":
+      if (typeof setLaunchStage === "function") {
+        setLaunchStage(ev.slug, ev.stage);
+      }
+      break;
     case "play": {
       const slug = ev.slug || (S.instance ? S.instance.slug : "");
       clearStarting(slug);
       if (ev.ok) {
         if (ev.starting) {
           markStarting(slug);
+          if (typeof startLaunchTask === "function") startLaunchTask(slug);
         } else {
           markRunning(slug);
+          if (typeof finishLaunchTask === "function") finishLaunchTask(slug);
         }
         setStatus(ev.message || "Game started.");
       } else if (ev.cancelled) {
         clearStarting(slug);
+        if (typeof finishLaunchTask === "function") finishLaunchTask(slug);
         setStatus(ev.message || "Launch cancelled.");
       } else {
         clearRunning(slug);
+        if (typeof finishLaunchTask === "function") finishLaunchTask(slug);
         setStatus(ev.message || "Could not start the game.", true);
       }
       syncPlay();
@@ -167,6 +179,7 @@ function handleEvent(ev) {
       if (!ev.running) {
         clearRunning(slug);
         clearStarting(slug);
+        if (typeof finishLaunchTask === "function") finishLaunchTask(slug);
         syncPlay();
         // The save was written while playing, so the world order changes.
         if (typeof maybeReloadHome === "function") maybeReloadHome();

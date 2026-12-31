@@ -58,7 +58,7 @@ pub fn home_state(app: &Arc<AppState>) -> Result<Value, String> {
         let r = right.get("modified").and_then(Value::as_f64).unwrap_or(0.0);
         r.partial_cmp(&l).unwrap_or(std::cmp::Ordering::Equal)
     });
-    worlds.truncate(8);
+    worlds.truncate(60);
 
     let mut servers: Vec<Value> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
@@ -84,12 +84,114 @@ pub fn home_state(app: &Arc<AppState>) -> Result<Value, String> {
                 "profile_slug": util::str_of(instance.get("_slug")),
                 "profile_name": util::str_of(instance.get("name")),
             }));
-            if servers.len() >= 8 {
+            if servers.len() >= 60 {
                 break 'outer;
             }
         }
     }
-    Ok(json!({"ok": true, "worlds": worlds, "servers": servers}))
+    let (favorites, hidden) = {
+        let core = app.core.lock().unwrap();
+        (core.home_favorites.clone(), core.home_hidden.clone())
+    };
+    Ok(json!({
+        "ok": true,
+        "worlds": worlds,
+        "servers": servers,
+        "favorites": favorites,
+        "hidden": hidden,
+    }))
+}
+
+/// Drop a deleted world/server from the Home favorites and hidden lists.
+fn forget_home_target(app: &Arc<AppState>, key: &str) {
+    let needle = key.to_lowercase();
+    let mut core = app.core.lock().unwrap();
+    let before = core.home_favorites.len() + core.home_hidden.len();
+    core.home_favorites
+        .retain(|item| item.to_lowercase() != needle);
+    core.home_hidden
+        .retain(|item| item.to_lowercase() != needle);
+    if core.home_favorites.len() + core.home_hidden.len() != before {
+        core.save();
+    }
+}
+
+pub fn home_world_delete(app: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let slug = arg_str(args, 0);
+    let world = arg_str(args, 1);
+    let Some((path, instance)) = save_path(app, &slug, &world) else {
+        return Ok(json!({"ok": false, "error": "This world no longer exists."}));
+    };
+    let root = PathBuf::from(util::str_of(instance.get("_root")));
+    let rel = format!("minecraft/saves/{world}");
+    match crate::api::files::trash_item(&root, &path, &rel) {
+        Ok(_) => {
+            forget_home_target(app, &format!("world:{slug}/{world}"));
+            Ok(json!({
+                "ok": true,
+                "message": format!(
+                    "Deleted \"{world}\". It can be restored from Files → Trash."
+                ),
+            }))
+        }
+        Err(error) => Ok(json!({
+            "ok": false,
+            "error": format!("Could not delete \"{world}\": {error}"),
+        })),
+    }
+}
+
+pub fn home_server_delete(app: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let slug = arg_str(args, 0);
+    let ip = arg_str(args, 1).trim().to_string();
+    if slug.is_empty() || ip.is_empty() {
+        return Ok(json!({"ok": false, "error": "This server no longer exists."}));
+    }
+    let instance = {
+        let core = app.core.lock().unwrap();
+        core.instances
+            .iter()
+            .find(|item| util::str_of(item.get("_slug")) == slug)
+            .cloned()
+    };
+    let Some(instance) = instance else {
+        return Ok(json!({"ok": false, "error": "This server no longer exists."}));
+    };
+    let root = PathBuf::from(util::str_of(instance.get("_root")));
+    let path = root.join("minecraft").join("servers.dat");
+    let text = serverlist::read_servers(&path.to_string_lossy());
+    let entries: Vec<Value> = serde_json::from_str(&text).unwrap_or_default();
+    let before = entries.len();
+    let kept: Vec<Value> = entries
+        .into_iter()
+        .filter(|entry| {
+            !util::str_of(entry.get("ip"))
+                .trim()
+                .eq_ignore_ascii_case(&ip)
+        })
+        .collect();
+    if kept.len() == before {
+        return Ok(json!({"ok": false, "error": "This server is no longer in the list."}));
+    }
+    if let Err(error) =
+        serverlist::write_servers(&path.to_string_lossy(), &Value::Array(kept.clone()).to_string())
+    {
+        return Ok(json!({
+            "ok": false,
+            "error": format!("Could not save servers.dat: {error}"),
+        }));
+    }
+    let label = util::str_of(instance.get("name"));
+    forget_home_target(app, &format!("server:{slug}/{ip}"));
+    Ok(json!({
+        "ok": true,
+        "servers": kept,
+        "message": if label.is_empty() {
+            format!("Removed \"{ip}\" from the server list.")
+        } else {
+            format!("Removed \"{ip}\" from \"{label}\"'s server list.")
+        },
+    }))
 }
 
 fn save_path(app: &Arc<AppState>, slug: &str, world: &str) -> Option<(PathBuf, Value)> {

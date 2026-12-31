@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="20 20 216 216">
+  <!-- Black rounded cube with light/shadow; the upper-right corner quarter is inverted (light):
+       quadrant of the top face + quadrant of the right face at the upper-right vertex. -->
+  <defs>
+    <linearGradient id="gt-big" gradientUnits="userSpaceOnUse" x1="96.00" y1="40.00" x2="206.00" y2="128.00"><stop offset="0" stop-color="#222226"/><stop offset="1" stop-color="#1a1a1d"/></linearGradient>
+    <linearGradient id="gl-big" gradientUnits="userSpaceOnUse" x1="52.00" y1="82.00" x2="116.00" y2="232.00"><stop offset="0" stop-color="#0f0f12"/><stop offset="1" stop-color="#0a0a0c"/></linearGradient>
+    <linearGradient id="gr-big" gradientUnits="userSpaceOnUse" x1="210.00" y1="76.00" x2="150.00" y2="232.00"><stop offset="0" stop-color="#17171b"/><stop offset="1" stop-color="#111114"/></linearGradient>
+    <linearGradient id="gp-big" gradientUnits="userSpaceOnUse" x1="150.00" y1="40.00" x2="226.00" y2="168.00"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eeeef2"/></linearGradient>
+    <clipPath id="sil-big"><path d="M142.00 28.08 L207.53 65.92 A28.00 28.00 0 0 1 221.53 90.17 L221.53 165.83 A28.00 28.00 0 0 1 207.53 190.08 L142.00 227.92 A28.00 28.00 0 0 1 114.00 227.92 L48.47 190.08 A28.00 28.00 0 0 1 34.47 165.83 L34.47 90.17 A28.00 28.00 0 0 1 48.47 65.92 L114.00 28.08 A28.00 28.00 0 0 1 142.00 28.08 Z"/></clipPath>
+  </defs>
+  <path d="M142.00 28.08 L207.53 65.92 A28.00 28.00 0 0 1 221.53 90.17 L221.53 165.83 A28.00 28.00 0 0 1 207.53 190.08 L142.00 227.92 A28.00 28.00 0 0 1 114.00 227.92 L48.47 190.08 A28.00 28.00 0 0 1 34.47 165.83 L34.47 90.17 A28.00 28.00 0 0 1 48.47 65.92 L114.00 28.08 A28.00 28.00 0 0 1 142.00 28.08 Z" fill="#08080a"/>
+  <g clip-path="url(#sil-big)">
+    <path d="M128.00 20.00 L221.53 74.00 L128.00 128.00 L34.47 74.00 L128.00 20.00 Z" fill="url(#gt-big)"/>
+    <path d="M34.47 74.00 L128.00 128.00 L128.00 236.00 L34.47 182.00 L34.47 74.00 Z" fill="url(#gl-big)"/>
+    <path d="M221.53 74.00 L221.53 182.00 L128.00 236.00 L128.00 128.00 L221.53 74.00 Z" fill="url(#gr-big)"/>
+    <path d="M174.77 47.00 L221.53 74.00 L221.53 128.00 L179.57 152.23 A3.20 3.20 0 0 1 174.77 149.46 L174.77 104.46 A6.00 6.00 0 0 0 171.77 99.27 L132.80 76.77 A3.20 3.20 0 0 1 132.80 71.23 L174.77 47.00 Z" fill="url(#gp-big)"/>
+    <path d="M174.77 101.00 L221.53 74.00 L221.53 128.00 L179.57 152.23 A3.20 3.20 0 0 1 174.77 149.46 L174.77 101.00 Z" fill="#000000" fill-opacity="0.08"/>
+  </g>
+</svg>

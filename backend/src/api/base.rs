@@ -115,6 +115,34 @@ pub fn set_snow(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> 
     Ok(ok_state(state))
 }
 
+pub fn set_hide_brand(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    {
+        let mut core = state.core.lock().unwrap();
+        core.hide_brand = util::truthy(arg(args, 0));
+        core.save();
+    }
+    Ok(ok_state(state))
+}
+
+pub fn set_mojang_skins(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let enabled = util::truthy(arg(args, 0));
+    {
+        let mut core = state.core.lock().unwrap();
+        core.mojang_skins = enabled;
+        core.save();
+    }
+    logging::info(
+        "settings",
+        if enabled {
+            "Mojang skin fetching: on"
+        } else {
+            "Mojang skin fetching: off"
+        },
+    );
+    let state_value = profiles::state(state);
+    Ok(json!({"ok": true, "mojang_skins": enabled, "state": state_value}))
+}
+
 pub fn set_side_expanded(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
     {
         let mut core = state.core.lock().unwrap();
@@ -154,6 +182,64 @@ pub fn set_pet_spot(state: &Arc<AppState>, args: &[Value]) -> Result<Value, Stri
     core.pet_spot = spot;
     core.save();
     Ok(json!({"ok": true}))
+}
+
+pub fn set_home_pick(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let pick = crate::state::normalize_home_pick(arg(args, 0).cloned());
+    let mut core = state.core.lock().unwrap();
+    if core.home_pick == pick {
+        return Ok(json!({"ok": true}));
+    }
+    core.home_pick = pick;
+    core.save();
+    Ok(json!({"ok": true}))
+}
+
+fn set_home_key(state: &Arc<AppState>, args: &[Value], favorite: bool) -> Result<Value, String> {
+    let key = util::str_of(arg(args, 0)).trim().to_string();
+    let enabled = util::truthy(arg(args, 1));
+    if key.is_empty() || key.chars().count() > 400 {
+        return Ok(json!({"ok": false, "error": "Invalid Home item."}));
+    }
+    let mut core = state.core.lock().unwrap();
+    let list = if favorite {
+        &mut core.home_favorites
+    } else {
+        &mut core.home_hidden
+    };
+    let position = list
+        .iter()
+        .position(|existing| existing.eq_ignore_ascii_case(&key));
+    match (enabled, position) {
+        (true, None) => {
+            list.push(key);
+            if list.len() > 500 {
+                list.remove(0);
+            }
+        }
+        (false, Some(index)) => {
+            list.remove(index);
+        }
+        _ => {
+            return Ok(json!({
+                "ok": true,
+                "favorites": core.home_favorites.clone(),
+                "hidden": core.home_hidden.clone(),
+            }));
+        }
+    }
+    let favorites = core.home_favorites.clone();
+    let hidden = core.home_hidden.clone();
+    core.save();
+    Ok(json!({"ok": true, "favorites": favorites, "hidden": hidden}))
+}
+
+pub fn set_home_favorite(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    set_home_key(state, args, true)
+}
+
+pub fn set_home_hidden(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    set_home_key(state, args, false)
 }
 
 pub fn complete_onboarding(state: &Arc<AppState>) -> Result<Value, String> {

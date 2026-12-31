@@ -137,7 +137,7 @@ function applyMaterialTokens() {
   if (!api || !m3DesignActive()) return;
   const root = document.documentElement;
   const seed = getComputedStyle(root).getPropertyValue("--seed").trim()
-    || "#5cd6a4";
+    || "#f8fafc";
   let argb;
   try {
     argb = api.argbFromHex(seed);
@@ -426,7 +426,7 @@ function upgradeMaterialRipples() {
     if (el.closest("md-outlined-segmented-button-set")) continue;
     if (el.closest(".seg.m3-seg")) continue;
     if (el.classList.contains("m3-seg")) continue;
-    if (el.classList.contains("seg-fill") || el.classList.contains("seg-hover")) {
+    if (el.classList.contains("seg-fill")) {
       continue;
     }
     if (el.querySelector(":scope > md-ripple")) continue;

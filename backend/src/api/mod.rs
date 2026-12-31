@@ -165,6 +165,8 @@ fn dispatch_inner(state: &Arc<AppState>, method: &str, args: &[Value]) -> Result
         "set_design" => base::set_design(state, args),
         "set_color_mode" => base::set_color_mode(state, args),
         "set_snow" => base::set_snow(state, args),
+        "set_hide_brand" => base::set_hide_brand(state, args),
+        "set_mojang_skins" => base::set_mojang_skins(state, args),
         "set_side_expanded" => base::set_side_expanded(state, args),
         "set_side_width" => base::set_side_width(state, args),
         "set_builds_position" => base::set_builds_position(state, args),
@@ -172,6 +174,9 @@ fn dispatch_inner(state: &Arc<AppState>, method: &str, args: &[Value]) -> Result
         "set_language" => base::set_language(state, args),
         "set_pet" => base::set_pet(state, args),
         "set_pet_spot" => base::set_pet_spot(state, args),
+        "set_home_pick" => base::set_home_pick(state, args),
+        "set_home_favorite" => base::set_home_favorite(state, args),
+        "set_home_hidden" => base::set_home_hidden(state, args),
         "complete_onboarding" => base::complete_onboarding(state),
         "accept_legal" => base::accept_legal(state),
         "set_java" => base::set_java(state, args),
@@ -209,6 +214,8 @@ fn dispatch_inner(state: &Arc<AppState>, method: &str, args: &[Value]) -> Result
 
         // ---- home ---------------------------------------------------------
         "home_state" => home::home_state(state),
+        "home_world_delete" => home::home_world_delete(state, args),
+        "home_server_delete" => home::home_server_delete(state, args),
         "world_map" => home::world_map(state, args),
         "world_info" => home::world_info(state, args),
         "world_tile" => home::world_tile(state, args),

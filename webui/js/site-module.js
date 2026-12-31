@@ -28,7 +28,8 @@ function siteSkinNode(type, name, uuid) {
   holder.className = "site-skin";
   const initial = (name || "?").slice(0, 1).toUpperCase();
   holder.textContent = initial;
-  if (type === "microsoft" && /^[0-9a-f]{32}$/i.test(uuid || "")) {
+  if (S.mojang_skins !== false && type === "microsoft"
+      && /^[0-9a-f]{32}$/i.test(uuid || "")) {
     const img = document.createElement("img");
     img.alt = "";
     img.referrerPolicy = "no-referrer";

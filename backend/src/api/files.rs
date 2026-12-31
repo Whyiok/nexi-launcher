@@ -683,6 +683,31 @@ fn new_trash_id() -> String {
 
 // -- listing ---------------------------------------------------------------
 
+fn folder_size(path: &Path) -> u64 {
+    let mut total: u64 = 0;
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let child = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&child) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push(child);
+            } else if meta.is_file() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
 pub fn profile_files(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
     let path = arg_str(args, 0);
     let Some(root) = files_root(state) else {
@@ -698,6 +723,7 @@ pub fn profile_files(state: &Arc<AppState>, args: &[Value]) -> Result<Value, Str
         return Ok(json!({"ok": false, "error": "That path is a file, not a folder."}));
     }
     let mut children: Vec<(String, PathBuf, bool, u64)> = Vec::new();
+    let mut total_size: u64 = 0;
     match fs::read_dir(&target.path) {
         Ok(entries) => {
             for entry in entries.flatten() {
@@ -705,10 +731,11 @@ pub fn profile_files(state: &Arc<AppState>, args: &[Value]) -> Result<Value, Str
                 let name = entry.file_name().to_string_lossy().to_string();
                 let is_dir = child.is_dir();
                 let size = if is_dir {
-                    0
+                    folder_size(&child)
                 } else {
                     fs::metadata(&child).map(|meta| meta.len()).unwrap_or(0)
                 };
+                total_size = total_size.saturating_add(size);
                 children.push((name, child, is_dir, size));
             }
         }
@@ -737,6 +764,7 @@ pub fn profile_files(state: &Arc<AppState>, args: &[Value]) -> Result<Value, Str
         "path": target.rel,
         "root": root.to_string_lossy(),
         "entries": entries,
+        "size": total_size,
         "truncated": truncated,
         "undo": undo_info(),
     }))
@@ -925,6 +953,35 @@ pub fn profile_file_rename(state: &Arc<AppState>, args: &[Value]) -> Result<Valu
     Ok(json!({"ok": true, "path": new_rel}))
 }
 
+/// Move one validated item into the launcher trash, with metadata so the
+/// Files trash view can restore it. Shared with the Home card deletion.
+pub(crate) fn trash_item(root: &Path, target: &Path, rel: &str) -> io::Result<PathBuf> {
+    let folder = trash_dir().join(new_trash_id());
+    let destination = folder.join("item");
+    purge_trash();
+    fs::create_dir_all(&folder)?;
+    if let Err(error) = move_path(target, &destination) {
+        let _ = fs::remove_dir_all(&folder);
+        return Err(error);
+    }
+    let meta = json!({
+        "path": rel,
+        "name": py_name(target),
+        "root": root.to_string_lossy(),
+        "deleted": now_secs(),
+        "is_dir": destination.is_dir(),
+    });
+    if let Err(error) = fs::write(
+        folder.join("meta.json"),
+        serde_json::to_string(&meta).unwrap_or_else(|_| "{}".into()),
+    ) {
+        let _ = move_path(&destination, target);
+        let _ = fs::remove_dir_all(&folder);
+        return Err(error);
+    }
+    Ok(destination)
+}
+
 pub fn profile_file_delete(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
     let path = arg_str(args, 0);
     let Some(root) = files_root(state) else {
@@ -939,28 +996,10 @@ pub fn profile_file_delete(state: &Arc<AppState>, args: &[Value]) -> Result<Valu
     if !target.path.exists() {
         return Ok(json!({"ok": false, "error": "That item no longer exists."}));
     }
-    let folder = trash_dir().join(new_trash_id());
-    let destination = folder.join("item");
-    purge_trash();
-    let result = (|| -> io::Result<()> {
-        fs::create_dir_all(&folder)?;
-        move_path(&target.path, &destination)?;
-        let meta = json!({
-            "path": target.rel,
-            "name": py_name(&target.path),
-            "root": root.to_string_lossy(),
-            "deleted": now_secs(),
-            "is_dir": destination.is_dir(),
-        });
-        fs::write(
-            folder.join("meta.json"),
-            serde_json::to_string(&meta).unwrap_or_else(|_| "{}".into()),
-        )?;
-        Ok(())
-    })();
-    if let Err(error) = result {
-        return Ok(json!({"ok": false, "error": error.to_string()}));
-    }
+    let destination = match trash_item(&root, &target.path, &target.rel) {
+        Ok(destination) => destination,
+        Err(error) => return Ok(json!({"ok": false, "error": error.to_string()})),
+    };
     let item_name = py_name(&target.path);
     push_undo(Entry {
         label: format!("delete {item_name}"),

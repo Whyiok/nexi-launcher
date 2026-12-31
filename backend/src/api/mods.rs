@@ -2065,6 +2065,7 @@ fn mods_versions_available(state: &Arc<AppState>, args: &[Value]) -> Value {
     let raw_source = arg_str(args, 2);
     let instance_slug = arg_str(args, 3);
     let filename = arg_str(args, 4);
+    let include_all = !arg_str(args, 5).is_empty();
     let mut source = mod_source(&raw_source);
     let (instance, game, detected) = instance_game(state, &instance_slug);
     let Some(instance) = instance else {
@@ -2130,8 +2131,25 @@ fn mods_versions_available(state: &Arc<AppState>, args: &[Value]) -> Value {
             });
         }
     };
+    let compatible_ids: HashSet<String> = versions
+        .iter()
+        .map(|version| val_str(version.get("id")))
+        .filter(|id| !id.is_empty())
+        .collect();
+    // The install picker asks for the full catalogue list too, so it can offer
+    // a "Show incompatible" toggle without a second request.
+    let listed: Vec<Value> = if include_all {
+        let fetched = if source == "curseforge" {
+            curseforge_versions(&project, "", "", "mod")
+        } else {
+            mod_versions(&project, "", "")
+        };
+        fetched.unwrap_or_else(|_| versions.clone())
+    } else {
+        versions.clone()
+    };
     let mut rows: Vec<Value> = Vec::new();
-    for version in versions.iter().take(60) {
+    for version in listed.iter().take(if include_all { 80 } else { 60 }) {
         let file = primary_file(version);
         let version_id = val_str(version.get("id"));
         let mut version_number = val_str(version.get("version_number"));
@@ -2155,6 +2173,13 @@ fn mods_versions_available(state: &Arc<AppState>, args: &[Value]) -> Value {
             "filename": file_name,
             "size": int_of(file.as_ref().and_then(|item| item.get("size")), 0),
             "installed": installed,
+            "compatible": compatible_ids.contains(&val_str(version.get("id"))),
+            "changelog": val_str(version.get("changelog")),
+            "loaders": version.get("loaders").cloned().unwrap_or(json!([])),
+            "game_versions": version
+                .get("game_versions")
+                .cloned()
+                .unwrap_or(json!([])),
         }));
     }
     json!({

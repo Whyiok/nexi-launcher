@@ -43,27 +43,30 @@ const SOURCE_LABELS = { modrinth: "Modrinth", curseforge: "CurseForge" };
 
 const CONTENT_KINDS = {
   mod: {
-    title: "Mods", plural: "mods", unit: "mod",
+    title: "Mods", plural: "mods", unit: "mod", folder: "mods",
     placeholder: "Search mods by name",
     install: "Install", select: "Select a mod",
   },
   resourcepack: {
     title: "Resource packs", plural: "resource packs", unit: "resource pack",
+    folder: "resourcepacks",
     placeholder: "Search resource packs by name",
     install: "Install", select: "Select a resource pack",
   },
   shader: {
     title: "Shaders", plural: "shaders", unit: "shader pack",
+    folder: "shaderpacks",
     placeholder: "Search shaders by name",
     install: "Install", select: "Select a shader pack",
   },
   modpack: {
-    title: "Modpacks", plural: "modpacks", unit: "modpack",
+    title: "Modpacks", plural: "modpacks", unit: "modpack", folder: "",
     placeholder: "Search modpacks by name",
     install: "Add profile", select: "Select a modpack",
   },
   datapack: {
     title: "Datapacks", plural: "datapacks", unit: "datapack",
+    folder: "datapacks",
     placeholder: "Search datapacks by name",
     install: "Install", select: "Select a datapack",
   },
@@ -74,10 +77,11 @@ let S = {
   player: "", ram: 2, default_ram: 2, java: "", nexi: {},
   accounts: [], active_account: "", account: "", paths: {},
   busy: "", launching: false, launching_slugs: [], game_running: false,
-  game_instance: "", running: [], theme: "mint",
+  game_instance: "", running: [], theme: "white",
   design: "classic",
   color_mode: "dark", language: "en", pet: "axi", version: "",
   snow: true,
+  hide_brand: false,
   onboarded: false, legal_accepted: false,
 };
 let screen = "home";
@@ -105,7 +109,8 @@ const vedit = { key: "", mc: "", loader: "any", build: "", origMc: "",
 const mods = { hits: [], selected: -1, loader: "any", game: "", kind: "mod",
                source: "modrinth",
                key: "", searchedKey: "", busy: false, installed: null,
-               installing: new Map(), viewSeq: 0, installSeq: 0,
+               installing: new Map(), versionsPicked: new Map(),
+               viewSeq: 0, installSeq: 0,
                statusSeq: 0, statusLoading: false, profile: "",
                checked: new Set(), checkedHits: new Map(), query: "", offset: 0, total: 0,
                rowStatus: new Map(), rowUpdates: null, rowUpdatesKey: "",
@@ -137,6 +142,7 @@ const gameLogs = {
 const shots = {
   timer: null, key: "", open: null, list: [], index: 0, slug: "",
   zoom: 1, panX: 0, panY: 0, bound: false, copyTimer: 0,
+  origin: null, closing: false, hideTimer: 0, animTimer: 0, token: 0,
 };
 
 const createLogLines = [];
@@ -153,7 +159,7 @@ async function callQuiet(method, ...args) {
   }
   try {
     const result = (await bridge[method](...args)) ?? {};
-    rememberResultBackup(result);
+    rememberResultBackup(result, method);
     return result;
   } catch (err) {
     return { error: String((err && err.message) || err) };
@@ -167,7 +173,7 @@ async function call(method, ...args) {
   }
   try {
     const result = (await bridge[method](...args)) ?? {};
-    rememberResultBackup(result);
+    rememberResultBackup(result, method);
     // Bridge methods report failures as {ok: false, error}. Show them even if
     // the caller only puts the message in the status bar. Polling is exempt:
     // if the backend dies it fails continuously and one toast is enough.
@@ -237,39 +243,110 @@ const statusLog = [];
 const STATUS_LOG_LIMIT = 60;
 let statusCopyTimer = 0;
 let historyCopyTimer = 0;
-/* Snapshot id returned by the last bridge call that changed the build. It is
-   attached to the next status line that shows the result of that call. */
-let pendingStatusBackup = null;
-const STATUS_BACKUP_TTL = 15000;
+/* How long the automatic entry of an action may be adopted by the status line
+   its screen shows, and how recent a status line must be to receive the
+   rollback point of a bridge call that just resolved. */
+const STATUS_AUTO_ADOPT_MS = 2000;
+/* A status event that arrived just before the matching bridge call resolved
+   may be sitting at the end of the log; only lines this fresh are adopted. */
+const STATUS_BACKUP_MATCH_MS = 5000;
 
-function rememberResultBackup(result) {
+/* Readable outcome for actions that report their result without a message. */
+const STATUS_ACTION_LABELS = {
+  content_install: "Content installed.",
+  content_uninstall: "Content removed.",
+  content_update: "Content updated.",
+  pack_install: "Resource pack installed.",
+  pack_uninstall: "Resource pack removed.",
+  pack_update: "Resource pack updated.",
+  profile_file_write: "File saved.",
+  profile_file_rename: "Item renamed.",
+  profile_file_delete: "Item deleted.",
+  profile_file_mkdir: "Folder created.",
+  profile_file_create: "File created.",
+  profile_file_import: "Files imported.",
+  profile_file_undo: "Change undone.",
+  profile_file_redo: "Change redone.",
+  profile_trash_restore: "File restored.",
+  loader_install: "Loader installed.",
+  packs_save: "Pack list saved.",
+  pack_action: "Resource pack changed.",
+  pack_toggle: "Resource pack switched.",
+  modpack_update: "Modpack updated.",
+  servers_save: "Servers saved.",
+  optimize_apply: "Optimization applied.",
+  optimize_disable: "Optimization turned off.",
+  update_instance: "Profile updated.",
+  verify_files: "Game files checked.",
+  mods_fix_conflicts: "Mod conflicts fixed.",
+  apply_game_defaults: "Game defaults written.",
+  instance_set_java_args: "Java arguments saved.",
+  instance_apply_jvm: "JVM preset applied.",
+  instance_set_auto_backup: "Backup option saved.",
+  instance_set_account: "Profile account changed.",
+  instance_optimize: "Profile optimized.",
+  set_ram: "Profile memory updated.",
+  set_game_defaults: "Game defaults saved.",
+  mods_install: "Mod installed.",
+  mods_uninstall: "Mod removed.",
+  mods_update: "Mod updated.",
+  mods_update_all: "Mods updated.",
+  mods_change_version: "Mod version changed.",
+  mods_toggle: "Mod switched.",
+  mods_ignore_conflict: "Mod conflict ignored.",
+  mods_fix_apply: "Mod problems fixed.",
+  mods_install_missing: "Missing mods installed.",
+  crash_fix: "Launch problem fixed.",
+  crash_apply: "Crash fixes applied.",
+  set_profile_icon: "Profile icon updated.",
+  clear_profile_icon: "Profile icon removed.",
+  set_profile_banner: "Build banner updated.",
+  clear_profile_banner: "Build banner removed.",
+  shared_sync: "Shared build synced.",
+  vcs_restore: "Change rolled back.",
+};
+
+function statusActionResultLabel(method) {
+  return STATUS_ACTION_LABELS[method] || "Done.";
+}
+
+function rememberResultBackup(result, method = "") {
   if (!result || result.backup_id === undefined || result.backup_id === null) return;
   const id = String(result.backup_id).trim();
   if (!id) return;
-  pendingStatusBackup = {
-    id,
-    message: String(result.message || "").trim(),
-    at: Date.now(),
+  const now = Date.now();
+  const message = String(result.message || "").trim();
+  // A status event can reach the history before the bridge call resolves;
+  // attach the rollback id to that entry right away instead of losing it.
+  if (message) {
+    for (let i = statusLog.length - 1; i >= 0; i -= 1) {
+      const entry = statusLog[i];
+      const age = now - (entry.at || 0);
+      if (age > STATUS_BACKUP_MATCH_MS) break;
+      if (entry.backupId || entry.error) continue;
+      if (entry.text === message || entry.text.includes(message)
+          || message.includes(entry.text)) {
+        entry.backupId = id;
+        if (statusHistoryIsOpen()) renderStatusHistory();
+        return;
+      }
+    }
+  }
+  // No matching status line was recorded yet. Keep the outcome in the history
+  // with its rollback point; when the screen reports its own wording for this
+  // action right after the call returns, recordStatus() adopts this entry.
+  const entry = {
+    text: message || statusActionResultLabel(method),
+    error: false,
+    time: statusClock(),
+    backupId: id,
+    auto: true,
+    placeholder: !message,
+    at: now,
   };
-}
-
-function takeStatusBackup(text, error) {
-  const pending = pendingStatusBackup;
-  if (!pending) return "";
-  if (Date.now() - pending.at > STATUS_BACKUP_TTL) {
-    pendingStatusBackup = null;
-    return "";
-  }
-  const value = String(text == null ? "" : text).trim();
-  const matches = !pending.message || pending.message === value
-    || value.includes(pending.message) || pending.message.includes(value);
-  if (error) {
-    if (matches) pendingStatusBackup = null;
-    return "";
-  }
-  if (!matches) return "";
-  pendingStatusBackup = null;
-  return pending.id;
+  statusLog.push(entry);
+  if (statusLog.length > STATUS_LOG_LIMIT) statusLog.shift();
+  if (statusHistoryIsOpen()) renderStatusHistory();
 }
 
 function statusClock() {
@@ -278,23 +355,49 @@ function statusClock() {
   return `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
 }
 
-function recordStatus(text, error) {
+function recordStatus(text, error = false, backupOverride = undefined) {
   const value = String(text == null ? "" : text).trim();
   if (!value) return;
-  const backupId = takeStatusBackup(value, !!error);
+  const now = Date.now();
+  const hasOverride = backupOverride !== undefined;
+  const overrideId = hasOverride ? String(backupOverride || "") : "";
   const last = statusLog[statusLog.length - 1];
+  // The action just finished and left an automatic entry: the status line the
+  // screen shows now is its outcome, so reuse the entry and keep its rollback
+  // point instead of adding a second line for the same action. Require the
+  // line to match (or the entry to be a placeholder) so an unrelated status
+  // that arrives in the same couple of seconds cannot steal the rollback point.
+  if (last && last.auto && last.backupId && !error
+      && (last.placeholder || last.text === value)
+      && now - (last.at || 0) <= STATUS_AUTO_ADOPT_MS
+      // A batch records its own combined outcome; keep the individual item's
+      // rollback point on its entry unless both point at the same snapshot.
+      && (!hasOverride || overrideId === last.backupId)) {
+    last.text = value;
+    last.error = false;
+    last.time = statusClock();
+    last.at = now;
+    last.auto = false;
+    last.placeholder = false;
+    if (hasOverride) last.backupId = overrideId;
+    return;
+  }
   // Status bars often repeat the same line while a job runs; keep one entry
   // and just refresh its time instead of flooding the history.
   if (last && last.text === value && last.error === !!error) {
     last.time = statusClock();
-    if (backupId) last.backupId = backupId;
+    last.at = now;
+    last.auto = false;
+    last.placeholder = false;
+    if (hasOverride) last.backupId = overrideId;
     return;
   }
   statusLog.push({
     text: value,
     error: !!error,
     time: statusClock(),
-    backupId: backupId || "",
+    backupId: hasOverride ? overrideId : "",
+    at: now,
   });
   if (statusLog.length > STATUS_LOG_LIMIT) statusLog.shift();
 }
@@ -563,6 +666,23 @@ function screenStatus(name, text, error = false) {
   if (!node) return;
   node.textContent = text;
   node.classList.toggle("error", !!error);
+  // Actions on these screens report their outcome on a screen-local bar.
+  // When the backend returned a rollback point for such a call, confirm its
+  // automatic history entry so the history keeps the line with its button.
+  if (text && !error) {
+    const last = statusLog[statusLog.length - 1];
+    const value = String(text).trim();
+    if (last && last.auto && last.backupId
+        && (last.placeholder || last.text === value)
+        && Date.now() - (last.at || 0) <= STATUS_AUTO_ADOPT_MS) {
+      last.text = value || last.text;
+      last.time = statusClock();
+      last.at = Date.now();
+      last.auto = false;
+      last.placeholder = false;
+      if (statusHistoryIsOpen()) renderStatusHistory();
+    }
+  }
   if (error && text) showErrorToast(text, "Error");
 }
 
@@ -921,14 +1041,13 @@ const FILL_CONTAINERS = [
   "#tabs", "#side-nav", "#detail-tabs",
   "#skin-library-seg",
   "#kind-seg", "#source-seg", "#loader-seg", "#loaders-seg",
-  "#mode-seg", "#lang-seg", "#winter-seg", "#nav-seg", "#builds-seg",
+  "#mode-seg", "#lang-seg", "#winter-seg", "#brand-seg",
+  "#nav-seg", "#builds-seg",
   "#pet-switch",
   "#settings-tabs", "#logs-tabs",
   "#welcome-mode", "#welcome-design",
   ".home-view-tabs", "#welcome-pack-sources",
 ];
-
-const hoverButtons = new WeakMap();
 
 function segActiveButton(container) {
   return [...container.querySelectorAll(":scope > button")].find(
@@ -981,100 +1100,25 @@ function updateAllSegFills(instant = false, skip = null) {
   }
 }
 
-/* The translucent pill that follows the pointer over the buttons. */
+/* The pill that followed the pointer over the buttons has been removed.
+   These stay as no-op hooks because other modules still call them. */
 
-function updateSegHover(container, instant = false) {
-  if (!container) return;
-  // Official segmented buttons provide their own hover state layer.
-  if (container.classList.contains("m3-seg")) return;
-  let pill = container.querySelector(".seg-hover");
-  if (!pill) {
-    pill = document.createElement("span");
-    pill.className = "seg-hover";
-    pill.setAttribute("aria-hidden", "true");
-    container.appendChild(pill);
-  }
-  const button = hoverButtons.get(container) || null;
-  if (!button || !button.isConnected || button.disabled
-      || button.parentElement !== container || !button.offsetWidth) {
-    pill.classList.remove("on");
-    return;
-  }
-  const snap = instant || !pill.classList.contains("animate");
-  if (snap) pill.classList.add("instant");
-  pill.style.width = `${button.offsetWidth}px`;
-  pill.style.height = `${button.offsetHeight}px`;
-  pill.style.transform =
-    `translate(${button.offsetLeft}px, ${button.offsetTop}px)`;
-  if (!pill.classList.contains("animate")) {
-    requestAnimationFrame(() => {
-      pill.classList.add("animate");
-      pill.classList.remove("instant");
-    });
-  } else if (snap) {
-    requestAnimationFrame(() => pill.classList.remove("instant"));
-  }
-  pill.classList.add("on");
-}
+function updateSegHover() {}
 
-function updateAllSegHovers() {
-  for (const selector of FILL_CONTAINERS) {
-    updateSegHover($(selector));
-  }
-}
+function updateAllSegHovers() {}
 
-function resetSegHovers() {
-  for (const selector of FILL_CONTAINERS) {
-    const container = $(selector);
-    if (!container) continue;
-    hoverButtons.delete(container);
-    updateSegHover(container);
-  }
-}
+function resetSegHovers() {}
 
-function initSegHover() {
-  for (const selector of FILL_CONTAINERS) {
-    const container = $(selector);
-    if (!container) continue;
-    container.addEventListener("pointerover", (event) => {
-      const button = event.target.closest("button");
-      if (!button || button.parentElement !== container) return;
-      if (button.disabled) {
-        if (!hoverButtons.has(container)) return;
-        hoverButtons.delete(container);
-        updateSegHover(container);
-        return;
-      }
-      // The active button already sits on the solid fill; a second
-      // translucent pill on top of it would only muddy the accent.
-      if (button.classList.contains("on")
-          || button.classList.contains("active")) {
-        if (!hoverButtons.has(container)) return;
-        hoverButtons.delete(container);
-        updateSegHover(container);
-        return;
-      }
-      if (hoverButtons.get(container) === button) return;
-      hoverButtons.set(container, button);
-      updateSegHover(container);
-    });
-    container.addEventListener("pointerleave", () => {
-      if (!hoverButtons.has(container)) return;
-      hoverButtons.delete(container);
-      updateSegHover(container);
-    });
-  }
-}
+function initSegHover() {}
 
 /* The sidebar animates its width when the panel expands or collapses, and the
    sub-tabs inside it resize on almost every frame. Measuring the sliding fill
    once at the start of that animation leaves it at the old width, so the rail
-   is watched and both pills are pinned to their button every frame. */
+   is watched and its fill is pinned to the active button every frame. */
 function syncRailSegments() {
   const container = $("#side-nav");
   if (!container) return;
   updateSegFill(container, true);
-  updateSegHover(container, true);
 }
 
 let railObserver = null;
@@ -1278,3 +1322,143 @@ function upgradeSelect(select) {
 function upgradeSelects() {
   $$("select").forEach(upgradeSelect);
 }
+
+/* --------------------------------------------- truncated labels tooltip */
+
+/* Any label cut off with an ellipsis reveals its full text on hover. The
+   tooltip sits on <body> with fixed positioning so scroll containers and
+   clipping panels can never trim it; labels that already carry a title
+   (or the rail cards with their own floating tip) are left alone. */
+const ellipsisTip = $("#ellipsis-tip");
+let ellipsisTipTarget = null;
+
+function hideEllipsisTip() {
+  ellipsisTipTarget = null;
+  if (ellipsisTip) ellipsisTip.classList.remove("show");
+}
+
+function truncatedLabelFor(node) {
+  let el = node && node.nodeType === 1 ? node : node && node.parentElement;
+  while (el && el !== document.body && el !== document.documentElement) {
+    if (el.closest("#profile-tip, #ellipsis-tip")) return null;
+    const card = el.closest(".profile-card");
+    // The narrow rail already shows its own floating tip for every card;
+    // wider lists have no tip, so their cut-off names use this one.
+    if (card && card.closest(".side")
+        && !document.body.classList.contains("side-expanded")
+        && !card.closest(".rail-wide")) return null;
+    if (el.closest("[title]")) return null;
+    if (!(el instanceof HTMLElement)) {
+      el = el.parentElement;
+      continue;
+    }
+    const tag = el.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT"
+        || tag === "OPTION" || tag === "OPTGROUP") {
+      el = el.parentElement;
+      continue;
+    }
+    if (!(el instanceof HTMLInputElement)) {
+      const style = getComputedStyle(el);
+      const clipsY = style.overflowY === "hidden" || style.overflowY === "clip";
+      const clippedLine = style.textOverflow === "ellipsis"
+        && (style.overflowX === "hidden" || style.overflowX === "clip")
+        && el.scrollWidth > el.clientWidth + 1;
+      const clamped = clipsY && style.webkitLineClamp
+        && style.webkitLineClamp !== "none"
+        && el.scrollHeight > el.clientHeight + 1;
+      if (clippedLine || clamped) {
+        const text = (el.textContent || "").replace(/\s+/g, " ").trim();
+        if (text) return { el, text };
+      }
+    }
+    el = el.parentElement;
+  }
+  return null;
+}
+
+function showEllipsisTip(target) {
+  if (!ellipsisTip) return;
+  ellipsisTip.textContent = target.text;
+  ellipsisTip.classList.add("show");
+  const rect = target.el.getBoundingClientRect();
+  const tipRect = ellipsisTip.getBoundingClientRect();
+  const viewW = window.innerWidth;
+  const viewH = window.innerHeight;
+  const left = Math.max(8,
+    Math.min(rect.left + rect.width / 2 - tipRect.width / 2,
+             viewW - tipRect.width - 8));
+  let top = rect.bottom + 8;
+  if (top + tipRect.height > viewH - 8) top = rect.top - tipRect.height - 8;
+  ellipsisTip.style.left = `${Math.max(8, left)}px`;
+  ellipsisTip.style.top = `${Math.max(8, top)}px`;
+  ellipsisTipTarget = target.el;
+}
+
+if (ellipsisTip) {
+  document.addEventListener("pointerover", (event) => {
+    const target = truncatedLabelFor(event.target);
+    if (!target) {
+      if (ellipsisTipTarget) hideEllipsisTip();
+      return;
+    }
+    if (ellipsisTipTarget === target.el) return;
+    showEllipsisTip(target);
+  });
+  document.addEventListener("pointerout", (event) => {
+    if (!ellipsisTipTarget) return;
+    if (event.relatedTarget && ellipsisTipTarget.contains(event.relatedTarget)) {
+      return;
+    }
+    hideEllipsisTip();
+  });
+  document.addEventListener("pointerdown", hideEllipsisTip, true);
+  document.addEventListener("scroll", hideEllipsisTip, true);
+  window.addEventListener("resize", hideEllipsisTip);
+  window.addEventListener("blur", hideEllipsisTip);
+}
+
+/* ------------------------------------------------------------- modal blur */
+
+/* While a modal dialog is on screen the page behind it is blurred directly
+   (WebView2 does not always paint backdrop-filter), except the window buttons
+   so close, minimise and maximise stay usable. The class also drops the
+   notification stacks below the dialog layer so they never cover its buttons. */
+const DIALOG_MODAL_SELECTOR = '[role="dialog"][aria-modal="true"]';
+let dialogSyncFrame = 0;
+
+function dialogVisible(node) {
+  if (!node || !node.isConnected) return false;
+  if (node.hidden || node.classList.contains("hidden")) return false;
+  // Docked progress cards (Optimize / Download) float over the app while the
+  // rest stays usable, so they must not blur or lock the page.
+  if (node.classList.contains("docked")) return false;
+  const rect = node.getBoundingClientRect();
+  if (rect.width < 2 || rect.height < 2) return false;
+  const style = getComputedStyle(node);
+  return style.display !== "none" && style.visibility !== "hidden";
+}
+
+function syncDialogOpen() {
+  dialogSyncFrame = 0;
+  let open = false;
+  for (const node of document.querySelectorAll(DIALOG_MODAL_SELECTOR)) {
+    if (dialogVisible(node)) {
+      open = true;
+      break;
+    }
+  }
+  document.body.classList.toggle("dialog-open", open);
+}
+
+function queueDialogSync() {
+  if (dialogSyncFrame) return;
+  dialogSyncFrame = requestAnimationFrame(syncDialogOpen);
+}
+
+new MutationObserver(queueDialogSync).observe(document.documentElement, {
+  subtree: true, childList: true, attributes: true,
+  attributeFilter: ["class", "hidden", "style", "aria-modal", "aria-hidden"],
+});
+window.addEventListener("resize", queueDialogSync);
+syncDialogOpen();

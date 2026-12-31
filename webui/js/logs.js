@@ -2,6 +2,9 @@
 
 /* ------------------------------------------------------------------ logs */
 
+/* At most this many lines are kept in a viewer's DOM; older lines are dropped. */
+const LOG_BUFFER_LIMIT = 2000;
+
 function canvasText(text) {
   return elem("span", "log-line", text + "\n");
 }
@@ -25,13 +28,14 @@ function appendLines(lines, cls, state = logs) {
   if (!lines.length) return;
   const consoleEl = $(state.el);
   if (!consoleEl) return;
-  // The launcher log keeps the reader's scroll position when new lines
-  // arrive; only the in-profile game log follows the tail. `overflow-anchor`
-  // is disabled in CSS so the browser does not shift the viewport on its own.
-  const keepPosition = state === logs;
+  // Cap a single burst (for example opening a large log) so the page never
+  // builds thousands of nodes only to drop them again right away.
+  const limit = LOG_BUFFER_LIMIT;
+  const incoming = lines.length > limit ? lines.slice(lines.length - limit) : lines;
+  const follow = state.stick && state.visible();
   const previousTop = consoleEl.scrollTop;
   const fragment = document.createDocumentFragment();
-  for (const line of lines) {
+  for (const line of incoming) {
     const clean = line.replace(/\r$/, "");
     const span = elem("span", "log-line " + (cls !== undefined ? cls : lineClass(clean)), clean + "\n");
     state.buffer.push(span);
@@ -39,25 +43,33 @@ function appendLines(lines, cls, state = logs) {
   }
   consoleEl.appendChild(fragment);
   const removed = trimBuffer(state, consoleEl);
-  if (keepPosition) {
+  if (follow) {
+    consoleEl.scrollTop = consoleEl.scrollHeight;
+  } else if (removed > 0) {
     // Removing old lines above the viewport would pull the text up; put that
     // height back so the visible lines stay exactly where they were.
-    if (removed > 0) {
-      consoleEl.scrollTop = Math.max(0, previousTop - removed);
-    }
-  } else if (state.visible() && state.stick) {
-    consoleEl.scrollTop = consoleEl.scrollHeight;
+    consoleEl.scrollTop = Math.max(0, previousTop - removed);
   }
 }
 
 function trimBuffer(state, consoleEl) {
+  const excess = state.buffer.length - LOG_BUFFER_LIMIT;
+  if (excess <= 0) return 0;
   let removed = 0;
-  while (state.buffer.length > 2000) {
-    const old = state.buffer.shift();
-    if (!old || !old.parentNode) continue;
-    if (consoleEl) removed += old.offsetHeight;
-    old.parentNode.removeChild(old);
+  // Measure the outgoing lines while they are still laid out. Reading
+  // offsetHeight after every removeChild would force one full layout per line
+  // and freeze the window when opening a big log.
+  if (consoleEl) {
+    for (let i = 0; i < excess; i += 1) {
+      const node = state.buffer[i];
+      if (node && node.parentNode === consoleEl) removed += node.offsetHeight;
+    }
   }
+  for (let i = 0; i < excess; i += 1) {
+    const old = state.buffer[i];
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+  }
+  state.buffer.splice(0, excess);
   return removed;
 }
 
@@ -122,7 +134,8 @@ async function shareLogOnMclogs(kind, button, slug) {
 async function openLogs() {
   stopLogsTimer();
   clearLogsView(logs);
-  logs.stick = false;
+  // A freshly opened log follows the tail until the reader scrolls up.
+  logs.stick = true;
   const result = await call("logs_open");
   const sub = $("#logs-sub");
   sub.dataset.path = result.path || "";
@@ -133,6 +146,8 @@ async function openLogs() {
   } else {
     appendText(result.text, undefined, logs);
   }
+  const consoleEl = $(logs.el);
+  if (consoleEl) consoleEl.scrollTop = consoleEl.scrollHeight;
   if (logs.visible()) startLogsTimer();
 }
 

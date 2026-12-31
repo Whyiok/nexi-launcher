@@ -234,6 +234,14 @@ fn method_backup_label(method: &str) -> Option<&'static str> {
         "instance_set_auto_backup" => "changing the backup option",
         "instance_set_account" => "changing the profile account",
         "instance_optimize" => "optimizing the profile",
+        "set_ram" => "changing the profile memory",
+        "set_game_defaults" => "changing the game defaults",
+        "mods_ignore_conflict" => "ignoring a mod conflict",
+        "crash_fix" => "fixing a launch problem",
+        "crash_apply" => "applying crash fixes",
+        "clear_profile_icon" => "removing the profile icon",
+        "clear_profile_banner" => "removing the profile banner",
+        "shared_sync" => "syncing the shared build",
         _ => return None,
     })
 }
@@ -244,6 +252,10 @@ fn method_slug_arg(method: &str) -> Option<usize> {
     Some(match method {
         "content_install" | "content_update" | "pack_install" | "pack_update" => 6,
         "content_uninstall" | "pack_uninstall" => 3,
+        "mods_install" | "mods_update" | "mods_change_version" => 5,
+        "mods_uninstall" | "mods_toggle" | "mods_ignore_conflict"
+        | "mods_install_missing" => 2,
+        "mods_update_all" | "mods_fix_apply" | "crash_fix" | "crash_apply" => 1,
         "packs_save" | "pack_action" | "pack_toggle" | "modpack_update"
         | "servers_save" => 0,
         "mods_fix_conflicts" => 1,
@@ -258,6 +270,11 @@ pub fn auto_backup_for_method(state: &Arc<AppState>, method: &str, args: &[Value
         return;
     };
     if method == "pack_action" && arg_str_at(args, 2) == "open" {
+        return;
+    }
+    // Custom Java is a launcher-wide setting outside the profile snapshot, so
+    // a rollback point for it would not undo anything.
+    if method == "crash_fix" && arg_str_at(args, 0) == "reset_java" {
         return;
     }
     if method == "content_install" && arg_str_at(args, 0) == "modpack" {
@@ -456,6 +473,22 @@ pub fn vcs_restore(app: &Arc<AppState>, args: &[Value]) -> Result<Value, String>
     {
         let mut core = app.core.lock().unwrap();
         core.refresh_instances(Some(slug.clone()));
+        // The memory box reads the global value, while the snapshot restores
+        // the profile's own ``ram`` entry. Keep them in sync after a rollback.
+        if core.selected_slug == slug {
+            if let Some(ram) = core
+                .instances
+                .iter()
+                .find(|item| util::str_of(item.get("_slug")) == slug)
+                .and_then(|item| util::value_as_i64(item.get("ram")))
+                .map(|ram| ram.clamp(crate::config::RAM_MIN, crate::config::RAM_MAX))
+            {
+                if ram != core.ram {
+                    core.ram = ram;
+                    core.save();
+                }
+            }
+        }
     }
     let written = util::value_as_i64(restored.get("written")).unwrap_or(0);
     let removed = util::value_as_i64(restored.get("removed")).unwrap_or(0);

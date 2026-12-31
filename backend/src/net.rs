@@ -605,6 +605,7 @@ where
             .map(|ext| ext.to_string_lossy().to_string())
             .unwrap_or_default()
     ));
+    let result = (|| -> Result<u64, String> {
     let agent = agent(Duration::from_secs(timeout_secs));
     let mut candidates = Vec::new();
     if modrinth_mirror_enabled() {
@@ -670,4 +671,9 @@ where
     fs::rename(&tmp, target).map_err(|error| error.to_string())?;
     on_progress(done, total.max(done));
     Ok(done)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
 }

@@ -1745,6 +1745,7 @@ fn mods_install(
     game_version: &str,
     source: &str,
     instance_slug: &str,
+    version_id: &str,
 ) -> Value {
     let source = content_source(source);
     let (instance, profile_game, detected) = instance_game(state, instance_slug);
@@ -1784,9 +1785,25 @@ fn mods_install(
                 "error": format!("No files for {where_text}{suffix}."),
             }));
         }
+        let selected = if version_id.is_empty() {
+            versions[0].clone()
+        } else {
+            match versions
+                .iter()
+                .find(|version| val_str(version.get("id")) == version_id)
+            {
+                Some(found) => found.clone(),
+                None => {
+                    return Ok(json!({
+                        "ok": false,
+                        "error": "The selected version is not available for this profile.",
+                    }));
+                }
+            }
+        };
         let mut state_map = read_mods_state(&root);
         let mut pending: VecDeque<Value> = VecDeque::new();
-        pending.push_back(versions[0].clone());
+        pending.push_back(selected);
         let mut handled: HashSet<String> = HashSet::new();
         let mut installed: Vec<String> = Vec::new();
         while !pending.is_empty() && handled.len() < 25 {
@@ -3557,6 +3574,7 @@ pub fn content_install(state: &Arc<AppState>, args: &[Value]) -> Result<Value, S
     let instance_slug = arg_str(args, 6);
     let title = arg_str(args, 7);
     let icon_url = arg_str(args, 8);
+    let version_id = arg_str(args, 9);
     if kind == "mod" {
         return Ok(mods_install(
             state,
@@ -3566,6 +3584,7 @@ pub fn content_install(state: &Arc<AppState>, args: &[Value]) -> Result<Value, S
             &game_version,
             &source,
             &instance_slug,
+            &version_id,
         ));
     }
     if kind == "modpack" {

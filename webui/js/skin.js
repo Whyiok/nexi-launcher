@@ -1406,10 +1406,11 @@ function renderSkinCapes() {
   if (!grid) return;
   grid.replaceChildren();
   const hint = $("#skin-cape-hint");
-  const items = skinPicker.capes || [];
+  const skinsDisabled = S.mojang_skins === false;
+  const items = skinsDisabled ? [] : (skinPicker.capes || []);
   const account = (S.accounts || []).find((item) => item.id === skin.account);
   const online = Boolean(account && account.type === "microsoft");
-  const loading = skinPicker.capesBusy && !items.length;
+  const loading = !skinsDisabled && skinPicker.capesBusy && !items.length;
 
   if (loading) {
     for (let i = 0; i < 3; i += 1) {
@@ -1452,7 +1453,9 @@ function renderSkinCapes() {
   }
 
   if (hint) {
-    hint.textContent = loading ? "Loading the capes…"
+    hint.textContent = skinsDisabled
+      ? "Fetching skins from Mojang is disabled in Settings."
+      : loading ? "Loading the capes…"
       : skinPicker.capesError
       || (!online ? "Sign in with a Microsoft account to change the cape."
         : items.length ? "Choose a cape to enable it, or None to hide it."
@@ -1498,6 +1501,19 @@ function skinEditOpen() {
    fetched again when the account changes, the dialog reopens after a failure
    or a cape is switched. */
 async function loadSkinCapes(force = false) {
+  if (S.mojang_skins === false) {
+    skinPicker.capesSeq += 1;
+    skinPicker.capesBusy = false;
+    skinPicker.capes = [];
+    skinPicker.cape = "";
+    skinPicker.capesError = "";
+    skinPicker.capesFor = skin.account;
+    skinPicker.capesOk = false;
+    skinPicker.capePending.clear();
+    setCapePreview("");
+    if (skinEditOpen()) renderSkinCapes();
+    return;
+  }
   if (!force && skinPicker.capesFor === skin.account && skinPicker.capesOk) {
     renderSkinCapes();
     return;

@@ -330,14 +330,6 @@ function bindWorldMap() {
     if (mapView.open && mapView.url) mapFit();
   });
 
-  $("#home-worlds").addEventListener("click", (event) => {
-    const button = event.target.closest(".home-world-map");
-    if (!button) return;
-    event.preventDefault();
-    event.stopPropagation();
-    openWorldMap(button.dataset.slug, button.dataset.world,
-      button.dataset.name, button.dataset.profile);
-  });
 }
 
 bindWorldMap();

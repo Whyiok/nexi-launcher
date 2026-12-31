@@ -17,7 +17,7 @@ use crate::protocol::Bridge;
 use crate::util;
 
 pub const THEMES: [&str; 7] = ["mint", "orange", "indigo", "white", "red", "yellow", "custom"];
-pub const DESIGNS: [&str; 2] = ["classic", "material"];
+pub const DESIGNS: [&str; 3] = ["classic", "material", "ore"];
 pub const NAV_POSITIONS: [&str; 2] = ["top", "left"];
 pub const BUILDS_POSITIONS: [&str; 2] = ["side", "profiles"];
 pub const PETS: [&str; 1] = ["axi"];
@@ -38,6 +38,7 @@ pub struct Core {
     pub design: String,
     pub color_mode: String,
     pub snow: bool,
+    pub hide_brand: bool,
     pub language: String,
     pub nav_position: String,
     pub side_expanded: bool,
@@ -46,6 +47,9 @@ pub struct Core {
     pub vcs_folder: String,
     pub pet: String,
     pub pet_spot: String,
+    pub home_pick: Value,
+    pub home_favorites: Vec<String>,
+    pub home_hidden: Vec<String>,
     pub onboarded: bool,
     pub legal_accepted: bool,
     pub java_path: String,
@@ -54,6 +58,7 @@ pub struct Core {
     pub proxy: String,
     pub dns: String,
     pub modrinth_mirror: bool,
+    pub mojang_skins: bool,
     pub nexi_base_url: String,
     pub instances: Vec<Value>,
     pub accounts: Vec<Value>,
@@ -102,6 +107,65 @@ fn load_settings() -> Value {
 
 fn int_or(value: Option<Value>, default: i64) -> i64 {
     util::value_as_i64(value.as_ref()).unwrap_or(default)
+}
+
+/// Clean the Home selection: chosen build plus an optional world/server.
+pub fn normalize_home_pick(value: Option<Value>) -> Value {
+    let Some(Value::Object(map)) = value else {
+        return json!({});
+    };
+    let slug = util::str_of(map.get("slug")).trim().to_string();
+    if slug.is_empty() {
+        return json!({});
+    }
+    let kind = util::str_of(map.get("kind")).trim().to_lowercase();
+    let wanted = if kind == "world" {
+        Some(("world", "world"))
+    } else if kind == "server" {
+        Some(("server", "server"))
+    } else {
+        None
+    };
+    if let Some((field, _)) = wanted {
+        let target = util::str_of(map.get(field)).trim().to_string();
+        if !target.is_empty() {
+            let stored_name = util::str_of(map.get("name")).trim().to_string();
+            let name = if stored_name.is_empty() {
+                target.clone()
+            } else {
+                stored_name
+            };
+            let mut pick = Map::new();
+            pick.insert("slug".into(), json!(slug));
+            pick.insert("kind".into(), json!(field));
+            pick.insert(field.into(), json!(target));
+            pick.insert("name".into(), json!(name));
+            return Value::Object(pick);
+        }
+    }
+    json!({"slug": slug, "kind": ""})
+}
+
+/// Clean a list of Home item keys (favorites / hidden cards).
+pub fn normalize_home_keys(value: Option<Value>) -> Vec<String> {
+    let Some(Value::Array(items)) = value else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = Vec::new();
+    for item in items {
+        let text = util::str_of(Some(&item)).trim().to_string();
+        if text.is_empty() || text.chars().count() > 400 {
+            continue;
+        }
+        if out.iter().any(|existing| existing.eq_ignore_ascii_case(&text)) {
+            continue;
+        }
+        out.push(text);
+        if out.len() >= 500 {
+            break;
+        }
+    }
+    out
 }
 
 pub fn normalize_defaults(value: Option<&Value>) -> Value {
@@ -263,7 +327,7 @@ impl Core {
         };
         let theme = {
             let value = crate::util::str_of(saved(&settings, "theme").as_ref()).trim().to_lowercase();
-            if THEMES.contains(&value.as_str()) { value } else { "mint".into() }
+            if THEMES.contains(&value.as_str()) { value } else { "white".into() }
         };
         let custom_color = {
             let value = crate::util::str_of(saved(&settings, "custom_color").as_ref());
@@ -278,6 +342,9 @@ impl Core {
             if value == "light" || value == "dark" { value } else { "dark".into() }
         };
         let snow = saved(&settings, "snow").map(|v| util::truthy(Some(&v))).unwrap_or(true);
+        let hide_brand = saved(&settings, "hide_brand")
+            .map(|v| util::truthy(Some(&v)))
+            .unwrap_or(false);
         let language = {
             let value = crate::util::str_of(saved(&settings, "language").as_ref()).trim().to_lowercase();
             if value == "ru" || value == "en" { value } else { "en".into() }
@@ -324,6 +391,10 @@ impl Core {
         };
         // Axi always sits at the bottom edge of the main panel.
         let pet_spot = "main".to_string();
+        // The build, world or server picked on Home; restored on next launch.
+        let home_pick = normalize_home_pick(saved(&settings, "home_pick"));
+        let home_favorites = normalize_home_keys(saved(&settings, "home_favorites"));
+        let home_hidden = normalize_home_keys(saved(&settings, "home_hidden"));
         let onboarded = saved(&settings, "onboarded").map(|v| util::truthy(Some(&v))).unwrap_or(false);
         let legal_accepted = saved(&settings, "legal_accepted")
             .map(|v| util::truthy(Some(&v)))
@@ -361,6 +432,11 @@ impl Core {
         let modrinth_mirror = saved(&settings, "modrinth_mirror")
             .map(|v| util::truthy(Some(&v)))
             .unwrap_or(false);
+        // When off, the launcher does not fetch skins from Mojang: no cape
+        // list, no cape textures and no avatar heads built from Mojang skins.
+        let mojang_skins = saved(&settings, "mojang_skins")
+            .map(|v| util::truthy(Some(&v)))
+            .unwrap_or(true);
         let (accounts, active_account_id) = read_accounts();
         let mut core = Core {
             player,
@@ -374,6 +450,7 @@ impl Core {
             design,
             color_mode,
             snow,
+            hide_brand,
             language,
             nav_position,
             side_expanded,
@@ -382,6 +459,9 @@ impl Core {
             vcs_folder,
             pet,
             pet_spot,
+            home_pick,
+            home_favorites,
+            home_hidden,
             onboarded,
             legal_accepted,
             java_path,
@@ -390,6 +470,7 @@ impl Core {
             proxy,
             dns,
             modrinth_mirror,
+            mojang_skins,
             nexi_base_url,
             instances: Vec::new(),
             accounts,
@@ -522,6 +603,7 @@ impl Core {
         data.insert("design".into(), json!(self.design));
         data.insert("color_mode".into(), json!(self.color_mode));
         data.insert("snow".into(), json!(self.snow));
+        data.insert("hide_brand".into(), json!(self.hide_brand));
         data.insert("language".into(), json!(self.language));
         data.insert("nav_position".into(), json!(self.nav_position));
         data.insert("side_expanded".into(), json!(self.side_expanded));
@@ -530,6 +612,9 @@ impl Core {
         data.insert("vcs_folder".into(), json!(self.vcs_folder));
         data.insert("pet".into(), json!(self.pet));
         data.insert("pet_spot".into(), json!(self.pet_spot));
+        data.insert("home_pick".into(), self.home_pick.clone());
+        data.insert("home_favorites".into(), json!(self.home_favorites));
+        data.insert("home_hidden".into(), json!(self.home_hidden));
         data.insert("onboarded".into(), json!(self.onboarded));
         data.insert("legal_accepted".into(), json!(self.legal_accepted));
         data.insert("java".into(), json!(self.java_path));
@@ -540,6 +625,7 @@ impl Core {
         data.insert("proxy".into(), json!(self.proxy));
         data.insert("dns".into(), json!(self.dns));
         data.insert("modrinth_mirror".into(), json!(self.modrinth_mirror));
+        data.insert("mojang_skins".into(), json!(self.mojang_skins));
         data.insert("nexi".into(), json!({"base_url": self.nexi_base_url}));
         if let Some(options) = &self.default_game_options {
             if options.is_object() {

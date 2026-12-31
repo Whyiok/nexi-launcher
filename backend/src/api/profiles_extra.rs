@@ -509,47 +509,103 @@ fn is_strictly_inside(base: &Path, target: &Path) -> bool {
 
 #[cfg(windows)]
 fn copy_image_to_clipboard(path: &Path) -> bool {
-    use std::os::windows::process::CommandExt;
-    use std::process::{Command, Stdio};
+    use std::ffi::c_void;
 
-    let escaped = path.to_string_lossy().replace('\'', "''");
-    let script = format!(
-        "Add-Type -AssemblyName System.Windows.Forms;\
-         Add-Type -AssemblyName System.Drawing;\
-         $img=[System.Drawing.Image]::FromFile('{escaped}');\
-         $bmp=New-Object System.Drawing.Bitmap $img;\
-         $ok=$false;\
-         for($i=0;$i -lt 12 -and -not $ok;$i++){{\
-         try{{[System.Windows.Forms.Clipboard]::SetImage($bmp);$ok=$true}}\
-         catch{{Start-Sleep -Milliseconds 80}}}};\
-         if($ok){{[System.Windows.Forms.Clipboard]::Flush()}};\
-         $bmp.Dispose();$img.Dispose();\
-         if(-not $ok){{exit 1}}"
-    );
-    let mut command = Command::new("powershell");
-    command
-        .args(["-NoProfile", "-STA", "-Command", &script])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(0x0800_0000);
-    let Ok(mut child) = command.spawn() else {
+    #[link(name = "user32")]
+    extern "system" {
+        fn OpenClipboard(hwnd: *mut c_void) -> i32;
+        fn EmptyClipboard() -> i32;
+        fn CloseClipboard() -> i32;
+        fn SetClipboardData(format: u32, mem: *mut c_void) -> *mut c_void;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
+        fn GlobalLock(mem: *mut c_void) -> *mut c_void;
+        fn GlobalUnlock(mem: *mut c_void) -> i32;
+        fn GlobalFree(mem: *mut c_void) -> *mut c_void;
+    }
+
+    const GMEM_MOVEABLE: u32 = 0x0002;
+    const CF_DIB: u32 = 8;
+
+    let Ok(bytes) = std::fs::read(path) else {
         return false;
     };
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return status.success(),
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return false;
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            Err(_) => return false,
+    let Ok(image) = image::load_from_memory(&bytes) else {
+        return false;
+    };
+    let rgba = image.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    if width == 0 || height == 0 {
+        return false;
+    }
+
+    // CF_DIB is a BITMAPINFOHEADER followed by bottom-up BGRA pixels. Unlike
+    // the old PowerShell route this needs no helper process, so copy is instant.
+    let row = width as usize * 4;
+    let image_size = row * height as usize;
+    let mut dib = vec![0u8; 40 + image_size];
+    dib[0..4].copy_from_slice(&40u32.to_le_bytes());
+    dib[4..8].copy_from_slice(&(width as i32).to_le_bytes());
+    dib[8..12].copy_from_slice(&(height as i32).to_le_bytes());
+    dib[12..14].copy_from_slice(&1u16.to_le_bytes());
+    dib[14..16].copy_from_slice(&32u16.to_le_bytes());
+    dib[16..20].copy_from_slice(&0u32.to_le_bytes());
+    dib[20..24].copy_from_slice(&(image_size as u32).to_le_bytes());
+    let src = rgba.as_raw();
+    for y in 0..height as usize {
+        let src_row = (height as usize - 1 - y) * row;
+        let dst_row = 40 + y * row;
+        for x in 0..width as usize {
+            let s = src_row + x * 4;
+            let d = dst_row + x * 4;
+            dib[d] = src[s + 2];
+            dib[d + 1] = src[s + 1];
+            dib[d + 2] = src[s];
+            dib[d + 3] = src[s + 3];
         }
+    }
+
+    let mut opened = false;
+    for _ in 0..40 {
+        if unsafe { OpenClipboard(std::ptr::null_mut()) } != 0 {
+            opened = true;
+            break;
+        }
+        // Another app can hold the clipboard for a moment.
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    if !opened {
+        return false;
+    }
+
+    unsafe {
+        if EmptyClipboard() == 0 {
+            CloseClipboard();
+            return false;
+        }
+        let mem = GlobalAlloc(GMEM_MOVEABLE, dib.len());
+        if mem.is_null() {
+            CloseClipboard();
+            return false;
+        }
+        let ptr = GlobalLock(mem);
+        if ptr.is_null() {
+            GlobalFree(mem);
+            CloseClipboard();
+            return false;
+        }
+        std::ptr::copy_nonoverlapping(dib.as_ptr(), ptr as *mut u8, dib.len());
+        GlobalUnlock(mem);
+        if SetClipboardData(CF_DIB, mem).is_null() {
+            GlobalFree(mem);
+            CloseClipboard();
+            return false;
+        }
+        CloseClipboard();
+        true
     }
 }
 
@@ -634,6 +690,14 @@ fn apply_profile_icon(app: &Arc<AppState>, root: &Path, source: &Path) -> Result
         return Ok(json!({"ok": false, "error": "That image is larger than 4 MB."}));
     }
     let result = (|| -> Result<(), std::io::Error> {
+        // The picker already returned a valid file; snapshot only now so
+        // cancelling or choosing an invalid file leaves no empty backup.
+        super::vcs::auto_backup_quiet(
+            root,
+            "set_profile_icon",
+            "changing the profile icon",
+            json!({"source": source.to_string_lossy()}),
+        );
         let target = root.join(format!("icon{suffix}"));
         let source_path = std::fs::canonicalize(source)?;
         remove_matching_files(root, "icon.", &PY_ICON_SUFFIXES, Some(&source_path));
@@ -760,6 +824,14 @@ fn apply_profile_banner(app: &Arc<AppState>, root: &Path, source: &Path) -> Resu
                 true,
             ));
         }
+        // Snapshot once the chosen file passed validation, not when the
+        // picker is opened, so cancelling does not create a backup.
+        super::vcs::auto_backup_quiet(
+            root,
+            "set_profile_banner",
+            "changing the profile banner",
+            json!({"source": source.to_string_lossy()}),
+        );
         let target = root.join(format!("banner{suffix}"));
         let source_path = std::fs::canonicalize(source)
             .map_err(|error| (format!("Could not set the banner: {error}"), false))?;
@@ -1091,6 +1163,35 @@ fn percent_encode(value: &str) -> String {
     out
 }
 
+fn export_temp_path() -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!(
+        "nexi-export-{}-{stamp}-{seq}.tmp",
+        std::process::id()
+    ))
+}
+
+fn export_commit(temp: &Path, target: &Path) -> Result<(), String> {
+    if target.exists() {
+        std::fs::remove_file(target)
+            .map_err(|error| format!("could not replace {}: {error}", target.display()))?;
+    }
+    if std::fs::rename(temp, target).is_ok() {
+        return Ok(());
+    }
+    std::fs::copy(temp, target)
+        .map_err(|error| format!("could not save {}: {error}", target.display()))?;
+    let _ = std::fs::remove_file(temp);
+    Ok(())
+}
+
 fn export_versions(version_ids: &[String]) -> HashMap<String, Value> {
     let ids: BTreeSet<String> = version_ids
         .iter()
@@ -1127,6 +1228,43 @@ fn export_versions(version_ids: &[String]) -> HashMap<String, Value> {
     found
 }
 
+fn modrinth_version_by_hash(sha1: &str) -> Option<Value> {
+    if sha1.is_empty() {
+        return None;
+    }
+    match net::modrinth_get_json(&format!("/version_file/{sha1}"), "", 30) {
+        Ok(value) if value.is_object() => Some(value),
+        _ => None,
+    }
+}
+
+fn modrinth_file_url(version: &Value, filename: &str, sha1: &str) -> String {
+    let files = version
+        .get("files")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    files
+        .iter()
+        .find(|item| util::str_of(item.get("filename")) == filename)
+        .or_else(|| {
+            files.iter().find(|item| {
+                item.get("hashes")
+                    .and_then(|hashes| hashes.get("sha1"))
+                    .and_then(Value::as_str)
+                    == Some(sha1)
+            })
+        })
+        .or_else(|| {
+            files
+                .iter()
+                .find(|item| util::truthy(item.get("primary")))
+        })
+        .or_else(|| files.first())
+        .map(|item| util::str_of(item.get("url")))
+        .unwrap_or_default()
+}
+
 fn modrinth_primary_file(version: &Value) -> Option<Value> {
     let text = misc::modrinth_primary_file(&version.to_string());
     if text == "None" {
@@ -1141,7 +1279,7 @@ fn collect_extra_files(game: &Path) -> Vec<PathBuf> {
         return out;
     }
     fn walk(game: &Path, dir: &Path, top_level: bool, out: &mut Vec<PathBuf>) {
-        const SKIP: [&str; 7] = [
+        const SKIP: [&str; 10] = [
             "mods",
             "saves",
             "screenshots",
@@ -1149,6 +1287,9 @@ fn collect_extra_files(game: &Path) -> Vec<PathBuf> {
             "crash-reports",
             "debug",
             ".mixin.out",
+            ".fabric",
+            "downloads",
+            ".cache",
         ];
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
@@ -1158,7 +1299,11 @@ fn collect_extra_files(game: &Path) -> Vec<PathBuf> {
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.to_lowercase().starts_with(".nexi") {
+            let lower = name.to_lowercase();
+            if lower.starts_with(".nexi")
+                || lower.ends_with(".part")
+                || lower.ends_with(".tmp")
+            {
                 continue;
             }
             if path.is_dir() {
@@ -1394,8 +1539,7 @@ fn export_other_format(
             }));
         }
     }
-    let target_name = file_name_of(target);
-    let partial = target.with_file_name(format!("{target_name}.part"));
+    let partial = export_temp_path();
     let mut copied: usize = 0;
     let write_result = (|| -> Result<(), String> {
         let file = std::fs::File::create(&partial).map_err(|e| e.to_string())?;
@@ -1409,10 +1553,20 @@ fn export_other_format(
             archive.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
         }
         for jar in jars {
+            let mut source = match std::fs::File::open(jar) {
+                Ok(file) => file,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    logging::warn(
+                        "profiles",
+                        &format!("Export: skipped missing mod {}", jar.display()),
+                    );
+                    continue;
+                }
+                Err(error) => return Err(format!("{}: {error}", jar.display())),
+            };
             archive
                 .start_file(format!("{prefix}/mods/{}", file_name_of(jar)), options)
                 .map_err(|e| e.to_string())?;
-            let mut source = std::fs::File::open(jar).map_err(|e| e.to_string())?;
             std::io::copy(&mut source, &mut archive).map_err(|e| e.to_string())?;
             copied += 1;
         }
@@ -1429,23 +1583,25 @@ fn export_other_format(
                     continue;
                 }
             }
+            let mut source = match std::fs::File::open(&extra) {
+                Ok(file) => file,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    logging::warn(
+                        "profiles",
+                        &format!("Export: skipped missing file {relative}"),
+                    );
+                    continue;
+                }
+                Err(error) => return Err(format!("{}: {error}", extra.display())),
+            };
             archive
                 .start_file(format!("{prefix}/{relative}"), options)
                 .map_err(|e| e.to_string())?;
-            let mut source = std::fs::File::open(&extra).map_err(|e| e.to_string())?;
             std::io::copy(&mut source, &mut archive).map_err(|e| e.to_string())?;
             copied += 1;
         }
         archive.finish().map_err(|e| e.to_string())?;
-        if target.exists() {
-            std::fs::remove_file(target).map_err(|e| e.to_string())?;
-        }
-        if let Err(error) = std::fs::rename(&partial, target) {
-            if std::fs::copy(&partial, target).is_err() {
-                return Err(error.to_string());
-            }
-            let _ = std::fs::remove_file(&partial);
-        }
+        export_commit(&partial, target)?;
         Ok(())
     })();
     if let Err(error) = write_result {
@@ -1766,6 +1922,8 @@ pub fn export_profile(app: &Arc<AppState>, args: &[Value]) -> Result<Value, Stri
             continue;
         }
         let Some(entry) = tracked.get(&jar_name) else {
+            // A hand-installed jar has no Modrinth version; keep it in the pack.
+            bundled_mods.push(jar);
             continue;
         };
         let source = {
@@ -1773,6 +1931,7 @@ pub fn export_profile(app: &Arc<AppState>, args: &[Value]) -> Result<Value, Stri
             if raw.is_empty() { "modrinth".to_string() } else { raw }
         };
         if source != "modrinth" {
+            bundled_mods.push(jar);
             continue;
         }
         let version_id = util::str_of(entry.get("version_id"));
@@ -1781,33 +1940,64 @@ pub fn export_profile(app: &Arc<AppState>, args: &[Value]) -> Result<Value, Stri
         }
         entries.push((jar, entry.clone()));
     }
+
+    // Resource packs, shader packs and data packs downloaded from Modrinth
+    // are tracked in installed_packs.json; index them too instead of forcing
+    // every pack file into overrides/.
+    let packs_state = read_packs_state(&root);
+    let mut tracked_packs: Vec<(PathBuf, String, Value)> = Vec::new();
+    for (kind, dir_name) in [
+        ("resourcepack", "resourcepacks"),
+        ("shader", "shaderpacks"),
+        ("datapack", "datapacks"),
+    ] {
+        let Some(Value::Object(bucket)) = packs_state.get(kind) else {
+            continue;
+        };
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        for entry in bucket.values() {
+            if !entry.is_object() {
+                continue;
+            }
+            let filename = field_str(entry, "filename");
+            if filename.is_empty() {
+                continue;
+            }
+            let relative = format!("{dir_name}/{filename}");
+            if !seen.insert(relative.clone()) {
+                continue;
+            }
+            if let Some(selected) = &selected {
+                if !selected.contains(&relative) {
+                    continue;
+                }
+            }
+            let source = {
+                let raw = field_str(entry, "source");
+                if raw.is_empty() { "modrinth".to_string() } else { raw }
+            };
+            if source != "modrinth" {
+                continue;
+            }
+            let path = game.join(dir_name).join(&filename);
+            if !path.is_file() {
+                continue;
+            }
+            let version_id = field_str(entry, "version_id");
+            if !version_id.is_empty() {
+                version_ids.push(version_id);
+            }
+            tracked_packs.push((path, relative, entry.clone()));
+        }
+    }
+    tracked_packs.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+
     let versions = export_versions(&version_ids);
 
     let mut files: Vec<Value> = Vec::new();
+    let mut indexed_paths: HashSet<String> = HashSet::new();
     for (jar, entry) in &entries {
         let jar_name = file_name_of(jar);
-        let version_id = util::str_of(entry.get("version_id"));
-        let version = versions.get(&version_id);
-        let mut remote: Option<Value> = None;
-        if let Some(version) = version {
-            let remote_files = version
-                .get("files")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            remote = remote_files
-                .into_iter()
-                .find(|item| util::str_of(item.get("filename")) == jar_name)
-                .or_else(|| modrinth_primary_file(version));
-        }
-        let url = remote
-            .as_ref()
-            .map(|item| util::str_of(item.get("url")))
-            .unwrap_or_default();
-        if url.is_empty() {
-            bundled_mods.push(jar.clone());
-            continue;
-        }
         let (sha1, sha512) = match hash_file_sha1_sha512(jar) {
             Ok(hashes) => hashes,
             Err(error) => {
@@ -1819,6 +2009,19 @@ pub fn export_profile(app: &Arc<AppState>, args: &[Value]) -> Result<Value, Stri
                 continue;
             }
         };
+        let version_id = util::str_of(entry.get("version_id"));
+        let mut version = versions.get(&version_id).cloned();
+        if version.is_none() {
+            version = modrinth_version_by_hash(&sha1);
+        }
+        let url = version
+            .as_ref()
+            .map(|item| modrinth_file_url(item, &jar_name, &sha1))
+            .unwrap_or_default();
+        if url.is_empty() {
+            bundled_mods.push(jar.clone());
+            continue;
+        }
         let size = std::fs::metadata(jar).map(|meta| meta.len()).unwrap_or(0);
         files.push(json!({
             "path": format!("mods/{jar_name}"),
@@ -1827,6 +2030,40 @@ pub fn export_profile(app: &Arc<AppState>, args: &[Value]) -> Result<Value, Stri
             "downloads": [url],
             "fileSize": size,
         }));
+    }
+
+    for (path, relative, entry) in &tracked_packs {
+        let filename = file_name_of(path);
+        let (sha1, sha512) = match hash_file_sha1_sha512(path) {
+            Ok(hashes) => hashes,
+            Err(error) => {
+                logging::warn(
+                    "profiles",
+                    &format!("Export: cannot hash {relative}: {error}"),
+                );
+                continue;
+            }
+        };
+        let version_id = field_str(entry, "version_id");
+        let mut version = versions.get(&version_id).cloned();
+        if version.is_none() {
+            version = modrinth_version_by_hash(&sha1);
+        }
+        let url = version
+            .as_ref()
+            .map(|item| modrinth_file_url(item, &filename, &sha1))
+            .unwrap_or_default();
+        if url.is_empty() {
+            continue;
+        }
+        let size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+        files.push(json!({
+            "path": relative,
+            "hashes": {"sha1": sha1, "sha512": sha512},
+            "downloads": [url],
+            "fileSize": size,
+        }));
+        indexed_paths.insert(relative.clone());
     }
 
     let base = util::str_of(summary.get("base"));
@@ -1871,9 +2108,7 @@ pub fn export_profile(app: &Arc<AppState>, args: &[Value]) -> Result<Value, Stri
         index["dependencies"] = Value::Object(dependencies);
     }
 
-    let target_name = file_name_of(&target);
-    let partial_name = format!("{target_name}.part");
-    let partial = target.with_file_name(partial_name);
+    let partial = export_temp_path();
     if let Some(parent) = target.parent() {
         if let Err(error) = std::fs::create_dir_all(parent) {
             return Ok(json!({
@@ -1897,10 +2132,20 @@ pub fn export_profile(app: &Arc<AppState>, args: &[Value]) -> Result<Value, Stri
             .map_err(|error| error.to_string())?;
         for jar in &bundled_mods {
             let jar_name = file_name_of(jar);
+            let mut source = match std::fs::File::open(jar) {
+                Ok(file) => file,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    logging::warn(
+                        "profiles",
+                        &format!("Export: skipped missing mod {jar_name}"),
+                    );
+                    continue;
+                }
+                Err(error) => return Err(format!("{jar_name}: {error}")),
+            };
             archive
                 .start_file(format!("overrides/mods/{jar_name}"), options)
                 .map_err(|error| error.to_string())?;
-            let mut source = std::fs::File::open(jar).map_err(|error| error.to_string())?;
             std::io::copy(&mut source, &mut archive).map_err(|error| error.to_string())?;
             copied += 1;
         }
@@ -1909,6 +2154,9 @@ pub fn export_profile(app: &Arc<AppState>, args: &[Value]) -> Result<Value, Stri
             .chain(export_world_screenshot_files(&game, selected.as_ref()))
         {
             let relative = relative_posix(&game, &extra);
+            if indexed_paths.contains(&relative) {
+                continue;
+            }
             if let Some(selected) = &selected {
                 if !relative.starts_with("saves/")
                     && !relative.starts_with("screenshots/")
@@ -1917,25 +2165,25 @@ pub fn export_profile(app: &Arc<AppState>, args: &[Value]) -> Result<Value, Stri
                     continue;
                 }
             }
+            let mut source = match std::fs::File::open(&extra) {
+                Ok(file) => file,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    logging::warn(
+                        "profiles",
+                        &format!("Export: skipped missing file {relative}"),
+                    );
+                    continue;
+                }
+                Err(error) => return Err(format!("{relative}: {error}")),
+            };
             archive
                 .start_file(format!("overrides/{relative}"), options)
                 .map_err(|error| error.to_string())?;
-            let mut source = std::fs::File::open(&extra).map_err(|error| error.to_string())?;
             std::io::copy(&mut source, &mut archive).map_err(|error| error.to_string())?;
             copied += 1;
         }
         archive.finish().map_err(|error| error.to_string())?;
-        if target.exists() {
-            std::fs::remove_file(&target).map_err(|error| error.to_string())?;
-        }
-        if let Err(error) = std::fs::rename(&partial, &target) {
-            // On some filesystems the rename fails across handles; fall back to
-            // a plain copy before removing the partial file.
-            if std::fs::copy(&partial, &target).is_err() {
-                return Err(error.to_string());
-            }
-            let _ = std::fs::remove_file(&partial);
-        }
+        export_commit(&partial, &target)?;
         Ok(())
     })();
     if let Err(error) = write_result {

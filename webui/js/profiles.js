@@ -1899,13 +1899,14 @@ function shotCard(shot) {
     open.appendChild(elem("div", "shot-thumb"));
   }
   open.appendChild(elem("span", "shot-name", shot.name));
-  open.addEventListener("click", () => showShotViewer(shot));
+  open.addEventListener("click", () => showShotViewer(shot, open));
   card.appendChild(open);
   const copy = elem("button", "shot-copy");
   copy.type = "button";
   copy.title = "Copy screenshot";
   copy.setAttribute("aria-label", "Copy screenshot");
   copy.appendChild(iconNode("i-copy"));
+  copy.appendChild(elem("span", "shot-copy-label", "Copy"));
   copy.addEventListener("click", (event) => {
     event.stopPropagation();
     copyShot(shot, copy);
@@ -1914,8 +1915,73 @@ function shotCard(shot) {
   return card;
 }
 
-function showShotViewer(shot) {
+function shotReducedMotion() {
+  return !!(window.matchMedia
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
+
+/* The layout box of the thumbnail the viewer grows out of. Hidden (not
+   display:none) thumbnails keep their box, so it stays measurable while the
+   screenshot flies over it. */
+function shotSourceRect(source) {
+  if (!source || !source.isConnected) return null;
+  if (!source.getClientRects().length) return null;
+  const rect = source.getBoundingClientRect();
+  return rect.width > 8 && rect.height > 8 ? rect : null;
+}
+
+/* Map the stage (origin at its centre) onto the thumbnail's box: the offset
+   between their centres and the ratio of their sizes. CSS then animates the
+   stage back to its resting transform. Falls back to a centred zoom if the
+   card that opened the viewer is gone. */
+function setShotStageVars(stage, stageRect, srcRect) {
+  if (!stage || !stage.style || !stageRect.width || !stageRect.height) return;
+  let x = 0, y = 0, w = 0.9, h = 0.9;
+  if (srcRect) {
+    x = (srcRect.left + srcRect.width / 2)
+      - (stageRect.left + stageRect.width / 2);
+    y = (srcRect.top + srcRect.height / 2)
+      - (stageRect.top + stageRect.height / 2);
+    w = srcRect.width / stageRect.width;
+    h = srcRect.height / stageRect.height;
+  }
+  stage.style.setProperty("--shot-morph-x", `${x.toFixed(2)}px`);
+  stage.style.setProperty("--shot-morph-y", `${y.toFixed(2)}px`);
+  stage.style.setProperty("--shot-morph-w", w.toFixed(4));
+  stage.style.setProperty("--shot-morph-h", h.toFixed(4));
+}
+
+function finishShotViewerClose() {
+  const viewer = $("#shot-viewer");
+  window.clearTimeout(shots.hideTimer);
+  window.clearTimeout(shots.animTimer);
+  shots.hideTimer = 0;
+  shots.animTimer = 0;
+  shots.closing = false;
+  if (shots.origin) shots.origin.style.visibility = "";
+  shots.origin = null;
+  if (viewer) {
+    viewer.classList.add("hidden");
+    viewer.classList.remove("closing", "opening", "preparing");
+    const stage = viewer.querySelector(".shot-viewer-stage");
+    if (stage) {
+      for (const name of ["--shot-morph-x", "--shot-morph-y",
+        "--shot-morph-w", "--shot-morph-h"]) {
+        stage.style.removeProperty(name);
+      }
+    }
+  }
+  const img = $("#shot-viewer-img");
+  if (img) {
+    img.removeAttribute("src");
+    img.style.transform = "";
+  }
+}
+
+function showShotViewer(shot, origin = null) {
   if (!shot) return;
+  const viewer = $("#shot-viewer");
+  if (!viewer) return;
   const data = detail.contents;
   const list = (data && data.screenshots) || shots.list || [];
   shots.list = list.length ? list : [shot];
@@ -1923,20 +1989,115 @@ function showShotViewer(shot) {
   shots.index = at >= 0 ? at : 0;
   shots.open = null;
   shots.slug = detail.slug;
+  shots.closing = false;
+  window.clearTimeout(shots.hideTimer);
+  window.clearTimeout(shots.animTimer);
+  shots.hideTimer = 0;
+  shots.animTimer = 0;
+  const token = ++shots.token;
+  // A previous open may have been interrupted before it restored its thumb.
+  if (shots.origin) shots.origin.style.visibility = "";
+  shots.origin = origin && origin.querySelector
+    ? (origin.querySelector(".shot-thumb") || origin) : null;
   bindShotViewer();
+  viewer.classList.remove("hidden", "closing", "opening", "preparing");
+  const reduced = shotReducedMotion();
+  if (!reduced) viewer.classList.add("preparing");
   renderShotViewer(true);
-  $("#shot-viewer").classList.remove("hidden");
+  if (reduced) return;
+  const img = $("#shot-viewer-img");
+  const start = () => {
+    if (token !== shots.token || !shots.open) return;
+    const stage = $("#shot-viewer-stage");
+    if (!stage) {
+      viewer.classList.remove("preparing");
+      return;
+    }
+    // The stage must already be laid out at its final size and the image
+    // decoded before either rect can be measured. Both happened while the
+    // viewer was invisible under "preparing", so nothing flashes.
+    const srcRect = shotSourceRect(shots.origin);
+    if (shots.origin) shots.origin.style.visibility = "hidden";
+    const stageRect = stage.getBoundingClientRect();
+    setShotStageVars(stage, stageRect, srcRect);
+    void stage.offsetWidth;
+    viewer.classList.remove("preparing");
+    viewer.classList.add("opening");
+    shots.animTimer = window.setTimeout(() => {
+      viewer.classList.remove("opening");
+    }, 760);
+  };
+  // Decode the full-size image while the viewer is still invisible; decoding
+  // on the first animated frame is what makes the flight stutter.
+  const begin = () => {
+    if (!img || typeof img.decode !== "function") {
+      start();
+      return;
+    }
+    let done = false;
+    const go = () => {
+      if (done) return;
+      done = true;
+      start();
+    };
+    try {
+      Promise.resolve(img.decode()).then(go, go);
+    } catch (err) {
+      go();
+    }
+  };
+  if (img && (!img.complete || !img.naturalWidth)) {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      img.removeEventListener("load", done);
+      img.removeEventListener("error", done);
+      begin();
+    };
+    img.addEventListener("load", done);
+    img.addEventListener("error", done);
+  } else {
+    begin();
+  }
 }
 
 function hideShotViewer() {
+  const viewer = $("#shot-viewer");
+  const wasOpen = !!shots.open;
   shots.open = null;
   shots.slug = "";
+  shots.token++;
   shots.zoom = 1;
   shots.panX = 0;
   shots.panY = 0;
-  $("#shot-viewer").classList.add("hidden");
-  $("#shot-viewer-img").removeAttribute("src");
-  $("#shot-viewer-img").style.transform = "";
+  if (!viewer || viewer.classList.contains("hidden")) {
+    finishShotViewerClose();
+    return;
+  }
+  if (shots.closing) return;
+  window.clearTimeout(shots.animTimer);
+  if (!wasOpen || shotReducedMotion()
+      || viewer.classList.contains("preparing")) {
+    finishShotViewerClose();
+    return;
+  }
+  const stage = $("#shot-viewer-stage");
+  if (!stage) {
+    finishShotViewerClose();
+    return;
+  }
+  shots.closing = true;
+  viewer.classList.remove("opening", "preparing");
+  // Measure the resting stage, then collapse it back onto its thumbnail.
+  const srcRect = shotSourceRect(shots.origin);
+  void stage.offsetWidth;
+  const stageRect = stage.getBoundingClientRect();
+  setShotStageVars(stage, stageRect, srcRect);
+  viewer.classList.add("closing");
+  // animationend is not reliable on a hidden ancestor / reduced GPUs; the
+  // timer is the contract for completing the close.
+  shots.hideTimer = window.setTimeout(finishShotViewerClose, 300);
 }
 
 /* Keep the open viewer in step with a refreshed list: follow the same file
@@ -1990,6 +2151,7 @@ function renderShotViewer(reset) {
 }
 
 function stepShot(delta) {
+  if (shots.closing) return;
   const next = shots.index + delta;
   if (next < 0 || next >= shots.list.length) return;
   shots.index = next;
@@ -2154,10 +2316,21 @@ function flashShotCopy(button, ok) {
   button.classList.toggle("failed", !ok);
   button.classList.add("flash");
   clearTimeout(shots.copyTimer);
+  const isGridButton = button.classList.contains("shot-copy");
   shots.copyTimer = setTimeout(() => {
-    if (use) setIconHref(use, "i-copy");
-    if (label) label.textContent = "Copy";
     button.classList.remove("copied", "failed", "flash");
+    if (use) setIconHref(use, "i-copy");
+    if (!label) return;
+    if (!isGridButton) {
+      label.textContent = "Copy";
+      return;
+    }
+    // Let the pill collapse first, otherwise "Copy" flashes while shrinking.
+    setTimeout(() => {
+      if (!button.classList.contains("copied") && !button.classList.contains("failed")) {
+        label.textContent = "Copy";
+      }
+    }, 320);
   }, 1600);
 }
 
@@ -3535,7 +3708,13 @@ async function changePaneRam(delta) {
   const value = Math.max(1, Math.min(16, Number(S.ram) + delta));
   if (value === Number(S.ram)) return;
   const result = await call("set_ram", value);
-  if (result.state) applyState(result.state);
+  if (result && result.error) {
+    setStatus(result.error, true);
+    return;
+  }
+  if (result && result.state) applyState(result.state);
+  setStatus((result && result.message)
+    || `Profile memory set to ${value} GB.`);
 }
 
 async function changePaneAccount(accountId) {
@@ -3604,14 +3783,8 @@ async function clearProfileBanner() {
 
 async function selectInstance(slug) {
   if (!slug || profileDrag.suppressClick) return;
-  // On Home a rail click chooses the build the Play button starts, exactly
-  // like clicking one of the build rows there; it must not leave Home.
-  if (screen === "home") {
-    await selectHomeBuild(slug);
-    return;
-  }
-  // The rail is global: a click on a build always opens its details, even
-  // when another tab (Settings, Modpacks, New…) is in front.
+  // The rail is global: a click on a build always opens its page, even
+  // when another tab (Home, Settings, Modpacks, New…) is in front.
   if (screen !== "profiles") setScreen("profiles");
   if (slug === S.selected) return;
   resetDeleteConfirm();

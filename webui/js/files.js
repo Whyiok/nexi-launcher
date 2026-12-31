@@ -9,6 +9,7 @@ const filesView = {
   slug: "",
   path: "",
   entries: [],
+  size: 0,
   loading: false,
   error: "",
   truncated: false,
@@ -29,7 +30,11 @@ function formatFileSize(bytes) {
   const size = Number(bytes) || 0;
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  if (size < 1024 * 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  if (size < 1024 * 1024 * 1024 * 1024) {
+    return `${(size / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+  return `${(size / (1024 * 1024 * 1024 * 1024)).toFixed(2)} TB`;
 }
 
 function fileKindLabel(entry) {
@@ -94,7 +99,8 @@ function filesSubText() {
   if (folders) parts.push(`${folders} folder${folders === 1 ? "" : "s"}`);
   parts.push(`${files} file${files === 1 ? "" : "s"}`);
   return (filesView.path ? filesView.path : "Profile folder")
-    + ` · ${parts.join(", ")}` + (filesView.truncated ? " · first 800 shown" : "");
+    + ` — ${parts.join(", ")} — ${formatFileSize(filesView.size)}`
+    + (filesView.truncated ? " — first 800 shown" : "");
 }
 
 function applyFilesHistory(info) {
@@ -178,7 +184,7 @@ function renderFiles() {
     const text = elem("div", "file-row-text");
     text.appendChild(elem("span", "file-row-name", entry.name));
     text.appendChild(elem("span", "file-row-meta",
-      entry.dir ? "Folder" : `${fileKindLabel(entry)} · ${formatFileSize(entry.size)}`));
+      entry.dir ? `Folder — ${formatFileSize(entry.size)}` : `${fileKindLabel(entry)} · ${formatFileSize(entry.size)}`));
     row.appendChild(text);
     row.appendChild(elem("span", "file-row-open",
       entry.dir ? "Open" : (entry.kind === "text" ? "View" : "Open externally")));
@@ -345,6 +351,7 @@ function renderFileViewer(file) {
 async function loadFiles(path, force = false) {
   if (!S.instance) {
     filesView.entries = [];
+    filesView.size = 0;
     filesView.error = "Select a profile first.";
     filesView.loading = false;
     filesView.file = null;
@@ -370,11 +377,13 @@ async function loadFiles(path, force = false) {
     filesView.error = (result && result.error)
       || "Could not read the profile folder.";
     filesView.entries = [];
+    filesView.size = 0;
     renderFiles();
     return;
   }
   filesView.path = result.path || "";
   filesView.entries = Array.isArray(result.entries) ? result.entries : [];
+  filesView.size = Number(result.size) || 0;
   filesView.truncated = !!result.truncated;
   if (result.undo) applyFilesHistory(result.undo);
   renderFiles();
@@ -385,6 +394,7 @@ function openFilesPane(force = false) {
     filesView.slug = "";
     filesView.path = "";
     filesView.entries = [];
+    filesView.size = 0;
     filesView.error = "Select a profile first.";
     filesView.loading = false;
     filesView.file = null;
@@ -395,6 +405,7 @@ function openFilesPane(force = false) {
   if (filesView.slug !== S.instance.slug) {
     filesView.slug = S.instance.slug;
     filesView.path = "";
+    filesView.size = 0;
     filesView.file = null;
     filesView.editing = false;
   }

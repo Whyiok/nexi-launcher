@@ -205,7 +205,7 @@ function renderBackgroundGallery(selector, items, source, emptyText, activeFile)
 }
 
 function fillTheme() {
-  const theme = THEMES.includes(S.theme) ? S.theme : "mint";
+  const theme = THEMES.includes(S.theme) ? S.theme : "white";
   const sig = `${theme}|${S.custom_color || ""}`;
   if (sig === themeSignature) return;
   themeSignature = sig;
@@ -240,7 +240,13 @@ function fillTheme() {
    left the sliding fill on the previous option after switching Tab position,
    Builds panel, design or colour mode. */
 function fillAppearanceOptions() {
-  const design = DESIGNS.includes(S.design) ? S.design : "classic";
+  let design = DESIGNS.includes(S.design) ? S.design : "classic";
+  // A design may be supplied by a plugin (for example Ore UI). When that
+  // plugin is off its card is absent, so keep Classic highlighted instead of
+  // leaving the whole grid empty.
+  if (!document.querySelector(`#design-grid [data-design-option="${design}"]`)) {
+    design = "classic";
+  }
   $$("#design-grid [data-design-option]").forEach((button) => {
     const on = button.dataset.designOption === design;
     button.classList.toggle("on", on);
@@ -265,6 +271,12 @@ function fillAppearanceOptions() {
     button.classList.toggle("on", on);
     button.setAttribute("aria-checked", on ? "true" : "false");
   });
+  const brand = S.hide_brand === true ? "hide" : "show";
+  $$("#brand-seg [data-brand-option]").forEach((button) => {
+    const on = button.dataset.brandOption === brand;
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-checked", on ? "true" : "false");
+  });
   const navPosition = NAV_POSITIONS.includes(S.nav_position)
     ? S.nav_position : "left";
   $$("#nav-seg [data-nav-option]").forEach((button) => {
@@ -283,6 +295,7 @@ function fillAppearanceOptions() {
   updateSegFill($("#mode-seg"));
   updateSegFill($("#lang-seg"));
   updateSegFill($("#winter-seg"));
+  updateSegFill($("#brand-seg"));
   updateSegFill($("#nav-seg"));
   updateSegFill($("#builds-seg"));
 }
@@ -309,7 +322,7 @@ function accountTypeLabel(account) {
 function accountAvatar(account) {
   const avatar = document.createElement("span");
   avatar.className = "account-avatar";
-  if (account.type === "microsoft"
+  if (S.mojang_skins !== false && account.type === "microsoft"
       && /^[0-9a-f]{32}$/i.test(account.uuid || "")) {
     const img = document.createElement("img");
     img.alt = "";
@@ -342,7 +355,8 @@ function renderSkinTab(account) {
   if (metaNode && metaNode.textContent !== meta) metaNode.textContent = meta;
   if (!holder) return;
   const key = account
-    ? [account.id || "", account.type || "", name, account.uuid || ""].join("|")
+    ? [account.id || "", account.type || "", name, account.uuid || "",
+       S.mojang_skins === false ? "no-skins" : "skins"].join("|")
     : "";
   if (key === railAccountKey) return;
   railAccountKey = key;
@@ -790,6 +804,21 @@ async function changeWinter(enabled) {
   setStatus(S.snow ? "Snowfall: on." : "Snowfall: off.");
 }
 
+async function changeHideBrand(hidden) {
+  S.hide_brand = !!hidden;
+  applyBrandHidden(S.hide_brand);
+  fillAppearanceOptions();
+  const result = await call("set_hide_brand", S.hide_brand);
+  if (!result || !result.ok) {
+    setStatus((result && result.error)
+      || "Could not save the top bar brand.", true);
+    if (result && result.state) applyState(result.state);
+    return;
+  }
+  if (result.state) applyState(result.state);
+  setStatus(S.hide_brand ? "Top bar brand: hidden." : "Top bar brand: shown.");
+}
+
 async function changeNavPosition(position) {
   if (!NAV_POSITIONS.includes(position)) return;
   S.nav_position = position;
@@ -1153,6 +1182,7 @@ async function saveGameDefaults() {
   if (result.state && S.instance && S.instance.slug === slug) {
     applyState(result.state);
   }
+  setStatus(result.message || "Game defaults saved.");
 }
 
 async function applyGameDefaults() {
@@ -1205,6 +1235,23 @@ function startingSlugs() {
   return Array.isArray(S.launching_slugs) ? S.launching_slugs : [];
 }
 
+/* The game is still running while it saves and closes after Stop; only then
+   does the Kill button show up for a forced termination. */
+let stoppingSlugs = [];
+
+function isInstanceStopping(slug) {
+  return !!slug && stoppingSlugs.includes(slug);
+}
+
+function markStopping(slug) {
+  if (!slug) return;
+  stoppingSlugs = withoutSlug(stoppingSlugs, slug).concat(slug);
+}
+
+function clearStopping(slug) {
+  stoppingSlugs = withoutSlug(stoppingSlugs, slug);
+}
+
 function isInstanceRunning(slug) {
   return !!slug && runningSlugs().includes(slug);
 }
@@ -1219,6 +1266,7 @@ function withoutSlug(list, slug) {
 
 function markStarting(slug) {
   if (!slug) return;
+  clearStopping(slug);
   S.launching_slugs = withoutSlug(startingSlugs(), slug).concat(slug);
   S.launching = true;
 }
@@ -1230,6 +1278,7 @@ function clearStarting(slug) {
 
 function markRunning(slug) {
   if (!slug) return;
+  clearStopping(slug);
   S.running = withoutSlug(runningSlugs(), slug).concat(slug);
   S.game_running = true;
   if (S.selected === slug) S.game_instance = slug;
@@ -1239,12 +1288,14 @@ function clearRunning(slug) {
   S.running = withoutSlug(runningSlugs(), slug);
   S.game_running = S.running.length > 0;
   if (S.game_instance === slug) S.game_instance = S.running[0] || "";
+  clearStopping(slug);
 }
 
 function syncPlay() {
   const slug = S.instance ? S.instance.slug : "";
   const starting = isInstanceStarting(slug);
   const showRunning = isInstanceRunning(slug);
+  const stopping = showRunning && isInstanceStopping(slug);
   const play = $("#btn-play");
   const row = $("#play-running");
   play.classList.toggle("hidden", showRunning);
@@ -1256,8 +1307,19 @@ function syncPlay() {
   play.title = showRunning ? "This profile is already running."
     : (starting ? "Cancel launch" : "");
   $("#play-label").textContent = starting ? "Cancel launch" : "Play";
-  $("#btn-stop").disabled = playBusy || !showRunning;
-  $("#btn-restart").disabled = playBusy || !showRunning;
+  const playIcon = play.querySelector(".icon use");
+  if (playIcon) setIconHref(playIcon, starting ? "i-stop" : "i-play");
+  const stop = $("#btn-stop");
+  const restart = $("#btn-restart");
+  const kill = $("#btn-kill");
+  stop.disabled = playBusy || !showRunning || stopping;
+  stop.title = stopping ? "Closing the game and saving the world" : "Stop the game";
+  const stopLabel = $("#stop-label");
+  if (stopLabel) stopLabel.textContent = stopping ? "Stopping…" : "Stop";
+  restart.classList.toggle("hidden", stopping);
+  restart.disabled = playBusy || !showRunning || stopping;
+  kill.classList.toggle("hidden", !stopping);
+  kill.disabled = playBusy || !stopping;
   const quick = $("#btn-quick-optimize");
   if (quick) {
     const optimized = Boolean(S.instance && S.instance.optimize
@@ -1286,10 +1348,12 @@ async function cancelLaunch(slug) {
   if (!result || !result.ok) {
     syncPlay();
     if (typeof renderHome === "function") renderHome();
+    if (typeof renderLaunchTask === "function") renderLaunchTask();
     setStatus((result && result.error) || "Could not cancel the launch.", true);
     return;
   }
   clearStarting(target);
+  if (typeof finishLaunchTask === "function") finishLaunchTask(target);
   syncPlay();
   if (typeof renderHome === "function") renderHome();
   setStatus(result.message || "Launch cancelled.");
@@ -1304,6 +1368,7 @@ async function play() {
   }
   if (isInstanceRunning(slug)) return;
   markStarting(slug);
+  if (typeof startLaunchTask === "function") startLaunchTask(slug);
   syncPlay();
   setStatus(`Starting "${S.instance.name}"…`);
   let result;
@@ -1314,6 +1379,7 @@ async function play() {
   }
   if (!result || !result.ok) {
     clearStarting(slug);
+    if (typeof finishLaunchTask === "function") finishLaunchTask(slug);
     syncPlay();
     if (result && result.cancelled) {
       setStatus(result.error || "Launch cancelled.");
@@ -1329,20 +1395,60 @@ async function play() {
 async function stopGame() {
   if (playBusy || !S.instance) return;
   const slug = S.instance.slug;
+  if (isInstanceStopping(slug)) return;
   playBusy = true;
   syncPlay();
-  setStatus("Stopping the game…");
-  const result = await call("game_stop");
+  setStatus("Closing the game and saving the world…");
+  let result;
+  try {
+    result = await call("game_stop");
+  } catch (error) {
+    result = { ok: false, error: String((error && error.message) || error) };
+  }
   playBusy = false;
-  if (!result.ok) {
+  if (!result || !result.ok) {
     syncPlay();
-    setStatus(result.error || "Could not stop the game.", true);
+    setStatus((result && result.error) || "Could not stop the game.", true);
+    return;
+  }
+  if (!result.stopping) {
+    clearRunning(slug);
+    clearStarting(slug);
+    if (typeof finishLaunchTask === "function") finishLaunchTask(slug);
+    syncPlay();
+    setStatus(result.message || "Game stopped.");
+    return;
+  }
+  markStopping(slug);
+  syncPlay();
+  setStatus(result.message || "Closing the game and saving the world…");
+}
+
+async function killGame() {
+  if (playBusy || !S.instance) return;
+  const slug = S.instance.slug;
+  if (!isInstanceRunning(slug)) return;
+  playBusy = true;
+  syncPlay();
+  setStatus("Killing the game…");
+  let result;
+  try {
+    result = await call("game_kill");
+  } catch (error) {
+    result = { ok: false, error: String((error && error.message) || error) };
+  }
+  playBusy = false;
+  if (!result || !result.ok) {
+    syncPlay();
+    setStatus((result && result.error) || "Could not kill the game.", true);
     return;
   }
   clearRunning(slug);
   clearStarting(slug);
+  if (typeof finishLaunchTask === "function") finishLaunchTask(slug);
   syncPlay();
-  setStatus(result.message || "Game stopped.");
+  setStatus(result.message || "Game killed.");
+  if (typeof maybeReloadHome === "function") maybeReloadHome();
 }
 
 async function restartGame() {
@@ -1351,12 +1457,14 @@ async function restartGame() {
   playBusy = true;
   clearRunning(slug);
   markStarting(slug);
+  if (typeof startLaunchTask === "function") startLaunchTask(slug);
   syncPlay();
   setStatus("Restarting the game…");
   const result = await call("game_restart");
   playBusy = false;
   if (!result.ok) {
     clearStarting(slug);
+    if (typeof finishLaunchTask === "function") finishLaunchTask(slug);
     syncPlay();
     setStatus(result.error || "Could not restart the game.", true);
   }
