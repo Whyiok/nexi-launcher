@@ -84,11 +84,20 @@ if (-not $ShellOnly) {
     # package behind plugin_host.py. Built-in plugins are embedded in
     # nexi-backend.exe (nexi/builtin_plugins.zip) and in the nexi package, not
     # shipped as a loose folder.
-    foreach ($folder in @("webui", "nexi", "assets")) {
+    foreach ($folder in @("webui", "nexi")) {
         $target = Join-Path $out $folder
         if (Test-Path $target) { Remove-Item $target -Recurse -Force }
         Copy-Item (Join-Path $root $folder) $target -Recurse -Force
     }
+    # Only runtime assets ship in the distribution; brand/ design sources stay
+    # out of the release archive.
+    $targetAssets = Join-Path $out "assets"
+    if (Test-Path $targetAssets) { Remove-Item $targetAssets -Recurse -Force }
+    New-Item -ItemType Directory -Force $targetAssets | Out-Null
+    if (Test-Path (Join-Path $root "assets\optional_plugins")) {
+        Copy-Item (Join-Path $root "assets\optional_plugins") (Join-Path $targetAssets "optional_plugins") -Recurse -Force
+    }
+    Copy-Item (Join-Path $root "assets\nexi.ico") $targetAssets -Force
     # __pycache__ folders are machine-specific and not part of a release.
     Get-ChildItem $out -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
