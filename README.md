@@ -45,8 +45,7 @@ Python нужен только плагинам: он встроен в сбор
 - **Качественный интерфейс** — продуманная вёрстка, плавные анимации,
   несколько дизайн-языков, тёмная и светлая темы, настраиваемый акцентный цвет.
 - **Система плагинов** — лаунчер расширяется плагинами на Python и JS:
-  от Discord Rich Presence и Axi AI до собственных панелей, типов аккаунтов
-  и способов запуска.
+  от Discord Rich Presence и Axi AI до собственных панелей и действий.
 - **Много функций** — профили, все версии Minecraft, загрузчики, моды,
   модпаки, шейдеры, ресурспаки, датапаки, серверы, скины, бэкапы, редактор
   файлов и многое другое — в одном месте.
@@ -73,12 +72,6 @@ Python нужен только плагинам: он встроен в сбор
 | Главное меню | Скины | Сборки |
 | :---: | :---: | :---: |
 | [![Главное меню](docs/screenshots/home.png)](docs/screenshots/home.png) | [![Скины](docs/screenshots/skins.png)](docs/screenshots/skins.png) | [![Сборки](docs/screenshots/builds.png)](docs/screenshots/builds.png) |
-
-> [!NOTE]
-> Неофициальный проект. Не связан с Mojang, Microsoft или Modrinth.
-> Для игры нужен собственный аккаунт Microsoft с купленной копией Minecraft:
-> Java Edition. Лаунчер не поддерживает офлайн-аккаунты и стороннюю
-> аутентификацию.
 
 ### Возможности
 
@@ -141,8 +134,7 @@ Python нужен только плагинам: он встроен в сбор
   установка из папки или архива, включение/выключение, перезагрузка, открытие
   панели и удаление. Плагин состоит из манифеста `plugin.json`, Python-части
   (`setup(api)` с действиями, событиями, доступом к состоянию лаунчера и своей
-  папке данных) и необязательной JS-панели; можно добавлять собственные типы
-  аккаунтов и способы запуска игры. Встроенные плагины — Discord Rich Presence
+  папке данных) и необязательной JS-панели. Встроенные плагины — Discord Rich Presence
   и Axi AI — поставляются с лаунчером, включаются и выключаются, но не
   удаляются. Документация и примеры: [`docs/plugins.md`](docs/plugins.md).
 - **Axi AI**: встроенный ИИ-ассистент, который умеет управлять лаунчером:
@@ -323,8 +315,7 @@ started through `plugin_host.py`.
 - **Polished interface** — thoughtful layout, smooth animations, several design
   languages, dark and light themes, and a customizable accent colour.
 - **Plugin system** — extend the launcher with Python and JS plugins: from
-  Discord Rich Presence and Axi AI to custom panels, account types and launch
-  providers.
+  Discord Rich Presence and Axi AI to custom panels and actions.
 - **Rich features** — profiles, every Minecraft version, mod loaders, mods,
   modpacks, shaders, resource packs, datapacks, servers, skins, backups, a file
   editor and much more — all in one place.
@@ -357,12 +348,6 @@ never asks for administrator rights.
 | Main menu | Skins | Builds |
 | :---: | :---: | :---: |
 | [![Main menu](docs/screenshots/home.png)](docs/screenshots/home.png) | [![Skins](docs/screenshots/skins.png)](docs/screenshots/skins.png) | [![Builds](docs/screenshots/builds.png)](docs/screenshots/builds.png) |
-
-> [!NOTE]
-> Unofficial project. Not affiliated with Mojang, Microsoft or Modrinth.
-> Playing requires your own Microsoft account with a purchased copy of
-> Minecraft: Java Edition. The launcher supports no offline accounts and no
-> third-party authentication.
 
 ### Features
 
@@ -426,9 +411,8 @@ never asks for administrator rights.
   install from a folder or archive, enable/disable, reload, open the panel and
   remove. A plugin consists of a `plugin.json` manifest, a Python part
   (`setup(api)` with actions, events, access to launcher state and its own data
-  folder) and an optional JS panel; plugins can also add custom account types
-  and launch auth providers. Built-in plugins — Discord Rich Presence and
-  Axi AI — ship with the launcher, can be toggled but not deleted. Docs and
+  folder) and an optional JS panel. Built-in plugins — Discord Rich Presence
+  and Axi AI — ship with the launcher, can be toggled but not deleted. Docs and
   examples: [`docs/plugins.md`](docs/plugins.md).
 - **Axi AI**: a built-in assistant that can drive the launcher: read state,
   create and edit builds, install mods and plugins, launch the game and read
@@ -602,3 +586,14 @@ project site: <https://whyiok.github.io/nexi-launcher/legal.html>.
 <p align="center">
   <sub>GPL-3.0 © 2026 Whyiok · NEXI is an unofficial project and is not affiliated with Mojang, Microsoft or Modrinth.</sub>
 </p>
+
+> [!NOTE]
+> Неофициальный проект. Не связан с Mojang, Microsoft или Modrinth.
+> Для игры нужен собственный аккаунт Microsoft с купленной копией Minecraft:
+> Java Edition. Лаунчер не поддерживает офлайн-аккаунты и стороннюю
+> аутентификацию.
+>
+> Unofficial project. Not affiliated with Mojang, Microsoft or Modrinth.
+> Playing requires your own Microsoft account with a purchased copy of
+> Minecraft: Java Edition. The launcher supports no offline accounts and no
+> third-party authentication.
