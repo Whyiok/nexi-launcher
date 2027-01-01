@@ -92,8 +92,8 @@ Python нужен только плагинам: он встроен в сбор
 - **Управление версиями**: релизы, снапшоты, старые беты и альфы с фильтрами;
   версию Minecraft, загрузчик и его сборку можно сменить у существующего
   профиля, не создавая его заново.
-- **Загрузчики**: Fabric, Forge и NeoForge устанавливаются официальными
-  инсталляторами.
+- **Загрузчики**: Fabric, Quilt, Forge и NeoForge — Fabric и Quilt ставятся по
+  официальным метаданным, Forge и NeoForge — официальными инсталляторами.
 - **Автоматическая Java**: подходящий рантайм Mojang переиспользуется или
   скачивается по требованию.
 - **Аккаунты**: только Microsoft (браузерный OAuth с PKCE) — список, который
@@ -389,8 +389,9 @@ never asks for administrator rights.
 - **Version management**: releases, snapshots, old betas and old alphas with
   filter chips; change the Minecraft version, the mod loader or the loader
   build of an existing profile without recreating it.
-- **Loaders**: Fabric, Forge and NeoForge installed from their official
-  installers.
+- **Loaders**: Fabric, Quilt, Forge and NeoForge — Fabric and Quilt are
+  installed from their official metadata, Forge and NeoForge from their
+  official installers.
 - **Automatic Java**: the Mojang runtime matching the selected version is
   reused or downloaded on demand.
 - **Accounts**: Microsoft only (browser OAuth with PKCE), kept as a list you
