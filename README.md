@@ -38,12 +38,6 @@
 Python нужен только плагинам: он встроен в сборку и запускается через
 `plugin_host.py`.
 
-> [!NOTE]
-> Неофициальный проект. Не связан с Mojang, Microsoft или Modrinth.
-> Для игры нужен собственный аккаунт Microsoft с купленной копией Minecraft:
-> Java Edition. Лаунчер не поддерживает офлайн-аккаунты и стороннюю
-> аутентификацию.
-
 ### Почему NEXI
 
 - **Лёгкость** — Rust-ядро и нативный WebView2 вместо тяжёлой оболочки:
@@ -79,6 +73,12 @@ Python нужен только плагинам: он встроен в сбор
 | Главное меню | Скины | Сборки |
 | :---: | :---: | :---: |
 | [![Главное меню](docs/screenshots/home.png)](docs/screenshots/home.png) | [![Скины](docs/screenshots/skins.png)](docs/screenshots/skins.png) | [![Сборки](docs/screenshots/builds.png)](docs/screenshots/builds.png) |
+
+> [!NOTE]
+> Неофициальный проект. Не связан с Mojang, Microsoft или Modrinth.
+> Для игры нужен собственный аккаунт Microsoft с купленной копией Minecraft:
+> Java Edition. Лаунчер не поддерживает офлайн-аккаунты и стороннюю
+> аутентификацию.
 
 ### Возможности
 
@@ -316,12 +316,6 @@ core is a separate Rust process `nexi-backend.exe`, and the interface is plain
 HTML/CSS/JS. Python is only needed for plugins: it is bundled into the build and
 started through `plugin_host.py`.
 
-> [!NOTE]
-> Unofficial project. Not affiliated with Mojang, Microsoft or Modrinth.
-> Playing requires your own Microsoft account with a purchased copy of
-> Minecraft: Java Edition. The launcher supports no offline accounts and no
-> third-party authentication.
-
 ### Why NEXI
 
 - **Lightweight** — a Rust core and native WebView2 instead of a heavy runtime:
@@ -363,6 +357,12 @@ never asks for administrator rights.
 | Main menu | Skins | Builds |
 | :---: | :---: | :---: |
 | [![Main menu](docs/screenshots/home.png)](docs/screenshots/home.png) | [![Skins](docs/screenshots/skins.png)](docs/screenshots/skins.png) | [![Builds](docs/screenshots/builds.png)](docs/screenshots/builds.png) |
+
+> [!NOTE]
+> Unofficial project. Not affiliated with Mojang, Microsoft or Modrinth.
+> Playing requires your own Microsoft account with a purchased copy of
+> Minecraft: Java Edition. The launcher supports no offline accounts and no
+> third-party authentication.
 
 ### Features
 
