@@ -18,14 +18,15 @@
 </p>
 
 <p align="center">
-  <a href="#русский">Русский</a> · <a href="#english">English</a>
+  <a href="#русский"><img src="assets/brand/buttons/lang-ru.svg" alt="Русский" height="30"></a>
+  <a href="#english"><img src="assets/brand/buttons/lang-en.svg" alt="English" height="30"></a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-141414?style=flat-square&logo=windows&logoColor=6ee7b7" alt="Windows 10/11 x64">
-  <img src="https://img.shields.io/badge/Rust-ядро-141414?style=flat-square&logo=rust&logoColor=6ee7b7" alt="Rust">
-  <img src="https://img.shields.io/badge/Tauri-WebView2-141414?style=flat-square&logo=tauri&logoColor=6ee7b7" alt="Tauri">
-  <img src="https://img.shields.io/badge/%D0%BB%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F-GPL--3.0-141414?style=flat-square" alt="GPL-3.0">
+  <img src="assets/brand/badges/badge-windows.svg" alt="Windows 10/11 x64" height="30">
+  <img src="assets/brand/badges/badge-rust-ru.svg" alt="Rust" height="30">
+  <img src="assets/brand/badges/badge-tauri.svg" alt="Tauri WebView2" height="30">
+  <img src="assets/brand/badges/badge-license-ru.svg" alt="GPL-3.0" height="30">
 </p>
 
 ---
