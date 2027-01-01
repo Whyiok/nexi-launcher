@@ -11,10 +11,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXILauncher-Setup.exe"><img src="assets/brand/buttons/download-setup-ru.svg" alt="Скачать установщик" height="34"></a>
-  <a href="https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXI-Portable.exe"><img src="assets/brand/buttons/download-portable-ru.svg" alt="Портативная версия" height="34"></a>
-  <a href="https://github.com/Whyiok/nexi-launcher/releases"><img src="assets/brand/buttons/all-releases-ru.svg" alt="Все релизы" height="34"></a>
-  <a href="https://whyiok.github.io/nexi-launcher"><img src="assets/brand/buttons/website-ru.svg" alt="Сайт" height="34"></a>
+  <a href="https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXILauncher-Setup.exe"><img src="assets/brand/buttons/btn-download-setup-ru.svg" alt="Скачать установщик" height="34"></a>
+  <a href="https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXI-Portable.exe"><img src="assets/brand/buttons/btn-download-portable-ru.svg" alt="Портативная версия" height="34"></a>
+  <a href="https://github.com/Whyiok/nexi-launcher/releases"><img src="assets/brand/buttons/btn-all-releases-ru.svg" alt="Все релизы" height="34"></a>
+  <a href="https://whyiok.github.io/nexi-launcher"><img src="assets/brand/buttons/btn-website-ru.svg" alt="Сайт" height="34"></a>
 </p>
 
 <p align="center">
@@ -351,10 +351,10 @@ started through `plugin_host.py`.
 ### Download
 
 <p>
-  <a href="https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXILauncher-Setup.exe"><img src="assets/brand/buttons/download-setup-en.svg" alt="Download installer" height="34"></a>
-  <a href="https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXI-Portable.exe"><img src="assets/brand/buttons/download-portable-en.svg" alt="Portable version" height="34"></a>
-  <a href="https://github.com/Whyiok/nexi-launcher/releases"><img src="assets/brand/buttons/all-releases-en.svg" alt="All releases" height="34"></a>
-  <a href="https://whyiok.github.io/nexi-launcher"><img src="assets/brand/buttons/website-en.svg" alt="Website" height="34"></a>
+  <a href="https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXILauncher-Setup.exe"><img src="assets/brand/buttons/btn-download-setup-en.svg" alt="Download installer" height="34"></a>
+  <a href="https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXI-Portable.exe"><img src="assets/brand/buttons/btn-download-portable-en.svg" alt="Portable version" height="34"></a>
+  <a href="https://github.com/Whyiok/nexi-launcher/releases"><img src="assets/brand/buttons/btn-all-releases-en.svg" alt="All releases" height="34"></a>
+  <a href="https://whyiok.github.io/nexi-launcher"><img src="assets/brand/buttons/btn-website-en.svg" alt="Website" height="34"></a>
 </p>
 
 Get `NEXI-Portable.exe` from the Releases page and run it — no Python
