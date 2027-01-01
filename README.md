@@ -72,7 +72,7 @@ Python нужен только плагинам: он встроен в сбор
 | :--- | :--- |
 | ОС | Windows 10 или 11 (x64) |
 | Рантайм | Microsoft Edge WebView2 Runtime (в Windows 11 уже есть) |
-| Python | не нужен для готовой сборки; 3.11+ — только для запуска из исходников |
+| Python | не нужен для готовой сборки; 3.11+ — только для плагинов при запуске из исходников |
 
 ### Скриншоты
 
@@ -180,93 +180,79 @@ Python нужен только плагинам: он встроен в сбор
 
 ### Запуск из исходников
 
-```powershell
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-python launcher.py
-```
-
-#### Оболочка на Tauri
-
-Интерфейс открывается в окне [Tauri](https://tauri.app); для разработки
-остаётся и запасное окно pywebview:
+Для сборки из исходников нужны Rust (rustup, MSVC или GNU toolchain),
+WebView2 Runtime и Python 3.11+ — только для плагинов; готовой сборке Python
+не требуется.
 
 ```powershell
-cd tauri
-cargo run              # из исходников: Rust-оболочка + python -m nexi.tauri
-.\tauri\build.ps1      # сборка nexi-launcher.exe + frozen-бэкенда в _dist\tauri
+# собрать ядро
+cd backend
+cargo build
+
+# запустить оболочку Tauri: в debug-сборке она сама находит
+# backend\target\debug\nexi-backend.exe
+cd ..\tauri
+cargo run
 ```
 
-Rust-оболочка запускает `nexi-backend.exe` как sidecar, страница на
-loopback-порту получает тот же `window.pywebview.api`, а управление окном,
-трей и перезапуск выполняет Rust. Подробности — в
-[`tauri/README.md`](tauri/README.md). `python launcher.py` сам открывает
-Tauri-версию, если она собрана; без сборки, с флагом `--pywebview` или
-`NEXI_SHELL=pywebview` запускается прежнее окно pywebview.
+Оболочка запускает `nexi-backend.exe` как дочерний процесс и общается с ним по
+JSON-протоколу, а интерфейс отдаёт локальный HTTP-сервер на `127.0.0.1`.
+Управление окном, трей и перезапуск выполняет Rust. Путь к другому
+`nexi-backend.exe` можно задать переменной `NEXI_BACKEND`.
 
-### Сборка exe
+#### Сборка дистрибутива
+
+```powershell
+.\tauri\build.ps1
+```
+
+Скрипт собирает release-версии `tauri\target\release\nexi-launcher.exe` и
+`backend\target\release\nexi-backend.exe`, затем раскладывает готовую папку
+`_dist\tauri\NexiLauncher\`: оболочка, `backend\nexi-backend.exe`,
+`backend\plugin_host.py`, встроенный Python в `backend\python\`, `webui\`,
+`nexi\`, `assets\` и `LICENSE`. Рядом появляются `_dist\tauri\NexiLauncher.zip`
+и `_dist\tauri\SHA256SUMS.txt`.
+
+Флаг `-ShellOnly` пересобирает только оболочку, без бэкенда. Если настроен
+сертификат подписи (см. `sign.ps1`), собранные exe подписываются перед
+упаковкой.
+
+### Сборка установщика
 
 ```powershell
 pip install -r requirements-dev.txt
-.\build.ps1
-```
-
-или вручную:
-
-```powershell
-python -m PyInstaller "build/Nexi Launcher.spec" `
-    --distpath _dist --workpath _build_tmp --noconfirm
-```
-
-Скрипт собирает два варианта одного лаунчера:
-
-- `_dist\NEXI-Portable.exe` — один файл без консольного окна, для
-  портативной загрузки;
-- `_dist\NEXILauncher\NEXILauncher.exe` — папочная сборка, которая загружает
-  runtime-файлы из `_internal` рядом с exe; упаковывается в
-  `_dist\NEXILauncher.zip` и используется установщиком. Установленные копии
-  обновляются из этого zip.
-
-Если настроен сертификат подписи (см. `sign.ps1`), оба exe подписываются
-перед упаковкой.
-
-#### Сборка установщика
-
-```powershell
 .\build_installer.ps1
 ```
 
-Скрипт пересобирает папочную сборку, затем упаковывает её в
+Скрипт запускает `tauri\build.ps1`, затем упаковывает папку в
 `_dist\NEXILauncher-Setup.exe` (копия также кладётся в корень проекта).
-Установщик — тоже one-file PyInstaller exe: он несёт внутри папку лаунчера, а
-его копия становится `Uninstall.exe` в папке установки. Ставится для текущего
+Установщик — one-file PyInstaller exe: он несёт внутри папку лаунчера, а его
+копия становится `Uninstall.exe` в папке установки. Ставится для текущего
 пользователя, поэтому права администратора не нужны; также поддерживает
 `--silent`, `--silent-uninstall` и `--uninstall` в командной строке.
 
 ### Структура проекта
 
 ```
-launcher.py               точка входа (`python launcher.py`; цель PyInstaller)
 backend/                  Rust-ядро — отдельный процесс `nexi-backend.exe`
   src/main.rs             запуск, loopback-сервер и маршрутизация API
   src/api/                профили, аккаунты, контент, моды, запуск, плагины, обновления
   src/net.rs              HTTP-клиент, зеркало Modrinth, прокси/DNS, журнал сети
   src/plugin_host.rs      мост к Python-плагинам
   plugin_host.py          Python-хост плагинов (запускается встроенным Python)
-native/                   общие нативные Rust-модули: текстуры, снапшоты, серверы, веб-поиск
-tauri/                    оболочка окна: Tauri, WebView2, трей, протокол nexi://
+native/                   нативные Rust-модули: текстуры, снапшоты, серверы, веб-поиск
+tauri/                    оболочка окна: Tauri, WebView2, трей
+  src/main.rs             окно, трей, перезапуск
   src/bridge.rs           мост страница ↔ Rust-ядро
-  build.ps1               сборка nexi-launcher.exe и frozen-ядра в _dist\tauri
-nexi/                     Python-модули: плагины, фолбэки и совместимость
+  src/webui_server.rs     локальный HTTP-сервер для webui/
+  src/win32.rs            нативные Win32-вызовы
+  build.ps1               сборка nexi-launcher.exe, nexi-backend.exe и _dist\tauri\NexiLauncher
+nexi/                     Python-модули для plugin_host: плагины, совместимость, утилиты
 nexi/builtin_plugins.zip  встроенные плагины (Discord Rich Presence, Axi AI) одним архивом
 webui/index.html          одностраничный интерфейс
 webui/style.css           дизайн-токены и вёрстка
 webui/i18n.js             словарь интерфейса English/Russian и переводчик DOM
 webui/js/                 логика экранов: главная, сборки, моды, серверы, скины, плагины…
-build/Nexi Launcher.spec  spec PyInstaller для портативной сборки
-build/Nexi App.spec       spec папочной (onedir) сборки для установщика
-build.ps1                 сборка NEXI-Portable.exe, папочной сборки и NexiLauncher.zip
 build_installer.ps1       сборка Tauri-версии и установщика NEXILauncher-Setup.exe
 sign.ps1                  опциональная подпись Authenticode для собранных exe
 installer/installer.py    установщик и деинсталлятор для пользователя
@@ -274,9 +260,10 @@ docs/screenshots/         скриншоты для README и сайта
 assets/brand/             логотип и брендинг
 ```
 
-Python-плагины общаются с ядром через `plugin_host.py` и получают тот же
-объект `api`, что и раньше; интерфейс вызывает методы ядра через
-`window.pywebview.api`, который в Tauri-оболочке подменяется мостом на Rust.
+Python-плагины работают в отдельном процессе `plugin_host.py`, который
+запускает `nexi-backend.exe`. Интерфейс вызывает методы ядра через
+`window.pywebview.api`, а мост в Tauri-оболочке пересылает их в
+`nexi-backend.exe`.
 
 ### Локальные данные и приватность
 
@@ -369,7 +356,7 @@ never asks for administrator rights.
 | :--- | :--- |
 | OS | Windows 10 or 11 (x64) |
 | Runtime | Microsoft Edge WebView2 Runtime (preinstalled on Windows 11) |
-| Python | not needed for release builds; 3.11+ only to run from source |
+| Python | not needed for release builds; 3.11+ only for plugins when running from source |
 
 ### Screenshots
 
@@ -477,93 +464,78 @@ never asks for administrator rights.
 
 ### Run from source
 
-```powershell
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-python launcher.py
-```
-
-#### Tauri shell
-
-The interface runs in a [Tauri](https://tauri.app) window; the pywebview window
-remains available for development:
+Building from source needs Rust (rustup, MSVC or GNU toolchain), the WebView2
+Runtime and Python 3.11+ for plugins only — release builds do not need Python.
 
 ```powershell
-cd tauri
-cargo run              # from source: Rust shell + python -m nexi.tauri
-.\tauri\build.ps1      # nexi-launcher.exe + frozen backend in _dist\tauri
+# build the core
+cd backend
+cargo build
+
+# run the Tauri shell: a debug build finds backend\target\debug\nexi-backend.exe
+# on its own
+cd ..\tauri
+cargo run
 ```
 
-The Rust shell starts `nexi-backend.exe` as a sidecar, the loopback page gets
-the same `window.pywebview.api`, and window controls, tray and restart are
-handled by Rust. See [`tauri/README.md`](tauri/README.md) for details.
-`python launcher.py` opens the Tauri build when one exists; without a build,
-with `--pywebview` or with `NEXI_SHELL=pywebview` it starts the original
-pywebview window.
+The shell starts `nexi-backend.exe` as a child process and talks to it over a
+JSON protocol, while the interface is served by a local HTTP server on
+`127.0.0.1`. Window controls, the tray and restart are handled by Rust.
+`NEXI_BACKEND` can point the shell at a different `nexi-backend.exe`.
 
-### Build the executable
+#### Build a distributable
+
+```powershell
+.\tauri\build.ps1
+```
+
+The script builds the release `tauri\target\release\nexi-launcher.exe` and
+`backend\target\release\nexi-backend.exe`, then stages the complete folder
+`_dist\tauri\NexiLauncher\`: the shell, `backend\nexi-backend.exe`,
+`backend\plugin_host.py`, the bundled Python runtime in `backend\python\`,
+`webui\`, `nexi\`, `assets\` and `LICENSE`. It also writes
+`_dist\tauri\NexiLauncher.zip` and `_dist\tauri\SHA256SUMS.txt`.
+
+The `-ShellOnly` flag rebuilds only the shell, without the backend. If a signing
+certificate is configured (see `sign.ps1`), the built executables are signed
+before packaging.
+
+### Build the installer
 
 ```powershell
 pip install -r requirements-dev.txt
-.\build.ps1
-```
-
-or manually:
-
-```powershell
-python -m PyInstaller "build/Nexi Launcher.spec" `
-    --distpath _dist --workpath _build_tmp --noconfirm
-```
-
-The script builds two variants of the same launcher:
-
-- `_dist\NEXI-Portable.exe` — one file, no console window, for the portable
-  download;
-- `_dist\NEXILauncher\NEXILauncher.exe` — a folder build that loads its
-  runtime files from `_internal` next to the exe, packaged as
-  `_dist\NEXILauncher.zip` and used by the installer. Installed copies update
-  from that zip.
-
-If a signing certificate is configured (see `sign.ps1`), both executables are
-signed before packaging.
-
-#### Build the installer
-
-```powershell
 .\build_installer.ps1
 ```
 
-This rebuilds the folder build, then packs it into `_dist\NEXILauncher-Setup.exe`
-(also copied to the project root). The setup is a one-file PyInstaller
-executable as well: it carries the launcher folder inside, and a copy of itself
-becomes `Uninstall.exe` in the install folder. It installs per user, so no
-administrator rights are needed, and it also accepts `--silent`,
+This runs `tauri\build.ps1`, then packs the folder into
+`_dist\NEXILauncher-Setup.exe` (also copied to the project root). The setup is a
+one-file PyInstaller executable: it carries the launcher folder inside, and a
+copy of itself becomes `Uninstall.exe` in the install folder. It installs per
+user, so no administrator rights are needed, and it also accepts `--silent`,
 `--silent-uninstall` and `--uninstall` on the command line.
 
 ### Project layout
 
 ```
-launcher.py               entry point (`python launcher.py`; PyInstaller target)
 backend/                  Rust core — the separate `nexi-backend.exe` process
   src/main.rs             startup, loopback server and API routing
   src/api/                profiles, accounts, content, mods, launch, plugins, updates
   src/net.rs              HTTP client, Modrinth mirror, proxy/DNS, network log
   src/plugin_host.rs      bridge to Python plugins
   plugin_host.py          Python plugin host (runs on the bundled Python)
-native/                   shared native Rust modules: textures, snapshots, servers, web search
-tauri/                    window shell: Tauri, WebView2, tray, nexi:// protocol
+native/                   native Rust modules: textures, snapshots, servers, web search
+tauri/                    window shell: Tauri, WebView2, tray
+  src/main.rs             window, tray, restart
   src/bridge.rs           page ↔ Rust core bridge
-  build.ps1               builds nexi-launcher.exe and the frozen backend in _dist\tauri
-nexi/                     Python modules: plugins, fallbacks and compatibility
+  src/webui_server.rs     local HTTP server for webui/
+  src/win32.rs            native Win32 calls
+  build.ps1               builds nexi-launcher.exe, nexi-backend.exe and _dist\tauri\NexiLauncher
+nexi/                     Python modules for plugin_host: plugins, compatibility, utilities
 nexi/builtin_plugins.zip  bundled built-in plugins (Discord Rich Presence, Axi AI)
 webui/index.html          single-page UI
 webui/style.css           design tokens and layout
 webui/i18n.js             English/Russian interface dictionary and DOM translator
 webui/js/                 screen logic: home, builds, mods, servers, skins, plugins…
-build/Nexi Launcher.spec  PyInstaller spec for the portable build
-build/Nexi App.spec       folder (onedir) spec used by the installer
-build.ps1                 builds NEXI-Portable.exe, the folder build and NexiLauncher.zip
 build_installer.ps1       builds the Tauri version and NEXILauncher-Setup.exe
 sign.ps1                  optional Authenticode signing for built executables
 installer/installer.py    per-user setup and uninstaller
@@ -571,9 +543,10 @@ docs/screenshots/         screenshots for the README and the website
 assets/brand/             logo and branding
 ```
 
-Python plugins talk to the core through `plugin_host.py` and receive the same
-`api` object as before; the page calls core methods through
-`window.pywebview.api`, which the Tauri shell replaces with a bridge to Rust.
+Python plugins run in a separate `plugin_host.py` process started by
+`nexi-backend.exe`. The page calls core methods through
+`window.pywebview.api`, and the bridge in the Tauri shell forwards them to
+`nexi-backend.exe`.
 
 ### Local data and privacy
 
