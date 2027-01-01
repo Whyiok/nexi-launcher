@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 pub const APP_NAME: &str = "NEXI Launcher";
 pub const LEGACY_DATA_DIR_NAME: &str = "NexiLauncher";
 pub const DATA_DIR_NAME: &str = "nexi-launcher";
-pub const VERSION: &str = "1.4.0-beta";
+pub const VERSION: &str = "1.4.1-beta";
 pub const OS_NAME: &str = "windows";
 pub const ARCH: &str = "x64";
 
@@ -126,6 +126,21 @@ pub fn banners_dir() -> PathBuf {
 }
 pub fn instances_dir() -> PathBuf {
     data_dir().join("instances")
+}
+
+/// Folder whose contents are copied into every new build once, when it is
+/// created (Prism-style instance template folder). Read from settings.json so
+/// helpers without AppState (modpack import, shared builds) can apply it too.
+pub fn instance_template_dir() -> String {
+    let mut value = String::new();
+    for path in [app_dir().join("settings.json"), settings_path()] {
+        if let Some(serde_json::Value::Object(map)) = crate::util::read_json(&path) {
+            if let Some(serde_json::Value::String(text)) = map.get("instance_template_dir") {
+                value = text.trim().to_string();
+            }
+        }
+    }
+    value
 }
 pub fn ui_cache_file() -> PathBuf {
     data_dir().join("ui_cache.json")

@@ -826,6 +826,7 @@ pub fn create(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
     let loader_version = arg_str(args, 3).trim().to_string();
     let icon_path = arg_str(args, 4);
     let banner_path = arg_str(args, 5);
+    let template_id = arg_str(args, 6).trim().to_string();
     let icon_path = icon_path.trim().trim_matches('"').to_string();
     let banner_path = banner_path.trim().trim_matches('"').to_string();
 
@@ -870,6 +871,15 @@ pub fn create(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
         let mut instance = create_instance(&name, &version_id, Some(default_ram));
         inherit_setup(state, &mut instance);
         let root = instance_root(&instance);
+        let template_dir = state.core.lock().unwrap().instance_template_dir.clone();
+        if let Err(error) =
+            apply_instance_template_folder(&template_dir, &instance_game_dir(&root))
+        {
+            log(
+                state,
+                &format!("WARNING: Could not copy the instance template folder: {error}"),
+            );
+        }
         if !icon_path.is_empty() {
             if let Err(error) = set_profile_icon_file(&root, Path::new(&icon_path)) {
                 log(state, &format!("WARNING: Could not set icon: {error}"));
@@ -892,6 +902,7 @@ pub fn create(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
             ),
         );
         let Some(loader_key) = loader_key.as_deref() else {
+            apply_template(&template_id, &root, &mut instance);
             let message = format!("Created \"{created_name}\".");
             refresh_core(state, Some(&slug));
             emit_refresh(state, Some(&slug));
@@ -954,6 +965,7 @@ pub fn create(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
         if let Some(map) = instance.as_object_mut() {
             map.insert("version".into(), json!(profile));
         }
+        apply_template(&template_id, &root, &mut instance);
         state::write_instance(&root, &instance);
         let message = format!("Created \"{created_name}\" with {label} {loader_version}.");
         status(state, "create", &message, false);
@@ -1217,6 +1229,1275 @@ pub fn update_instance(state: &Arc<AppState>, args: &[Value]) -> Result<Value, S
     }
 }
 
+// -- build templates ---------------------------------------------------------
+
+pub(crate) fn templates_dir() -> PathBuf {
+    config::data_dir().join("templates")
+}
+
+/// A synthetic instance value for the content browser when it works on a
+/// template instead of a real build. `_root` is the template folder, so the
+/// regular Mods page downloads into `minecraft/mods` there and keeps its
+/// installed content state next to `template.json`.
+pub(crate) fn template_instance_info(id: &str) -> Option<(Value, String, String)> {
+    let id = id.trim();
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+    {
+        return None;
+    }
+    let root = templates_dir().join(id);
+    if !root.is_dir() {
+        return None;
+    }
+    let meta = fs::read_to_string(root.join("template.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or_else(|| json!({}));
+    let base = meta
+        .get("base")
+        .map(|value| util::str_of(Some(value)))
+        .unwrap_or_default();
+    let raw_loader = meta
+        .get("loader")
+        .map(|value| util::str_of(Some(value)))
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    let loader = match raw_loader.as_str() {
+        "fabric" | "quilt" | "forge" | "neoforge" => raw_loader.clone(),
+        _ => "any".to_string(),
+    };
+    let label = match loader.as_str() {
+        "fabric" => "Fabric",
+        "quilt" => "Quilt",
+        "forge" => "Forge",
+        "neoforge" => "NeoForge",
+        _ => "Any loader",
+    };
+    let name = meta
+        .get("name")
+        .map(|value| util::str_of(Some(value)))
+        .unwrap_or_default();
+    let root_text = root.to_string_lossy().to_string();
+    let slug = format!("tpl:{id}");
+    let instance = json!({
+        "_root": root_text,
+        "_slug": slug,
+        "slug": slug,
+        "name": name,
+        "base": base,
+        "version": base,
+        "loader": loader,
+        "loader_label": label,
+        "path": root_text,
+        "_template": true,
+    });
+    let detected = if loader == "any" {
+        "any".to_string()
+    } else {
+        loader.clone()
+    };
+    Some((instance, base, detected))
+}
+
+// -- instance template folder ------------------------------------------------
+
+fn copy_missing_tree(source: &Path, target: &Path, copied: &mut usize) {
+    let Ok(entries) = fs::read_dir(source) else {
+        return;
+    };
+    let _ = fs::create_dir_all(target);
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let destination = target.join(entry.file_name());
+        // Follow symlinks: the template folder may point at shared packs.
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        if meta.is_dir() {
+            copy_missing_tree(&path, &destination, copied);
+        } else if meta.is_file() && !destination.exists() {
+            if let Some(parent) = destination.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if fs::copy(&path, &destination).is_ok() {
+                *copied += 1;
+            }
+        }
+    }
+}
+
+/// Copy the contents of the instance template folder into a new build's game
+/// folder. Existing files are kept, only missing ones are copied. Returns the
+/// number of files copied; an empty path means no template folder is set.
+pub fn apply_instance_template_folder(
+    template_dir: &str,
+    game_dir: &Path,
+) -> Result<usize, String> {
+    let trimmed = template_dir.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return Ok(0);
+    }
+    let source = Path::new(trimmed);
+    if !source.is_dir() {
+        return Err(format!("the template folder does not exist: {trimmed}"));
+    }
+    let mut copied = 0;
+    copy_missing_tree(source, game_dir, &mut copied);
+    Ok(copied)
+}
+
+pub fn set_instance_template_dir(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let path = arg_str(args, 0).trim().trim_matches('"').to_string();
+    let (mut value, snapshot) = {
+        let mut core = state.core.lock().unwrap();
+        if !path.is_empty() && !Path::new(&path).is_dir() {
+            (
+                json!({"ok": false, "error": "Folder not found. Pick an existing folder."}),
+                super::profiles::build_state(&core),
+            )
+        } else {
+            core.instance_template_dir = path.clone();
+            core.save();
+            let message = if path.is_empty() {
+                "Instance template folder cleared.".to_string()
+            } else {
+                format!("Instance template folder set to {path}.")
+            };
+            (
+                json!({"ok": true, "message": message}),
+                super::profiles::build_state(&core),
+            )
+        }
+    };
+    if let Some(map) = value.as_object_mut() {
+        map.insert("state".into(), snapshot);
+    }
+    Ok(value)
+}
+
+pub fn pick_instance_template_dir(state: &Arc<AppState>) -> Result<Value, String> {
+    match crate::dialog::pick_folder("Select the instance template folder") {
+        Ok(path) if !path.trim().is_empty() => {
+            set_instance_template_dir(state, &[json!(path)])
+        }
+        Ok(_) => Ok(json!({"ok": false, "cancelled": true})),
+        Err(error) => Ok(json!({
+            "ok": false,
+            "error": format!("Could not open the folder picker: {error}")
+        })),
+    }
+}
+
+/// Copy the configured template folder into the selected build's game folder,
+/// without touching files that are already there.
+pub fn apply_instance_template_to_build(
+    state: &Arc<AppState>,
+    _args: &[Value],
+) -> Result<Value, String> {
+    let Some(instance) = clone_active(state) else {
+        return Ok(json!({"ok": false, "error": "Select a build first."}));
+    };
+    let template_dir = state.core.lock().unwrap().instance_template_dir.clone();
+    if template_dir.trim().is_empty() {
+        return Ok(json!({
+            "ok": false,
+            "error": "Choose an instance template folder first."
+        }));
+    }
+    if super::launch::is_instance_running(&row_str(&instance, "_slug")) {
+        return Ok(json!({
+            "ok": false,
+            "error": "Close the game before copying template files into this build."
+        }));
+    }
+    let root = instance_root(&instance);
+    let name = row_str(&instance, "name");
+    match apply_instance_template_folder(&template_dir, &instance_game_dir(&root)) {
+        Ok(copied) => {
+            let message = if copied == 0 {
+                format!(
+                    "No new files copied to \"{name}\" - the template files are already there."
+                )
+            } else {
+                format!("Copied {copied} file(s) from the template folder to \"{name}\".")
+            };
+            log(state, &message);
+            Ok(json!({"ok": true, "message": message, "copied": copied}))
+        }
+        Err(error) => Ok(json!({
+            "ok": false,
+            "error": format!("Could not copy the template folder: {error}")
+        })),
+    }
+}
+
+fn add_instance_dir_path(state: &Arc<AppState>, raw: &str) -> Value {
+    let path = raw.trim().trim_matches('"').to_string();
+    let changed = {
+        let mut core = state.core.lock().unwrap();
+        if path.is_empty() {
+            return json!({"ok": false, "error": "Choose a folder first."});
+        }
+        let candidate = Path::new(&path);
+        if !candidate.is_dir() {
+            return json!({"ok": false, "error": "Folder not found. Pick an existing folder."});
+        }
+        let primary = config::instances_dir().to_string_lossy().to_lowercase();
+        if path.to_lowercase() == primary
+            || core
+                .instance_dirs
+                .iter()
+                .any(|item| item.to_lowercase() == path.to_lowercase())
+        {
+            return json!({"ok": false, "error": "This folder is already in the list."});
+        }
+        core.instance_dirs.push(path.clone());
+        core.save();
+        let keep = core.selected_slug.clone();
+        core.refresh_instances(Some(keep));
+        true
+    };
+    if changed {
+        emit_refresh(state, None);
+    }
+    let core = state.core.lock().unwrap();
+    let mut value = json!({
+        "ok": true,
+        "message": format!("Added build folder {path}."),
+    });
+    if let Some(map) = value.as_object_mut() {
+        map.insert("state".into(), super::profiles::build_state(&core));
+    }
+    value
+}
+
+pub fn add_instance_dir(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    Ok(add_instance_dir_path(state, &arg_str(args, 0)))
+}
+
+pub fn pick_instance_dir(state: &Arc<AppState>) -> Result<Value, String> {
+    match crate::dialog::pick_folder("Select a folder with builds") {
+        Ok(path) if !path.trim().is_empty() => Ok(add_instance_dir_path(state, &path)),
+        Ok(_) => Ok(json!({"ok": false, "cancelled": true})),
+        Err(error) => Ok(json!({
+            "ok": false,
+            "error": format!("Could not open the folder picker: {error}")
+        })),
+    }
+}
+
+pub fn remove_instance_dir(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let path = arg_str(args, 0).trim().to_lowercase();
+    let changed = {
+        let mut core = state.core.lock().unwrap();
+        let before = core.instance_dirs.len();
+        core.instance_dirs
+            .retain(|item| item.trim().to_lowercase() != path);
+        let changed = core.instance_dirs.len() != before;
+        if changed {
+            core.save();
+            let keep = core.selected_slug.clone();
+            core.refresh_instances(Some(keep));
+        }
+        changed
+    };
+    if changed {
+        emit_refresh(state, None);
+    }
+    let core = state.core.lock().unwrap();
+    let mut value = json!({"ok": true, "message": "Folder removed from the list."});
+    if let Some(map) = value.as_object_mut() {
+        map.insert("state".into(), super::profiles::build_state(&core));
+    }
+    Ok(value)
+}
+
+fn template_skip_set() -> HashSet<String> {
+    [
+        "saves",
+        "backups",
+        "logs",
+        "crash-reports",
+        "screenshots",
+        ".nexigit",
+    ]
+    .iter()
+    .map(|item| item.to_string())
+    .collect()
+}
+
+fn template_mod_count(dir: &Path) -> usize {
+    fs::read_dir(dir.join("minecraft").join("mods"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().is_file())
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+pub fn build_templates(_state: &Arc<AppState>, _args: &[Value]) -> Result<Value, String> {
+    let dir = templates_dir();
+    let mut items: Vec<Value> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let meta_path = entry.path().join("template.json");
+            let Ok(text) = fs::read_to_string(&meta_path) else {
+                continue;
+            };
+            let Ok(value) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            items.push(value);
+        }
+    }
+    items.sort_by(|a, b| {
+        let left = row_str(b, "created");
+        let right = row_str(a, "created");
+        left.cmp(&right)
+    });
+    Ok(json!({"ok": true, "templates": items}))
+}
+
+pub fn rename_build_template(_state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let id = arg_str(args, 0).trim().to_string();
+    let name = arg_str(args, 1).trim().to_string();
+    if name.is_empty() {
+        return Ok(json!({"ok": false, "error": "Enter a template name."}));
+    }
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+    {
+        return Ok(json!({"ok": false, "error": "Unknown template."}));
+    }
+    let dir = templates_dir();
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy() == id {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(entry.path().join("template.json")) else {
+                continue;
+            };
+            let Ok(value) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            if row_str(&value, "name").trim().to_lowercase() == name.to_lowercase() {
+                return Ok(json!({
+                    "ok": false,
+                    "error": "A template with this name already exists."
+                }));
+            }
+        }
+    }
+    let target = dir.join(&id);
+    let meta_path = target.join("template.json");
+    let Ok(text) = fs::read_to_string(&meta_path) else {
+        return Ok(json!({"ok": false, "error": "Template not found."}));
+    };
+    let Ok(mut value) = serde_json::from_str::<Value>(&text) else {
+        return Ok(json!({"ok": false, "error": "The template file is damaged."}));
+    };
+    if let Some(map) = value.as_object_mut() {
+        map.insert("name".into(), json!(name));
+    }
+    if let Err(error) = fs::write(&meta_path, value.to_string()) {
+        return Ok(json!({
+            "ok": false,
+            "error": format!("Could not rename the template: {error}")
+        }));
+    }
+    Ok(json!({
+        "ok": true,
+        "message": format!("Renamed to \"{name}\"."),
+        "template": value
+    }))
+}
+
+pub fn delete_build_template(_state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let id = arg_str(args, 0).trim().to_string();
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+    {
+        return Ok(json!({"ok": false, "error": "Unknown template."}));
+    }
+    let target = templates_dir().join(&id);
+    if !target.is_dir() {
+        return Ok(json!({"ok": false, "error": "Template not found."}));
+    }
+    match fs::remove_dir_all(&target) {
+        Ok(()) => Ok(json!({"ok": true, "message": "Template removed."})),
+        Err(error) => Ok(json!({
+            "ok": false,
+            "error": format!("Could not remove the template: {error}")
+        })),
+    }
+}
+
+fn template_root_of(id: &str) -> Result<PathBuf, String> {
+    let id = id.trim();
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+    {
+        return Err("Unknown template.".to_string());
+    }
+    let root = templates_dir().join(id);
+    if !root.is_dir() {
+        return Err("Template not found.".to_string());
+    }
+    Ok(root)
+}
+
+fn template_update_mod_count(root: &Path) {
+    let meta_path = root.join("template.json");
+    let Ok(text) = fs::read_to_string(&meta_path) else {
+        return;
+    };
+    let Ok(mut value) = serde_json::from_str::<Value>(&text) else {
+        return;
+    };
+    let count = template_mod_count(root);
+    if let Some(map) = value.as_object_mut() {
+        map.insert("mods".into(), json!(count));
+    }
+    let _ = fs::write(&meta_path, value.to_string());
+}
+
+fn template_game_subdir(root: &Path, kind: &str) -> Option<PathBuf> {
+    let game = root.join("minecraft");
+    match kind {
+        "mods" => Some(game.join("mods")),
+        "resourcepacks" => Some(game.join("resourcepacks")),
+        "shaderpacks" => Some(game.join("shaderpacks")),
+        "config" => Some(game.join("config")),
+        _ => None,
+    }
+}
+
+fn template_list_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort_by_key(|name| name.to_lowercase());
+    names
+}
+
+fn template_copy_entry(root: &Path, kind: &str, source: &Path) -> Result<String, String> {
+    if kind == "options" {
+        if !source.is_file() {
+            return Err("Choose an options.txt file.".to_string());
+        }
+        let dest = root.join("minecraft").join("options.txt");
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        fs::copy(source, &dest).map_err(|error| error.to_string())?;
+        return Ok("options.txt".to_string());
+    }
+    let Some(dir) = template_game_subdir(root, kind) else {
+        return Err("Unknown template section.".to_string());
+    };
+    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let name = source
+        .file_name()
+        .map(|value| value.to_string_lossy().to_string())
+        .unwrap_or_default();
+    if name.is_empty() {
+        return Err("Nothing to add.".to_string());
+    }
+    let dest = dir.join(&name);
+    if source.is_dir() {
+        copy_dir_tree(source, &dest, None)?;
+    } else if source.is_file() {
+        fs::copy(source, &dest).map_err(|error| error.to_string())?;
+    } else {
+        return Err("The selected item was not found.".to_string());
+    }
+    if kind == "mods" {
+        template_update_mod_count(root);
+    }
+    Ok(name)
+}
+
+/// Create an empty build template that can be filled from the launcher:
+/// mods, resource packs, shader packs, configs and options.txt.
+pub fn create_build_template(_state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let name = arg_str(args, 0).trim().to_string();
+    if name.is_empty() {
+        return Ok(json!({"ok": false, "error": "Enter a template name."}));
+    }
+    if name.chars().count() > 48 {
+        return Ok(json!({"ok": false, "error": "The template name is too long."}));
+    }
+    let dir = templates_dir();
+    if let Err(error) = fs::create_dir_all(&dir) {
+        return Ok(json!({"ok": false, "error": format!("Could not create templates folder: {error}")}));
+    }
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let meta_path = entry.path().join("template.json");
+            let Ok(text) = fs::read_to_string(&meta_path) else {
+                continue;
+            };
+            let Ok(value) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            if row_str(&value, "name").trim().to_lowercase() == name.to_lowercase() {
+                return Ok(json!({
+                    "ok": false,
+                    "error": "A template with this name already exists."
+                }));
+            }
+        }
+    }
+    let id = format!("tpl-{}", chrono::Local::now().format("%Y%m%d%H%M%S%3f"));
+    let root = dir.join(&id);
+    for sub in ["mods", "resourcepacks", "shaderpacks", "config"] {
+        if let Err(error) = fs::create_dir_all(root.join("minecraft").join(sub)) {
+            let _ = fs::remove_dir_all(&root);
+            return Ok(json!({"ok": false, "error": format!("Could not create the template: {error}")}));
+        }
+    }
+    let meta = json!({
+        "id": id,
+        "name": name,
+        "source": "",
+        "created": chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string(),
+        "base": "",
+        "loader": "any",
+        "loader_version": "",
+        "loader_label": "Any loader",
+        "mods": 0,
+    });
+    if let Err(error) = fs::write(root.join("template.json"), meta.to_string()) {
+        let _ = fs::remove_dir_all(&root);
+        return Ok(json!({"ok": false, "error": format!("Could not write the template: {error}")}));
+    }
+    Ok(json!({
+        "ok": true,
+        "message": format!("Created template \"{name}\"."),
+        "template": meta
+    }))
+}
+
+pub fn build_template_details(_state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let id = arg_str(args, 0).trim().to_string();
+    let root = match template_root_of(&id) {
+        Ok(root) => root,
+        Err(error) => return Ok(json!({"ok": false, "error": error})),
+    };
+    let meta = fs::read_to_string(root.join("template.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or_else(|| json!({}));
+    let mut files = Map::new();
+    for kind in ["mods", "resourcepacks", "shaderpacks", "config"] {
+        let dir = root.join("minecraft").join(kind);
+        files.insert(kind.into(), json!(template_list_names(&dir)));
+    }
+    let options_path = root.join("minecraft").join("options.txt");
+    let options = fs::read_to_string(&options_path).unwrap_or_default();
+    let defaults = template_game_defaults(&root, &meta);
+    Ok(json!({
+        "ok": true,
+        "id": id,
+        "meta": meta,
+        "files": files,
+        "options": options,
+        "options_exists": options_path.is_file(),
+        "defaults": defaults,
+        "path": root.to_string_lossy()
+    }))
+}
+
+fn template_game_defaults(root: &Path, meta: &Value) -> Value {
+    let stored = meta
+        .get("game_defaults")
+        .cloned()
+        .or_else(|| {
+            state::read_instance(root)
+                .and_then(|data| data.get("game_defaults").cloned())
+        });
+    state::normalize_defaults(stored.as_ref())
+}
+
+/// Merge the options.txt sliders into the template's options.txt. Other
+/// options already stored in the template are preserved.
+pub fn template_save_defaults(_state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let id = arg_str(args, 0).trim().to_string();
+    let root = match template_root_of(&id) {
+        Ok(root) => root,
+        Err(error) => return Ok(json!({"ok": false, "error": error})),
+    };
+    let data = state::normalize_defaults(arg(args, 1));
+    let game_dir = root.join("minecraft");
+    let options_path = game_dir.join("options.txt");
+    let raw = fs::read_to_string(&options_path).unwrap_or_default();
+    let (text, _changed) = crate::extras::game_options_merge_text(&raw, &data.to_string());
+    if let Err(error) = fs::create_dir_all(&game_dir) {
+        return Ok(json!({
+            "ok": false,
+            "error": format!("Could not create the template folder: {error}")
+        }));
+    }
+    if let Err(error) = fs::write(&options_path, text.as_bytes()) {
+        return Ok(json!({
+            "ok": false,
+            "error": format!("Could not save options.txt: {error}")
+        }));
+    }
+    let meta_path = root.join("template.json");
+    if let Ok(text) = fs::read_to_string(&meta_path) {
+        if let Ok(mut value) = serde_json::from_str::<Value>(&text) {
+            if let Some(map) = value.as_object_mut() {
+                map.insert("game_defaults".into(), data.clone());
+            }
+            let _ = fs::write(&meta_path, value.to_string());
+        }
+    }
+    Ok(json!({
+        "ok": true,
+        "message": "options.txt saved in the template.",
+        "defaults": data
+    }))
+}
+
+/// Store the Minecraft version and loader a template targets. Modrinth
+/// search and downloads use these to pick compatible files.
+pub fn template_set_meta(_state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let id = arg_str(args, 0).trim().to_string();
+    let root = match template_root_of(&id) {
+        Ok(root) => root,
+        Err(error) => return Ok(json!({"ok": false, "error": error})),
+    };
+    let base = arg_str(args, 1).trim().to_string();
+    let raw_loader = arg_str(args, 2).trim().to_lowercase();
+    let loader = match raw_loader.as_str() {
+        "fabric" | "quilt" | "forge" | "neoforge" | "vanilla" => raw_loader.clone(),
+        _ => "any".to_string(),
+    };
+    let label = match loader.as_str() {
+        "fabric" => "Fabric",
+        "quilt" => "Quilt",
+        "forge" => "Forge",
+        "neoforge" => "NeoForge",
+        "vanilla" => "Vanilla",
+        _ => "Any loader",
+    };
+    let meta_path = root.join("template.json");
+    let Ok(text) = fs::read_to_string(&meta_path) else {
+        return Ok(json!({"ok": false, "error": "Template not found."}));
+    };
+    let Ok(mut value) = serde_json::from_str::<Value>(&text) else {
+        return Ok(json!({"ok": false, "error": "The template file is damaged."}));
+    };
+    if let Some(map) = value.as_object_mut() {
+        map.insert("base".into(), json!(base));
+        map.insert("loader".into(), json!(loader));
+        map.insert("loader_label".into(), json!(label));
+    }
+    if let Err(error) = fs::write(&meta_path, value.to_string()) {
+        return Ok(json!({
+            "ok": false,
+            "error": format!("Could not save the template: {error}")
+        }));
+    }
+    Ok(json!({
+        "ok": true,
+        "message": "Template version and loader saved.",
+        "template": value
+    }))
+}
+
+fn template_kind(raw: &str) -> &'static str {
+    match raw.trim().to_lowercase().as_str() {
+        "resourcepack" => "resourcepack",
+        "shader" => "shader",
+        _ => "mod",
+    }
+}
+
+fn template_modrinth_filters(meta: &Value, kind: &str) -> (String, String) {
+    let game = row_str(meta, "base").trim().to_string();
+    let raw_loader = row_str(meta, "loader").trim().to_lowercase();
+    let loader = if kind == "mod" && !raw_loader.is_empty()
+        && raw_loader != "any" && raw_loader != "vanilla"
+    {
+        raw_loader
+    } else {
+        "any".to_string()
+    };
+    (game, loader)
+}
+
+/// Search Modrinth for content that can be added to a template.
+pub fn template_search(_state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let id = arg_str(args, 0).trim().to_string();
+    let root = match template_root_of(&id) {
+        Ok(root) => root,
+        Err(error) => return Ok(json!({"ok": false, "hits": [], "error": error})),
+    };
+    let meta = fs::read_to_string(root.join("template.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or_else(|| json!({}));
+    let kind = template_kind(&arg_str(args, 1));
+    let query = arg_str(args, 2);
+    let (game, loader) = template_modrinth_filters(&meta, kind);
+    match super::content::search_modrinth(&query, &game, &loader, kind, 0) {
+        Ok((hits, total)) => {
+            let mapped: Vec<Value> = hits
+                .iter()
+                .map(|hit| super::content::search_hit(hit, kind, "modrinth"))
+                .collect();
+            Ok(json!({
+                "ok": true,
+                "hits": mapped,
+                "total": total,
+                "kind": kind,
+                "game": game,
+                "loader": loader,
+                "error": ""
+            }))
+        }
+        Err(error) => Ok(json!({
+            "ok": false,
+            "hits": [],
+            "total": 0,
+            "kind": kind,
+            "game": game,
+            "loader": loader,
+            "error": format!("Search failed: {error}")
+        })),
+    }
+}
+
+/// Download a Modrinth project (with required dependencies for mods) straight
+/// into the template's minecraft folder.
+pub fn template_install_modrinth(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let id = arg_str(args, 0).trim().to_string();
+    let root = match template_root_of(&id) {
+        Ok(root) => root,
+        Err(error) => return Ok(json!({"ok": false, "error": error})),
+    };
+    let kind = template_kind(&arg_str(args, 1));
+    let project_id = arg_str(args, 2);
+    let slug = arg_str(args, 3);
+    let title = arg_str(args, 4);
+    let version_id = arg_str(args, 5);
+    if project_id.trim().is_empty() {
+        return Ok(json!({"ok": false, "error": "Unknown Modrinth project."}));
+    }
+    let meta = fs::read_to_string(root.join("template.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or_else(|| json!({}));
+    let (game, loader) = template_modrinth_filters(&meta, kind);
+    let label = if title.trim().is_empty() { slug.clone() } else { title.clone() };
+    let where_text = if game.is_empty() {
+        "any Minecraft version".to_string()
+    } else {
+        format!("Minecraft {game}")
+    };
+    busy_event(state, "mods", true);
+    let result: Result<Value, String> = (|| {
+        let versions = super::content::content_versions(
+            "modrinth",
+            &project_id,
+            &game,
+            &loader,
+            kind,
+        )?;
+        if versions.is_empty() {
+            let suffix = if kind == "mod" && loader != "any" {
+                format!(" ({loader})")
+            } else {
+                String::new()
+            };
+            return Ok(json!({
+                "ok": false,
+                "error": format!("No files for {where_text}{suffix}."),
+            }));
+        }
+        let selected = if version_id.is_empty() {
+            versions[0].clone()
+        } else {
+            match versions
+                .iter()
+                .find(|version| row_str(version, "id") == version_id)
+            {
+                Some(found) => found.clone(),
+                None => {
+                    return Ok(json!({
+                        "ok": false,
+                        "error": "That file version is not available for this template.",
+                    }));
+                }
+            }
+        };
+        if kind == "mod" {
+            let mods_dir = root.join("minecraft").join("mods");
+            fs::create_dir_all(&mods_dir).map_err(|error| error.to_string())?;
+            let mut pending: std::collections::VecDeque<Value> = std::collections::VecDeque::new();
+            pending.push_back(selected);
+            let mut handled: HashSet<String> = HashSet::new();
+            let mut installed: Vec<String> = Vec::new();
+            while !pending.is_empty() && handled.len() < 25 {
+                let version = pending.pop_front().unwrap();
+                let mut project = row_str(&version, "project_id");
+                if project.is_empty() {
+                    project = project_id.clone();
+                }
+                if handled.contains(&project) {
+                    continue;
+                }
+                handled.insert(project.clone());
+                let Some(file) = super::content::primary_file(&version) else {
+                    continue;
+                };
+                let raw_name = {
+                    let value = row_str(&file, "filename");
+                    if value.is_empty() { "mod.jar".to_string() } else { value }
+                };
+                let target_name = crate::text_utils::safe_filename(&raw_name);
+                let target = mods_dir.join(&target_name);
+                if target.is_file() {
+                    installed.push(format!("{target_name} (already in mods)"));
+                } else {
+                    status(state, "mods", &format!("Downloading {target_name}…"), false);
+                    let url = row_str(&file, "url");
+                    let size = file.get("size").and_then(Value::as_u64);
+                    crate::net::download_file(&url, &target, size, None, 180, |_, _| {})
+                        .map_err(|error| error.to_string())?;
+                    installed.push(target_name);
+                }
+                for dep in super::content::required_dependencies(&version) {
+                    if let Some(dep_version) =
+                        super::content::resolve_dependency(&dep, &game, &loader)
+                    {
+                        pending.push_back(dep_version);
+                    }
+                }
+            }
+            template_update_mod_count(&root);
+            if !installed.is_empty() {
+                let message = format!("Installed: {}", installed.join(", "));
+                status(state, "mods", &message, false);
+                return Ok(json!({"ok": true, "message": message}));
+            }
+            return Ok(json!({
+                "ok": false,
+                "error": "No downloadable files found for this mod.",
+            }));
+        }
+        let folder_name = if kind == "resourcepack" { "resourcepacks" } else { "shaderpacks" };
+        let folder = root.join("minecraft").join(folder_name);
+        fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+        let Some(file) = super::content::primary_file(&selected) else {
+            return Ok(json!({
+                "ok": false,
+                "error": format!("This {label} has no downloadable file."),
+            }));
+        };
+        let raw_name = {
+            let value = row_str(&file, "filename");
+            if value.is_empty() { "pack.zip".to_string() } else { value }
+        };
+        let target_name = crate::text_utils::safe_filename(&raw_name);
+        let target = folder.join(&target_name);
+        let message = if target.is_file() {
+            format!("{target_name} is already in the template.")
+        } else {
+            status(state, "mods", &format!("Downloading {target_name}…"), false);
+            let url = row_str(&file, "url");
+            let size = file.get("size").and_then(Value::as_u64);
+            crate::net::download_file(&url, &target, size, None, 180, |_, _| {})
+                .map_err(|error| error.to_string())?;
+            format!("Installed {target_name} into the template.")
+        };
+        status(state, "mods", &message, false);
+        Ok(json!({"ok": true, "message": message}))
+    })();
+    busy_event(state, "mods", false);
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            let message = format!("Install failed: {error}");
+            status(state, "mods", &message, true);
+            Ok(json!({"ok": false, "error": message}))
+        }
+    }
+}
+
+fn template_pick_and_add(
+    args: &[Value],
+    title: &str,
+    filters: &[(&str, &str)],
+    default_ext: &str,
+    kind: &str,
+) -> Value {
+    let id = arg_str(args, 0).trim().to_string();
+    let root = match template_root_of(&id) {
+        Ok(root) => root,
+        Err(error) => return json!({"ok": false, "error": error}),
+    };
+    let picked = match crate::dialog::pick_file(title, filters, default_ext) {
+        Ok(path) => path,
+        Err(error) => {
+            return json!({"ok": false, "error": format!("Could not open the file picker: {error}")})
+        }
+    };
+    if picked.trim().is_empty() {
+        return json!({"ok": false, "cancelled": true});
+    }
+    match template_copy_entry(&root, kind, Path::new(&picked)) {
+        Ok(name) => json!({
+            "ok": true,
+            "message": format!("Added {name} to the template."),
+            "file": name
+        }),
+        Err(error) => json!({"ok": false, "error": format!("Could not add the file: {error}")}),
+    }
+}
+
+pub fn template_add_mod(_state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    Ok(template_pick_and_add(
+        args,
+        "Add a mod to the template",
+        &[("Mod files", "*.jar"), ("All files", "*.*")],
+        "jar",
+        "mods",
+    ))
+}
+
+pub fn template_add_pack(_state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let kind = arg_str(args, 1).trim().to_string();
+    if kind != "resourcepacks" && kind != "shaderpacks" {
+        return Ok(json!({"ok": false, "error": "Unknown template section."}));
+    }
+    let title = if kind == "resourcepacks" {
+        "Add a resource pack (.zip)"
+    } else {
+        "Add a shader pack (.zip)"
+    };
+    Ok(template_pick_and_add(
+        args,
+        title,
+        &[("Zip archives", "*.zip"), ("All files", "*.*")],
+        "zip",
+        &kind,
+    ))
+}
+
+pub fn template_add_pack_folder(_state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let kind = arg_str(args, 1).trim().to_string();
+    if kind != "resourcepacks" && kind != "shaderpacks" {
+        return Ok(json!({"ok": false, "error": "Unknown template section."}));
+    }
+    let id = arg_str(args, 0).trim().to_string();
+    let root = match template_root_of(&id) {
+        Ok(root) => root,
+        Err(error) => return Ok(json!({"ok": false, "error": error})),
+    };
+    let title = if kind == "resourcepacks" {
+        "Choose a resource pack folder"
+    } else {
+        "Choose a shader pack folder"
+    };
+    let picked = match crate::dialog::pick_folder(title) {
+        Ok(path) => path,
+        Err(error) => {
+            return Ok(json!({
+                "ok": false,
+                "error": format!("Could not open the folder picker: {error}")
+            }))
+        }
+    };
+    if picked.trim().is_empty() {
+        return Ok(json!({"ok": false, "cancelled": true}));
+    }
+    match template_copy_entry(&root, &kind, Path::new(&picked)) {
+        Ok(name) => Ok(json!({
+            "ok": true,
+            "message": format!("Added folder {name} to the template."),
+            "file": name
+        })),
+        Err(error) => Ok(json!({"ok": false, "error": format!("Could not add the folder: {error}")})),
+    }
+}
+
+pub fn template_add_config(_state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    Ok(template_pick_and_add(
+        args,
+        "Add a config file to the template",
+        &[("Config files", "*.cfg;*.conf;*.json;*.toml;*.txt;*.yaml;*.yml;*.properties"), ("All files", "*.*")],
+        "",
+        "config",
+    ))
+}
+
+pub fn template_import_options(_state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let result = template_pick_and_add(
+        args,
+        "Choose options.txt",
+        &[("options.txt", "*.txt"), ("All files", "*.*")],
+        "txt",
+        "options",
+    );
+    if result.get("ok").and_then(Value::as_bool) == Some(true) {
+        let id = arg_str(args, 0).trim().to_string();
+        if let Ok(root) = template_root_of(&id) {
+            let meta_path = root.join("template.json");
+            if let Ok(text) = fs::read_to_string(&meta_path) {
+                if let Ok(mut value) = serde_json::from_str::<Value>(&text) {
+                    if let Some(map) = value.as_object_mut() {
+                        map.remove("game_defaults");
+                    }
+                    let _ = fs::write(&meta_path, value.to_string());
+                }
+            }
+        }
+    }
+    Ok(result)
+}
+
+pub fn template_save_options(_state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let id = arg_str(args, 0).trim().to_string();
+    let root = match template_root_of(&id) {
+        Ok(root) => root,
+        Err(error) => return Ok(json!({"ok": false, "error": error})),
+    };
+    let text = arg_str(args, 1).replace("\r\n", "\n");
+    let dest = root.join("minecraft").join("options.txt");
+    if let Some(parent) = dest.parent() {
+        if let Err(error) = fs::create_dir_all(parent) {
+            return Ok(json!({"ok": false, "error": format!("Could not save options.txt: {error}")}));
+        }
+    }
+    match fs::write(&dest, text.as_bytes()) {
+        Ok(()) => Ok(json!({"ok": true, "message": "options.txt saved in the template."})),
+        Err(error) => Ok(json!({"ok": false, "error": format!("Could not save options.txt: {error}")})),
+    }
+}
+
+pub fn template_remove_entry(_state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let id = arg_str(args, 0).trim().to_string();
+    let kind = arg_str(args, 1).trim().to_string();
+    let name = arg_str(args, 2).trim().to_string();
+    let root = match template_root_of(&id) {
+        Ok(root) => root,
+        Err(error) => return Ok(json!({"ok": false, "error": error})),
+    };
+    if kind == "options" {
+        let target = root.join("minecraft").join("options.txt");
+        if target.is_file() {
+            let _ = fs::remove_file(&target);
+        }
+        return Ok(json!({"ok": true, "message": "options.txt removed from the template."}));
+    }
+    let Some(dir) = template_game_subdir(&root, &kind) else {
+        return Ok(json!({"ok": false, "error": "Unknown template section."}));
+    };
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.contains('\\')
+    {
+        return Ok(json!({"ok": false, "error": "Invalid file name."}));
+    }
+    let target = dir.join(&name);
+    if !target.exists() {
+        return Ok(json!({"ok": false, "error": "That file is no longer in the template."}));
+    }
+    let result = if target.is_dir() {
+        fs::remove_dir_all(&target)
+    } else {
+        fs::remove_file(&target)
+    };
+    if let Err(error) = result {
+        return Ok(json!({"ok": false, "error": format!("Could not remove {name}: {error}")}));
+    }
+    if kind == "mods" {
+        template_update_mod_count(&root);
+    }
+    Ok(json!({"ok": true, "message": format!("Removed {name} from the template.")}))
+}
+
+pub fn template_open_folder(_state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let id = arg_str(args, 0).trim().to_string();
+    let root = match template_root_of(&id) {
+        Ok(root) => root,
+        Err(error) => return Ok(json!({"ok": false, "error": error})),
+    };
+    let target = root.join("minecraft");
+    util::open_in_system(&target);
+    Ok(json!({"ok": true}))
+}
+
+pub fn save_build_template(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let Some(instance) = clone_active(state) else {
+        return Ok(json!({"ok": false, "error": "Select a build first."}));
+    };
+    let root = instance_root(&instance);
+    let source_name = row_str(&instance, "name");
+    let requested = arg_str(args, 0).trim().to_string();
+    let name = if requested.is_empty() {
+        source_name.clone()
+    } else {
+        requested
+    };
+    let summary = {
+        let core = state.core.lock().unwrap();
+        super::profiles::summarize(&core, &instance)
+    };
+    let dir = templates_dir();
+    if let Err(error) = fs::create_dir_all(&dir) {
+        return Ok(json!({"ok": false, "error": format!("Could not create templates folder: {error}")}));
+    }
+    // Saving a template with the same name replaces the previous one.
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let meta_path = entry.path().join("template.json");
+            let Ok(text) = fs::read_to_string(&meta_path) else {
+                continue;
+            };
+            let Ok(value) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            if row_str(&value, "name").trim().to_lowercase() == name.trim().to_lowercase() {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+    let id = format!("tpl-{}", chrono::Local::now().format("%Y%m%d%H%M%S%3f"));
+    let target = dir.join(&id);
+    let skip = template_skip_set();
+    if let Err(error) = copy_dir_tree(
+        &instance_game_dir(&root),
+        &instance_game_dir(&target),
+        Some(&skip),
+    ) {
+        let _ = fs::remove_dir_all(&target);
+        return Ok(json!({"ok": false, "error": format!("Could not save the template: {error}")}));
+    }
+    // Copy the profile settings and root assets (icon, banner) next to the
+    // game files, but never the old instance identity fields.
+    if let Ok(entries) = fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            let item_name = entry.file_name().to_string_lossy().to_string();
+            if item_name == "minecraft" || item_name == "template.json" {
+                continue;
+            }
+            if skip.contains(&item_name.to_lowercase()) {
+                continue;
+            }
+            let path = entry.path();
+            if path.is_file() {
+                let _ = fs::copy(&path, target.join(&item_name));
+            }
+        }
+    }
+    let mut meta = json!({
+        "id": id,
+        "name": name,
+        "source": source_name,
+        "created": chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string(),
+        "base": summary.get("base").cloned().unwrap_or(json!("")),
+        "loader": summary.get("loader").cloned().unwrap_or(json!("any")),
+        "loader_version": summary.get("loader_version").cloned().unwrap_or(json!("")),
+        "loader_label": summary.get("loader_label").cloned().unwrap_or(json!("Vanilla")),
+        "mods": template_mod_count(&target),
+    });
+    if let Some(defaults) = instance.get("game_defaults") {
+        if !defaults.is_null() {
+            meta["game_defaults"] = defaults.clone();
+        }
+    }
+    if let Err(error) = fs::write(target.join("template.json"), meta.to_string()) {
+        let _ = fs::remove_dir_all(&target);
+        return Ok(json!({"ok": false, "error": format!("Could not write the template: {error}")}));
+    }
+    let message = format!("Saved \"{name}\" as a build template.");
+    Ok(json!({"ok": true, "message": message, "template": meta}))
+}
+
+/* Copy the saved template's game files (mods, configs, resource packs) and
+   profile settings into a freshly created build. The new build keeps its own
+   name, slug, version and playtime. */
+fn apply_template(template_id: &str, root: &Path, instance: &mut Value) {
+    if template_id.is_empty()
+        || !template_id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+    {
+        return;
+    }
+    let tpl_root = templates_dir().join(template_id);
+    if !tpl_root.is_dir() {
+        return;
+    }
+    let skip = template_skip_set();
+    let _ = copy_dir_tree(
+        &tpl_root.join("minecraft"),
+        &instance_game_dir(root),
+        Some(&skip),
+    );
+    if let Ok(entries) = fs::read_dir(&tpl_root) {
+        for entry in entries.flatten() {
+            let item_name = entry.file_name().to_string_lossy().to_string();
+            if item_name == "instance.json" || item_name == "template.json" || item_name == "minecraft" {
+                continue;
+            }
+            let path = entry.path();
+            if path.is_file() {
+                let _ = fs::copy(&path, root.join(&item_name));
+            }
+        }
+    }
+    let tpl_data = state::read_instance(&tpl_root).unwrap_or_else(|| json!({}));
+    let tpl_meta = fs::read_to_string(tpl_root.join("template.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or_else(|| json!({}));
+    if let Some(map) = instance.as_object_mut() {
+        for key in [
+            "ram",
+            "java_args",
+            "pre_commands",
+            "game_defaults",
+            "auto_backup",
+            "account",
+            "icon",
+            "banner",
+        ] {
+            if let Some(value) = tpl_data.get(key) {
+                map.insert(key.into(), value.clone());
+            }
+        }
+        if let Some(value) = tpl_meta.get("game_defaults") {
+            map.insert("game_defaults".into(), value.clone());
+        }
+    }
+    state::write_instance(root, instance);
+}
+
 // -- duplicate profile -------------------------------------------------------
 
 fn copy_dir_tree(
@@ -1308,6 +2589,10 @@ fn duplicate_instance(root: &Path) -> Result<Value, String> {
             }
         }
     }
+    let _ = apply_instance_template_folder(
+        &config::instance_template_dir(),
+        &instance_game_dir(&target),
+    );
     let mut payload = Map::new();
     if let Value::Object(map) = &data {
         for (key, value) in map {
@@ -3314,6 +4599,32 @@ pub fn dispatch(
         "cancel" => Some(cancel(state, args)),
         "update_instance" => Some(update_instance(state, args)),
         "duplicate_profile" => Some(duplicate_profile(state, args)),
+        "build_templates" => Some(build_templates(state, args)),
+        "save_build_template" => Some(save_build_template(state, args)),
+        "create_build_template" => Some(create_build_template(state, args)),
+        "build_template_details" => Some(build_template_details(state, args)),
+        "template_add_mod" => Some(template_add_mod(state, args)),
+        "template_add_pack" => Some(template_add_pack(state, args)),
+        "template_add_pack_folder" => Some(template_add_pack_folder(state, args)),
+        "template_add_config" => Some(template_add_config(state, args)),
+        "template_import_options" => Some(template_import_options(state, args)),
+        "template_save_options" => Some(template_save_options(state, args)),
+        "template_save_defaults" => Some(template_save_defaults(state, args)),
+        "template_set_meta" => Some(template_set_meta(state, args)),
+        "template_search" => Some(template_search(state, args)),
+        "template_install_modrinth" => Some(template_install_modrinth(state, args)),
+        "template_remove_entry" => Some(template_remove_entry(state, args)),
+        "template_open_folder" => Some(template_open_folder(state, args)),
+        "delete_build_template" => Some(delete_build_template(state, args)),
+        "rename_build_template" => Some(rename_build_template(state, args)),
+        "set_instance_template_dir" => Some(set_instance_template_dir(state, args)),
+        "pick_instance_template_dir" => Some(pick_instance_template_dir(state)),
+        "apply_instance_template_to_build" => {
+            Some(apply_instance_template_to_build(state, args))
+        }
+        "add_instance_dir" => Some(add_instance_dir(state, args)),
+        "pick_instance_dir" => Some(pick_instance_dir(state)),
+        "remove_instance_dir" => Some(remove_instance_dir(state, args)),
         "verify_files" => Some(verify_files(state, args)),
         "backup_worlds" => Some(backup_worlds(state, args)),
         "discover_launcher_instances" => Some(discover_launcher_instances(state, args)),

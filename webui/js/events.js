@@ -47,10 +47,18 @@ function handleEvent(ev) {
     case "progress":
       if (S.busy === "update") setUpdateProgress(ev.value, ev.total);
       else setProgress(ev.value, ev.total);
+      if (typeof noteLauncherBusy === "function") {
+        noteLauncherBusy(S.busy, "");
+        noteLauncherProgress(ev.value, ev.total);
+      }
+      if (typeof renderLauncherActivity === "function") renderLauncherActivity();
       break;
     case "busy":
       S.busy = Array.isArray(ev.active) ? (ev.active.at(-1) || "")
         : (ev.on ? ev.task : "");
+      if (typeof noteLauncherBusy === "function") {
+        noteLauncherBusy(S.busy, Array.isArray(ev.active) ? "" : (ev.label || ""));
+      }
       movingProgress("#loader-progress", S.busy === "loaders");
       movingProgress("#create-progress",
         !!S.busy && S.busy !== "loaders" && S.busy !== "update");
@@ -266,4 +274,5 @@ function syncBusy() {
   syncVersionEditor();
   syncPlay();
   if (typeof syncUpdate === "function") syncUpdate();
+  if (typeof renderLauncherActivity === "function") renderLauncherActivity();
 }

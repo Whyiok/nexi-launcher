@@ -159,6 +159,7 @@ _METHOD_GROUPS = {
                   "mods_fix_plan", "mods_find_source", "modpack_status"),
     "mods.manage": ("mods_install", "mods_uninstall", "mods_update",
                     "mods_update_all", "mods_change_version", "mods_toggle",
+                    "mods_set_locked",
                     "mods_ignore_conflict", "mods_fix_conflicts",
                     "mods_fix_apply", "mods_install_missing",
                     "modpack_update"),
@@ -167,6 +168,7 @@ _METHOD_GROUPS = {
                        "resolve_pack_icons", "screenshot_list",
                        "screenshot_copy", "resolve_mod_icons", "export_scan"),
     "instances.manage": ("create", "update_instance", "duplicate_profile",
+                         "create_shortcut",
                          "delete", "open", "open_instance",
                          "reorder_instances", "select", "export_profile",
                          "import_launcher_instance", "pick_modrinth_instance",
@@ -177,8 +179,21 @@ _METHOD_GROUPS = {
                          "clear_profile_banner", "pick_image"),
     "instances.settings": ("set_player", "set_ram", "set_game_defaults",
                            "apply_game_defaults", "instance_set_java_args",
+                           "instance_set_pre_commands",
                            "instance_apply_jvm", "instance_optimize",
-                           "instance_set_auto_backup", "instance_set_account"),
+                           "instance_set_auto_backup", "instance_set_account",
+                           "create_build_template", "build_template_details",
+                           "template_add_mod", "template_add_pack",
+                           "template_add_pack_folder", "template_add_config",
+                           "template_import_options", "template_save_options",
+                           "template_save_defaults", "template_set_meta",
+                           "template_search", "template_install_modrinth",
+                           "template_remove_entry", "template_open_folder",
+                           "set_instance_template_dir",
+                           "pick_instance_template_dir",
+                           "apply_instance_template_to_build",
+                           "add_instance_dir", "remove_instance_dir",
+                           "pick_instance_dir"),
     "files.read": ("profile_files", "profile_file_read",
                    "profile_files_search", "profile_file_open"),
     "files.manage": ("profile_file_write", "profile_file_rename",
@@ -220,10 +235,14 @@ _METHOD_GROUPS = {
                         "set_mojang_skins",
                         "set_side_expanded", "set_side_width",
                         "set_builds_position", "set_nav_position",
+                        "build_templates", "save_build_template", "delete_build_template",
+                        "rename_build_template",
+                        "set_header_position",
                         "set_language", "set_pet", "set_pet_spot",
                         "set_home_pick",
                         "complete_onboarding", "accept_legal", "set_java",
-                        "pick_java", "open_shared", "save_ui_cache",
+                        "pick_java", "java_custom_list", "java_custom_install",
+                        "java_custom_remove", "open_shared", "save_ui_cache",
                         "load_ui_cache", "log_js", "on_close", "busy"),
     "setup.manage": ("setup_defaults", "apply_setup"),
     "optimize.manage": ("optimize_plan", "optimize_apply",
@@ -296,6 +315,29 @@ def _read_permissions(raw):
     return True, normalize_permissions(raw)
 
 
+def _fill_manifest_default_enabled(entry):
+    """Read the optional ``default_enabled`` flag from plugin.json.
+
+    Native manifests do not carry this field, so it is read from disk when
+    missing. Only bundled optional plugins act on it (see
+    ``PluginManager._install_optional``).
+    """
+    if not isinstance(entry, dict) or "default_enabled" in entry:
+        return entry
+    enabled = False
+    folder = entry.get("_folder")
+    if folder:
+        try:
+            data = json.loads((Path(folder) / MANIFEST_NAME).read_text(
+                encoding="utf-8-sig"))
+            enabled = isinstance(data, dict) and data.get(
+                "default_enabled") is True
+        except (OSError, ValueError, TypeError):
+            enabled = False
+    entry["default_enabled"] = enabled
+    return entry
+
+
 def _fill_manifest_permissions(entry):
     """Fill permissions for manifests returned by an older native build.
 
@@ -305,6 +347,7 @@ def _fill_manifest_permissions(entry):
     """
     if not isinstance(entry, dict):
         return entry
+    _fill_manifest_default_enabled(entry)
     if "permissions_declared" in entry:
         if "permissions_analyzed" not in entry:
             _fill_manifest_analysis(entry)
@@ -1201,12 +1244,20 @@ class PluginManager:
         A plugin is installed only the first time it is seen: the state file
         remembers ids, so a plugin the user deleted or replaced is not put back
         on every start.
+
+        Bundled plugins whose manifest sets ``"default_enabled": true`` are
+        the exception: on that first install they stay on and the permissions
+        they declare are granted right away, so they work out of the box.
+        Later changes by the user (disabling, revoking permissions) are kept.
         """
+        installed_before = self._optional_installed()
         installed = _native_call("plugins_install_optional",
                                  str(self.optional_root), str(self.root),
                                  str(self.state_path))
         if installed is not None:
             self._disabled = None
+            self._grants_cache = None
+            self._enable_default_optional(installed_before)
             return
         if not self.optional_root.is_dir():
             return
@@ -1227,6 +1278,8 @@ class PluginManager:
         except OSError:
             pass
         changed = False
+        grants = self._grants()
+        grants_changed = False
         for folder in sorted(self.optional_root.iterdir()):
             if not folder.is_dir():
                 continue
@@ -1247,9 +1300,20 @@ class PluginManager:
                     log.exception("plugins: could not install optional %s",
                                   ident)
                     continue
-                disabled.add(ident)
-                log.info("plugins: installed optional plugin %s (disabled)",
-                         ident)
+                requested = self.requested_permissions(manifest)
+                if manifest.get("default_enabled") is True:
+                    log.info("plugins: installed optional plugin %s (enabled)",
+                             ident)
+                    if requested:
+                        have = set(grants.get(ident) or [])
+                        merged = normalize_permissions(have | set(requested))
+                        if merged != grants.get(ident):
+                            grants[ident] = merged
+                            grants_changed = True
+                else:
+                    disabled.add(ident)
+                    log.info("plugins: installed optional plugin %s (disabled)",
+                             ident)
             installed.add(ident)
             changed = True
         if changed:
@@ -1257,6 +1321,56 @@ class PluginManager:
             state["disabled"] = sorted(disabled)
             state["optional_installed"] = sorted(installed)
             self._write_state(state)
+        if grants_changed:
+            self._write_grants(grants)
+
+    def _optional_installed(self) -> set:
+        state = self._state()
+        return {str(item) for item in state.get("optional_installed") or []
+                if isinstance(item, str)}
+
+    def _enable_default_optional(self, installed_before):
+        """Grant and enable bundled optional plugins installed just now.
+
+        Runs after the native installer copied new plugins (and switched them
+        off). Only plugins that live in the bundled ``optional_root`` and set
+        ``"default_enabled": true`` are affected, and only on the install that
+        added them: whatever the user changes afterwards stays as chosen.
+        """
+        if not self.optional_root.is_dir():
+            return
+        installed = self._optional_installed()
+        new_ids = installed - set(installed_before)
+        if not new_ids:
+            return
+        disabled = None
+        grants = None
+        for folder in sorted(self.optional_root.iterdir()):
+            if not folder.is_dir():
+                continue
+            manifest = self._read_manifest(folder)
+            if not manifest or not manifest.get("valid"):
+                continue
+            ident = manifest["id"]
+            if ident not in new_ids or manifest.get("default_enabled") is not True:
+                continue
+            if not (self.root / folder.name).is_dir():
+                continue
+            if disabled is None:
+                disabled = self._disabled_ids()
+            if ident in disabled:
+                disabled.discard(ident)
+                self._write_disabled(disabled)
+            requested = self.requested_permissions(manifest)
+            if requested:
+                if grants is None:
+                    grants = self._grants()
+                have = set(grants.get(ident) or [])
+                merged = normalize_permissions(have | set(requested))
+                if merged != grants.get(ident):
+                    grants[ident] = merged
+                    self._write_grants(grants)
+            log.info("plugins: optional plugin %s is enabled by default", ident)
 
     # ------------------------------------------------------------ discovery
     def _scan(self, folder: Path) -> list:
@@ -1301,12 +1415,14 @@ class PluginManager:
         their ids, the bundled copy wins and the stray folder is ignored.
         """
         found = {}
+        installed_before = self._optional_installed()
         encoded = _native_call("plugins_discover", str(self.root),
                                str(self.builtin_root), str(self.optional_root),
                                str(self.state_path))
         if encoded is not None:
             self._disabled = None
             self._grants_cache = None
+            self._enable_default_optional(installed_before)
             for manifest in _json.loads(encoded):
                 if not isinstance(manifest, dict):
                     continue
@@ -1351,6 +1467,7 @@ class PluginManager:
             "api": API_VERSION, "folder": folder.name, "valid": False,
             "error": "", "builtin": False,
             "i18n": {}, "permissions_declared": False, "permissions": [],
+            "default_enabled": False,
             "_folder": folder,
             "_python": None, "_ui": None, "_avatar": None,
         }
@@ -1426,6 +1543,7 @@ class PluginManager:
         declared, permissions = _read_permissions(data.get("permissions"))
         entry["permissions_declared"] = declared
         entry["permissions"] = permissions
+        entry["default_enabled"] = data.get("default_enabled") is True
         entry["valid"] = True
         _fill_manifest_analysis(entry)
         return entry

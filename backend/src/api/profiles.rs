@@ -80,6 +80,17 @@ fn java_args_of(instance: &Value) -> Vec<String> {
     }
 }
 
+fn pre_commands_of(instance: &Value) -> Vec<String> {
+    match instance.get("pre_commands") {
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| util::str_of(Some(item)).trim().to_string())
+            .filter(|item| !item.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 pub fn summarize(core: &Core, instance: &Value) -> Value {
     let version = util::str_of(instance.get("version"));
     let meta_path = versions::version_meta(&config::minecraft_dir().to_string_lossy(), &version);
@@ -170,6 +181,7 @@ pub fn summarize(core: &Core, instance: &Value) -> Value {
             None => core.ram.clamp(config::RAM_MIN, config::RAM_MAX),
         },
         "java_args": args,
+        "pre_commands": pre_commands_of(instance),
         "jvm_preset": misc::jvm_preset_id_for(args),
         "auto_backup": util::truthy(instance.get("auto_backup")),
         "defaults": defaults,
@@ -333,6 +345,7 @@ pub fn build_state(core: &Core) -> Value {
         "side_expanded": core.side_expanded,
         "side_width": core.side_width,
         "builds_position": core.builds_position,
+        "header_position": core.header_position,
         "vcs_folder": core.vcs_folder,
         "pet": core.pet,
         "pet_spot": core.pet_spot,
@@ -354,7 +367,10 @@ pub fn build_state(core: &Core) -> Value {
         "paths": {
             "shared": config::minecraft_dir().to_string_lossy(),
             "instances": config::instances_dir().to_string_lossy(),
+            "instance_dirs": core.instance_dirs,
         },
+        "instance_template_dir": core.instance_template_dir,
+        "instance_dirs": core.instance_dirs,
         "background": background,
         "busy": core.busy,
         "launching": core.launching || !super::launch::launching_slugs().is_empty(),
@@ -633,6 +649,49 @@ pub fn instance_apply_jvm(app: &Arc<AppState>, args: &[Value]) -> Result<Value, 
     };
     let (slug, message, state_value) = outcome;
     logging::info("profiles", &format!("JVM preset applied: slug={slug:?} preset={preset:?} ram={ram_arg:?}"));
+    Ok(json!({"ok": true, "message": message, "state": state_value}))
+}
+
+pub fn instance_set_pre_commands(app: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let text = arg_str(args, 0);
+    let commands: Vec<String> = text
+        .lines()
+        .map(|line| line.trim().to_string())
+        .filter(|line| !line.is_empty())
+        .take(50)
+        .collect();
+    let outcome = {
+        let mut core = app.core.lock().unwrap();
+        let Some((root, name, mut instance)) = active_root(&core) else {
+            let state_value = build_state(&core);
+            return Ok(json!({"ok": false, "error": "Select a profile first.", "state": state_value}));
+        };
+        if let Value::Object(map) = &mut instance {
+            if commands.is_empty() {
+                map.remove("pre_commands");
+            } else {
+                map.insert("pre_commands".into(), json!(commands));
+            }
+        }
+        state::write_instance(&root, &instance);
+        let slug = util::str_of(instance.get("_slug"));
+        let message = if commands.is_empty() {
+            format!("Pre-load commands for \"{name}\" cleared.")
+        } else {
+            format!(
+                "Pre-load commands for \"{name}\" saved ({}).",
+                commands.len()
+            )
+        };
+        let keep = core.selected_slug.clone();
+        core.refresh_instances(Some(keep));
+        (slug, message, build_state(&core))
+    };
+    let (slug, message, state_value) = outcome;
+    logging::info(
+        "profiles",
+        &format!("Pre-load commands set: slug={slug:?} count={}", commands.len()),
+    );
     Ok(json!({"ok": true, "message": message, "state": state_value}))
 }
 

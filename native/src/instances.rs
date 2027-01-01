@@ -1033,6 +1033,7 @@ fn instance_contents_value(root: &Path) -> Value {
                 "version_id": value_str_or_default(&entry, "version_id", ""),
                 "source": source,
                 "tracked": !entry.is_empty(),
+                "locked": truthy(entry.get("locked")),
                 "enabled": enabled,
                 "mod_id": truthy_str(meta_obj.get("id")),
                 "loader": truthy_str(meta_obj.get("loader")),

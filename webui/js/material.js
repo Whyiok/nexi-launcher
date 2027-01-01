@@ -568,8 +568,10 @@ function m3SyncButton(native) {
   const aria = native.getAttribute("aria-label");
   if (aria) host.setAttribute("aria-label", aria);
   else host.removeAttribute("aria-label");
-  if (native.title) host.title = native.title;
-  else host.removeAttribute("title");
+  const tip = native.dataset.tip || native.title || "";
+  if (tip) host.dataset.tip = tip;
+  else delete host.dataset.tip;
+  host.removeAttribute("title");
   m3SyncButtonClasses(native, host);
   m3SyncButtonIcon(native, host);
   if (native.id === "btn-play") {
@@ -621,7 +623,7 @@ function upgradeMaterialButton(native) {
     characterData: true,
     attributes: true,
     attributeFilter: ["class", "disabled", "hidden", "href", "src", "title",
-                      "aria-label"],
+                      "data-tip", "aria-label"],
   });
   m3ButtonObservers.set(native, observer);
   m3SyncButton(native);

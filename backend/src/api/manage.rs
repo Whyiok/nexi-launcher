@@ -834,7 +834,7 @@ fn import_world_from_folder(
     Ok(restored)
 }
 
-fn extract_archive_bsdtar(source: &Path, target: &Path) -> Result<(), String> {
+pub(crate) fn extract_archive_bsdtar(source: &Path, target: &Path) -> Result<(), String> {
     let mut command = Command::new("tar");
     command
         .args(["-xf"])

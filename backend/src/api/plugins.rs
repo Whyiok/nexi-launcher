@@ -1302,11 +1302,62 @@ fn plugin_archive_root(payload: &Path) -> Option<PathBuf> {
     found.into_iter().next().map(|(_, path)| path)
 }
 
+/// After bsdtar has unpacked a .rar or .7z archive, check the result against
+/// the same limits as the zip path and make sure nothing escaped the payload.
+fn validate_extracted_plugin_tree(payload: &Path) -> Result<(), String> {
+    let base = fs::canonicalize(payload)
+        .map_err(|error| format!("Could not unpack the plugin archive: {error}"))?;
+    let mut entries = 0usize;
+    let mut total: u64 = 0;
+    let mut stack = vec![payload.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let reader = fs::read_dir(&dir)
+            .map_err(|error| format!("Could not unpack the plugin archive: {error}"))?;
+        for entry in reader {
+            let entry = entry
+                .map_err(|error| format!("Could not unpack the plugin archive: {error}"))?;
+            let path = entry.path();
+            let meta = fs::symlink_metadata(&path)
+                .map_err(|error| format!("Could not unpack the plugin archive: {error}"))?;
+            if meta.file_type().is_symlink() {
+                return Err("The plugin archive contains a symbolic link.".into());
+            }
+            if meta.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let canonical = fs::canonicalize(&path)
+                .map_err(|error| format!("Could not unpack the plugin archive: {error}"))?;
+            if !canonical.starts_with(&base) {
+                return Err("A file in the plugin archive points outside the plugins folder.".into());
+            }
+            entries += 1;
+            if entries > IMPORT_MAX_ENTRIES {
+                return Err("The plugin archive has too many files.".into());
+            }
+            if meta.len() > IMPORT_MAX_FILE {
+                return Err("A file in the plugin archive is too large (max 32 MB).".into());
+            }
+            total = total.saturating_add(meta.len());
+            if total > IMPORT_MAX_TOTAL {
+                return Err("The plugin archive unpacks to more than 128 MB.".into());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn extract_plugin_archive(archive_path: &Path, payload: &Path) -> Result<(), String> {
     let meta = fs::metadata(archive_path)
         .map_err(|error| format!("Could not read the plugin archive: {error}"))?;
     if meta.len() > IMPORT_MAX_ARCHIVE {
         return Err("The plugin archive is too large (max 64 MB).".into());
+    }
+    // .rar and .7z go through the system bsdtar (the same unpacker the world
+    // importer uses); .zip keeps the stricter in-process extractor below.
+    if util::suffix_lower(archive_path) != ".zip" {
+        crate::api::manage::extract_archive_bsdtar(archive_path, payload)?;
+        return validate_extracted_plugin_tree(payload);
     }
     let file = fs::File::open(archive_path)
         .map_err(|error| format!("Could not open the plugin archive: {error}"))?;
@@ -1472,7 +1523,10 @@ fn plugins_import_zip(state: &Arc<AppState>, path: &str) -> Value {
     let mut archive = path.trim().to_string();
     if archive.is_empty() {
         let filters = [
-            ("Plugin archive (*.zip)", "*.zip"),
+            ("Plugin archives", "*.zip;*.rar;*.7z"),
+            ("Zip archives", "*.zip"),
+            ("RAR archives", "*.rar"),
+            ("7-Zip archives", "*.7z"),
             ("All files", "*.*"),
         ];
         match crate::dialog::pick_file("Import plugin archive", &filters, "zip") {
@@ -1489,13 +1543,10 @@ fn plugins_import_zip(state: &Arc<AppState>, path: &str) -> Value {
         }
     }
     let archive_path = PathBuf::from(archive.trim());
-    let is_zip = archive_path
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(|value| value.eq_ignore_ascii_case("zip"))
-        .unwrap_or(false);
-    if !is_zip {
-        return json!({"ok": false, "error": "Plugin archives must be .zip files."});
+    let suffix = util::suffix_lower(&archive_path);
+    if !matches!(suffix.as_str(), ".zip" | ".rar" | ".7z") {
+        return json!({"ok": false,
+                      "error": "Plugin archives must be .zip, .rar or .7z files."});
     }
     crate::logging::info(
         "plugins",

@@ -11,7 +11,7 @@ use super::arg;
 use crate::api::profiles;
 use crate::config;
 use crate::logging;
-use crate::state::{AppState, DESIGNS, NAV_POSITIONS, BUILDS_POSITIONS, PETS, PET_HIDDEN, SIDE_DEFAULT_WIDTH, SIDE_MAX_WIDTH, SIDE_MIN_WIDTH, THEMES};
+use crate::state::{AppState, DESIGNS, NAV_POSITIONS, BUILDS_POSITIONS, HEADER_POSITIONS, PETS, PET_HIDDEN, SIDE_DEFAULT_WIDTH, SIDE_MAX_WIDTH, SIDE_MIN_WIDTH, THEMES};
 use crate::util;
 
 fn finish_error(state: &Arc<AppState>, error: &str) -> Value {
@@ -57,6 +57,7 @@ fn validate_and_set(
             "color_mode" => core.color_mode = value.clone(),
             "language" => core.language = value.clone(),
             "builds_position" => core.builds_position = value.clone(),
+            "header_position" => core.header_position = value.clone(),
             "nav_position" => core.nav_position = value.clone(),
             "pet" => core.pet = value.clone(),
             _ => {}
@@ -84,6 +85,9 @@ pub fn set_builds_position(state: &Arc<AppState>, args: &[Value]) -> Result<Valu
 }
 pub fn set_nav_position(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
     validate_and_set(state, args, &NAV_POSITIONS, "Unknown tab position.", "nav_position")
+}
+pub fn set_header_position(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    validate_and_set(state, args, &HEADER_POSITIONS, "Unknown build header position.", "header_position")
 }
 pub fn set_pet(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
     let mut allowed: Vec<&str> = PETS.to_vec();

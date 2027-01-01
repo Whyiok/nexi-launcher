@@ -22,6 +22,9 @@ function resetCreateMode() {
   // right away gives a current, stable game.
   versions.selected = latestReleaseId();
   $("#new-name").value = "";
+  templates.selected = "";
+  templates.pendingBuild = "";
+  renderTemplates();
   $("#create-title").textContent = "New profile";
   $("#create-sub").textContent = "Pick any Minecraft version — missing files are downloaded from Mojang.";
   $("#btn-create").textContent = "Create profile";
@@ -45,6 +48,10 @@ function openCreateModal() {
   if (!wasOpen) createReturnFocus = document.activeElement;
   modal.hidden = false;
   syncCreateLoaderField();
+  if (!editSlug) {
+    renderTemplates();
+    loadTemplates();
+  }
   // A new profile starts on the latest release, whether it was opened from
   // the New button, the empty state or the profile editor.
   if (!editSlug && !versions.selected) versions.selected = latestReleaseId();
@@ -68,6 +75,12 @@ function closeCreateModal(restoreFocus = true) {
   if (typeof closeVsel === "function") {
     $$("#screen-create .vsel.open").forEach(closeVsel);
   }
+  $$("#screen-create .vsel-create.open").forEach((wrap) => {
+    wrap.classList.remove("open", "up");
+    const button = wrap.querySelector(".vsel-btn");
+    if (button) button.setAttribute("aria-expanded", "false");
+  });
+  syncCreateMenuState();
   if (editSlug) resetCreateMode();
   if (!restoreFocus) {
     createReturnFocus = null;
@@ -118,31 +131,44 @@ function clearCreateMenu(wrap) {
   }
 }
 
+function syncCreateMenuState() {
+  const modal = $("#screen-create");
+  if (!modal) return;
+  // Lock the dialog body while a list floats over it: focusing a row must
+  // never nudge the body's scroll position (that flashed its scrollbar).
+  modal.classList.toggle("menu-open",
+    !!modal.querySelector(".vsel-create.open"));
+}
+
 function closeCreateDropdown(id) {
   const wrap = $("#" + id);
   if (!wrap || !wrap.classList.contains("open")) return;
-  const inside = wrap.contains(document.activeElement);
+  const button = wrap.querySelector(".vsel-btn");
+  // Move focus back to the trigger *before* hiding the list, so the focused
+  // row never disappears underneath the browser.
+  if (button && wrap.contains(document.activeElement)) {
+    button.focus({ preventScroll: true });
+  }
   wrap.classList.remove("open", "up");
   clearCreateMenu(wrap);
-  const button = wrap.querySelector(".vsel-btn");
-  if (button) {
-    button.setAttribute("aria-expanded", "false");
-    // Keyboard/click selection ends inside the list; put focus back on the
-    // trigger so Tab continues from a sensible place.
-    if (inside) button.focus();
-  }
+  if (button) button.setAttribute("aria-expanded", "false");
+  syncCreateMenuState();
 }
 
 function closeCreateDropdowns() {
   $$("#screen-create .vsel-create.open").forEach((wrap) => {
+    const button = wrap.querySelector(".vsel-btn");
+    if (button && wrap.contains(document.activeElement)) {
+      button.focus({ preventScroll: true });
+    }
     wrap.classList.remove("open", "up");
     clearCreateMenu(wrap);
-    const button = wrap.querySelector(".vsel-btn");
     if (button) button.setAttribute("aria-expanded", "false");
   });
+  syncCreateMenuState();
 }
 
-function toggleCreateDropdown(id) {
+function toggleCreateDropdown(id, focusList = false) {
   const wrap = $("#" + id);
   if (!wrap) return;
   const button = wrap.querySelector(".vsel-btn");
@@ -155,12 +181,25 @@ function toggleCreateDropdown(id) {
   // The dialog has no inner scrolling: the list floats over the card.
   placeCreateMenu(wrap);
   const selected = wrap.querySelector(".vsel-options .row.selected");
-  if (selected) selected.scrollIntoView({ block: "nearest" });
-  // Drop focus into the list for keyboard users, unless the menu has its own
-  // search field that needs the caret (the version picker does).
-  if (!wrap.querySelector("input")) {
-    (selected || wrap.querySelector(".vsel-options .row"))?.focus();
+  // Scroll only the list itself: scrollIntoView would also scroll the dialog
+  // body, flashing its scrollbar for a moment on open and close.
+  const options = wrap.querySelector(".vsel-options");
+  if (selected && options) {
+    const optionRect = selected.getBoundingClientRect();
+    const listRect = options.getBoundingClientRect();
+    if (optionRect.top < listRect.top) {
+      options.scrollTop -= listRect.top - optionRect.top;
+    } else if (optionRect.bottom > listRect.bottom) {
+      options.scrollTop += optionRect.bottom - listRect.bottom;
+    }
   }
+  // Only keyboard opens drop focus into the list: a pointer click leaves it
+  // on the trigger like a native select, so nothing scrolls behind the menu.
+  if (focusList && !wrap.querySelector("input")) {
+    (selected || wrap.querySelector(".vsel-options .row"))
+      ?.focus({ preventScroll: true });
+  }
+  syncCreateMenuState();
 }
 
 function syncCreateLoaderField() {
@@ -210,19 +249,26 @@ function initCreateModal() {
   if (versionButton) {
     versionButton.addEventListener("click", (event) => {
       event.stopPropagation();
-      toggleCreateDropdown("version-select");
+      toggleCreateDropdown("version-select", event.detail === 0);
     });
   }
   const buildButton = $("#build-select-btn");
   if (buildButton) {
     buildButton.addEventListener("click", (event) => {
       event.stopPropagation();
-      toggleCreateDropdown("build-select");
+      toggleCreateDropdown("build-select", event.detail === 0);
+    });
+  }
+  const templateButton = $("#template-select-btn");
+  if (templateButton) {
+    templateButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleCreateDropdown("template-select", event.detail === 0);
     });
   }
   document.addEventListener("pointerdown", (event) => {
     if (modal.hidden) return;
-    if (event.target.closest("#version-select, #build-select")) return;
+    if (event.target.closest("#version-select, #build-select, #template-select")) return;
     closeCreateDropdowns();
   });
   // The lists are placed against the window, so a resize closes them rather
@@ -280,10 +326,11 @@ function initCreateModal() {
       const next = index < 0
         ? rows[0]
         : rows[(index + step + rows.length) % rows.length];
-      next.focus();
+      next.focus({ preventScroll: true });
     } else if (event.key === "Home" || event.key === "End") {
       event.preventDefault();
-      (event.key === "Home" ? rows[0] : rows[rows.length - 1]).focus();
+      (event.key === "Home" ? rows[0] : rows[rows.length - 1])
+        .focus({ preventScroll: true });
     }
   });
 }
@@ -563,8 +610,8 @@ function renderVersions() {
           return;
         }
         versions.selected = entry.id;
-        renderVersions();
         closeCreateDropdown("version-select");
+        renderVersions();
         if (loaderSel !== "Vanilla") loadBuilds();
       },
     });
@@ -610,8 +657,9 @@ function loadBuilds() {
     builds.loading = false;
     builds.list = result.builds || [];
     builds.selected = builds.list.length ? 0 : -1;
-    const wanted = editSlug && S.instance && versions.selected === S.instance.base
-      ? String(S.instance.loader_version || "") : "";
+    const wanted = templates.pendingBuild || (editSlug && S.instance && versions.selected === S.instance.base
+      ? String(S.instance.loader_version || "") : "");
+    if (templates.pendingBuild) templates.pendingBuild = "";
     if (wanted) {
       const index = builds.list.findIndex(
         (build) => String(build.version).toLowerCase() === wanted.toLowerCase());
@@ -655,6 +703,7 @@ function renderBuilds() {
       selected: index === builds.selected,
       onClick: () => {
         builds.selected = index;
+        closeCreateDropdown("build-select");
         renderBuilds();
       },
     }));
@@ -681,7 +730,7 @@ async function createProfile() {
   syncBusy();
   const result = editing
     ? await call("update_instance", name, versions.selected, key, build)
-    : await call("create", name, versions.selected, key, build);
+    : await call("create", name, versions.selected, key, build, "", "", templates.selected || "");
   S.busy = "";
   syncBusy();
   if (result.cancelled) {
@@ -701,6 +750,139 @@ async function createProfile() {
     screenStatus("create", result.error || (editing
       ? "Could not update the profile." : "Could not create the profile."), true);
   }
+}
+
+/* ------------------------------------------------ build templates */
+
+function loadTemplates() {
+  if (templates.loading) return;
+  templates.loading = true;
+  call("build_templates").then((result) => {
+    templates.loading = false;
+    templates.loaded = true;
+    templates.list = result.templates || [];
+    if (templates.selected
+        && !templates.list.some((item) => item.id === templates.selected)) {
+      templates.selected = "";
+    }
+    renderTemplates();
+  });
+}
+
+function templateSide(tpl) {
+  const parts = [tpl.base || "any version"];
+  parts.push(tpl.loader_label || "Vanilla");
+  if (tpl.mods) parts.push(`${tpl.mods} mods`);
+  return parts.join(" · ");
+}
+
+function renderTemplates() {
+  const list = $("#template-list");
+  if (!list) return;
+  list.replaceChildren();
+  const none = makeRow({
+    title: "None — start from scratch",
+    selected: !templates.selected,
+    onClick: () => chooseTemplate(""),
+  });
+  list.appendChild(none);
+  if (templates.loading && !templates.list.length) {
+    list.appendChild(elem("div", "empty-row", "Loading templates…"));
+  } else if (!templates.loading && !templates.list.length) {
+    list.appendChild(elem("div", "empty-row",
+      "No templates yet — save one from a build's Settings."));
+  }
+  for (const tpl of templates.list) {
+    const row = elem("div", "row template-row" +
+      (tpl.id === templates.selected ? " selected" : ""));
+    row.tabIndex = 0;
+    row.setAttribute("role", "button");
+    row.appendChild(elem("span", "row-title", tpl.name || "Template"));
+    row.appendChild(elem("span", "row-side", templateSide(tpl)));
+    const del = elem("button", "template-del");
+    del.type = "button";
+    del.title = "Delete template";
+    del.setAttribute("aria-label", "Delete template");
+    del.innerHTML = '<svg class="icon"><use href="#i-x"/></svg>';
+    del.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      const result = await call("delete_build_template", tpl.id);
+      if (result.ok) {
+        templates.list = templates.list.filter((item) => item.id !== tpl.id);
+        if (templates.selected === tpl.id) chooseTemplate("");
+        else renderTemplates();
+        if (result.message) screenStatus("create", result.message);
+      } else {
+        screenStatus("create", result.error || "Could not delete the template.", true);
+      }
+    });
+    row.appendChild(del);
+    const choose = () => chooseTemplate(tpl.id);
+    row.addEventListener("click", choose);
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        choose();
+      }
+    });
+    list.appendChild(row);
+  }
+  const label = $("#template-select-label");
+  const current = templates.list.find((item) => item.id === templates.selected);
+  if (label) {
+    label.textContent = current
+      ? `Template — ${current.name}` : "Build template — none";
+  }
+}
+
+function chooseTemplate(id) {
+  templates.selected = id || "";
+  closeCreateDropdown("template-select");
+  const tpl = templates.list.find((item) => item.id === templates.selected);
+  renderTemplates();
+  if (!tpl) return;
+  const name = $("#new-name");
+  if (name && !name.value.trim()) name.value = tpl.name || "";
+  if (tpl.base) {
+    versions.selected = tpl.base;
+    if (versions.loaded) renderVersions();
+    else if (!versions.loading) loadVersions(false);
+  }
+  const label = LOADER_LABELS[tpl.loader] || tpl.loader_label || "Vanilla";
+  loaderSel = label;
+  setSeg("#loader-seg", label);
+  templates.pendingBuild = String(tpl.loader_version || "");
+  builds.request += 1;
+  builds.loading = false;
+  builds.list = [];
+  builds.selected = -1;
+  renderBuilds();
+  syncCreateLoaderField();
+  if (label !== "Vanilla") loadBuilds();
+  else screenStatus("create", "Vanilla profile — no mod loader will be installed.");
+}
+
+async function saveBuildTemplate() {
+  if (!S.instance || S.busy === "template") return;
+  S.busy = "template";
+  syncBusy();
+  setStatus("Saving the build as a template…");
+  const result = await call("save_build_template", S.instance.name || "");
+  S.busy = "";
+  syncBusy();
+  templates.loaded = false;
+  setStatus(result.message || result.error || "Done.", !result.ok);
+}
+
+async function createProfileShortcut() {
+  if (!S.instance || S.busy === "shortcut") return;
+  S.busy = "shortcut";
+  syncBusy();
+  setStatus("Creating a desktop shortcut…");
+  const result = await call("create_shortcut");
+  S.busy = "";
+  syncBusy();
+  setStatus(result.message || result.error || "Done.", !result.ok);
 }
 
 async function duplicateProfile() {
@@ -742,30 +924,31 @@ async function verifyFiles() {
 let paneDeleteSlug = "";
 let paneDeleteTimer = null;
 
+function setPaneDeleteConfirm(armed) {
+  for (const button of [$("#btn-pane-delete"), $("#btn-side-delete")]) {
+    if (button) button.classList.toggle("confirm", armed);
+  }
+  for (const label of [$("#pane-delete-label"), $("#side-delete-label")]) {
+    if (label) label.textContent = armed ? "Confirm delete" : "Delete profile";
+  }
+}
+
 function resetPaneDelete() {
   clearTimeout(paneDeleteTimer);
   paneDeleteTimer = null;
   paneDeleteSlug = "";
-  const button = $("#btn-pane-delete");
-  if (!button) return;
-  button.classList.remove("confirm");
-  const label = $("#pane-delete-label");
-  if (label) label.textContent = "Delete profile";
+  setPaneDeleteConfirm(false);
 }
 
 function paneDeleteProfile() {
   if (!S.instance) return;
   const target = S.instance.slug;
-  const button = $("#btn-pane-delete");
-  if (!button) return;
-  const armed = paneDeleteSlug === target && button.classList.contains("confirm");
+  const armed = paneDeleteSlug === target;
   const name = S.instance.name || target;
   resetPaneDelete();
   if (!armed) {
     paneDeleteSlug = target;
-    button.classList.add("confirm");
-    const label = $("#pane-delete-label");
-    if (label) label.textContent = "Confirm delete";
+    setPaneDeleteConfirm(true);
     paneDeleteTimer = setTimeout(resetPaneDelete, 5000);
     setStatus(`Press "Confirm delete" again to permanently remove "${name}" — its worlds, mods and configs are deleted, shared versions stay.`);
     return;

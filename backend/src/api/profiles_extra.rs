@@ -2215,6 +2215,309 @@ pub fn export_profile(app: &Arc<AppState>, args: &[Value]) -> Result<Value, Stri
 
 // --------------------------------------------------------------- dispatch
 
+fn shortcut_name(name: &str) -> String {
+    let mut clean = String::new();
+    for ch in name.chars() {
+        match ch {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => clean.push(' '),
+            value if (value as u32) < 32 => clean.push(' '),
+            value => clean.push(value),
+        }
+    }
+    let clean = clean
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim()
+        .trim_end_matches('.')
+        .to_string();
+    if clean.is_empty() {
+        "Nexi build".to_string()
+    } else {
+        clean.chars().take(80).collect()
+    }
+}
+
+/// Wrap PNG bytes into a single-image .ico. Storing the PNG directly keeps
+/// the exact colours and alpha of the build icon (Icon.FromHandle produced
+/// corrupted palettes).
+fn write_png_ico(png: &[u8], target: &Path) -> Result<(), String> {
+    const SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    if png.len() < 33 || !png.starts_with(&SIG) || &png[12..16] != b"IHDR" {
+        return Err("not a PNG image".into());
+    }
+    let width = u32::from_be_bytes([png[16], png[17], png[18], png[19]]);
+    let height = u32::from_be_bytes([png[20], png[21], png[22], png[23]]);
+    let w_byte = if width >= 256 { 0 } else { width as u8 };
+    let h_byte = if height >= 256 { 0 } else { height as u8 };
+    let mut bytes = Vec::with_capacity(22 + png.len());
+    bytes.extend_from_slice(&[0, 0, 1, 0, 1, 0]); // ICONDIR: 1 icon
+    bytes.push(w_byte);
+    bytes.push(h_byte);
+    bytes.push(0); // palette colours
+    bytes.push(0); // reserved
+    bytes.extend_from_slice(&1u16.to_le_bytes()); // planes
+    bytes.extend_from_slice(&32u16.to_le_bytes()); // bit depth
+    bytes.extend_from_slice(&(png.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&22u32.to_le_bytes()); // offset
+    bytes.extend_from_slice(png);
+    std::fs::write(target, bytes).map_err(|error| error.to_string())
+}
+
+pub fn create_shortcut(state: &Arc<AppState>, _args: &[Value]) -> Result<Value, String> {
+    let instance = {
+        let core = state.core.lock().unwrap();
+        core.active_instance_index()
+            .map(|index| core.instances[index].clone())
+    };
+    let Some(instance) = instance else {
+        return Ok(json!({"ok": false, "error": "Select a build first."}));
+    };
+    let slug = util::str_of(instance.get("_slug"));
+    let raw_name = util::str_of(instance.get("name"));
+    let name = if raw_name.trim().is_empty() {
+        slug.clone()
+    } else {
+        raw_name
+    };
+    #[cfg(not(windows))]
+    {
+        let _ = (&slug, &name);
+        Ok(json!({
+            "ok": false,
+            "error": "Desktop shortcuts are only supported on Windows."
+        }))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let target = std::env::var("NEXI_TAURI_EXE")
+            .ok()
+            .map(|value| value.trim().trim_matches('"').to_string())
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                let exe = std::env::current_exe().ok()?;
+                let file = exe
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                if file.starts_with("nexi-backend") {
+                    if let Some(parent) = exe.parent() {
+                        for candidate in ["nexi-launcher.exe", "NEXILauncher.exe"] {
+                            let path = parent.join(candidate);
+                            if path.is_file() {
+                                return Some(path.display().to_string());
+                            }
+                        }
+                    }
+                }
+                Some(exe.display().to_string())
+            })
+            .unwrap_or_default();
+        if target.is_empty() {
+            return Ok(json!({
+                "ok": false,
+                "error": "Could not find the launcher executable."
+            }));
+        }
+        let workdir = Path::new(&target)
+            .parent()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        let file_name = shortcut_name(&name);
+        let safe_slug: String = slug
+            .chars()
+            .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-' || *ch == '_')
+            .collect();
+        if safe_slug.is_empty() {
+            return Ok(json!({"ok": false, "error": "Unknown build."}));
+        }
+        // A tiny launcher script: forward the launch request to the running
+        // launcher when it is open (no second window), otherwise start the
+        // launcher with --launch-profile so the game starts right away.
+        let data = config::data_dir();
+        let scripts_dir = data.join("shortcut-launchers");
+        if let Err(error) = std::fs::create_dir_all(&scripts_dir) {
+            return Ok(json!({
+                "ok": false,
+                "error": format!("Could not prepare the shortcut: {error}")
+            }));
+        }
+        let ps1_path = scripts_dir.join(format!("{safe_slug}.ps1"));
+        let quote_ps = |value: &str| value.replace('\'', "''");
+        let ps1 = format!(
+            "\u{feff}$ErrorActionPreference = 'SilentlyContinue'\r\n\
+$slug = '{slug}'\r\n\
+$exe = '{exe}'\r\n\
+$forwarded = $false\r\n\
+try {{\r\n\
+  $client = New-Object System.Net.Sockets.TcpClient\r\n\
+  $client.Connect('127.0.0.1', 47821)\r\n\
+  $stream = $client.GetStream()\r\n\
+  $bytes = [System.Text.Encoding]::UTF8.GetBytes(\"NEXI-LINK nexi://launch/$slug`n\")\r\n\
+  $stream.Write($bytes, 0, $bytes.Length)\r\n\
+  $stream.Flush()\r\n\
+  $buf = New-Object byte[] 2\r\n\
+  $stream.ReadTimeout = 2000\r\n\
+  $read = $stream.Read($buf, 0, 2)\r\n\
+  if ($read -ge 2 -and $buf[0] -eq 79 -and $buf[1] -eq 75) {{ $forwarded = $true }}\r\n\
+  $client.Close()\r\n\
+}} catch {{}}\r\n\
+if (-not $forwarded) {{\r\n\
+  Start-Process -FilePath $exe -ArgumentList @('--launch-profile', \"`\"$slug`\"\")\r\n\
+}}\r\n",
+            slug = quote_ps(&slug),
+            exe = quote_ps(&target),
+        );
+        if let Err(error) = std::fs::write(&ps1_path, ps1.as_bytes()) {
+            return Ok(json!({
+                "ok": false,
+                "error": format!("Could not write the shortcut launcher: {error}")
+            }));
+        }
+        // Convert the build's own icon to .ico for the shortcut; fall back to
+        // the launcher icon when the build has none or conversion fails.
+        let mut icon_source = String::new();
+        let root_dir = PathBuf::from(util::str_of(instance.get("_root")));
+        let icon_field = util::str_of(instance.get("icon"));
+        if !icon_field.is_empty() {
+            let candidate = root_dir.join(&icon_field);
+            if candidate.is_file() {
+                icon_source = candidate.display().to_string();
+            }
+        }
+        let ico_dir = data.join("shortcut-icons");
+        let _ = std::fs::create_dir_all(&ico_dir);
+        let ico_path = ico_dir.join(format!("{safe_slug}.ico"));
+        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+        let powershell = Path::new(&system_root)
+            .join("System32")
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe");
+        let powershell = if powershell.is_file() {
+            powershell.display().to_string()
+        } else {
+            "powershell.exe".to_string()
+        };
+        // Build a proper .ico from the profile icon. PNG files are embedded
+        // as-is; other formats are first converted to a 64px PNG by
+        // System.Drawing.
+        let mut icon_ico = String::new();
+        if !icon_source.is_empty() {
+            if let Ok(bytes) = std::fs::read(&icon_source) {
+                let png_sig: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+                let png_bytes = if bytes.starts_with(&png_sig) {
+                    Some(bytes)
+                } else {
+                    let temp_png = ico_dir.join(format!("{safe_slug}-tmp.png"));
+                    let convert = r#"Add-Type -AssemblyName System.Drawing
+$src = [System.Drawing.Image]::FromFile($env:NEXI_ICON_SRC)
+$size = 64
+$bmp = New-Object System.Drawing.Bitmap $size, $size
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+$g.DrawImage($src, 0, 0, $size, $size)
+$g.Dispose()
+$src.Dispose()
+$bmp.Save($env:NEXI_ICON_PNG, [System.Drawing.Imaging.ImageFormat]::Png)
+$bmp.Dispose()"#;
+                    let converted = std::process::Command::new(&powershell)
+                        .args([
+                            "-NoProfile",
+                            "-NonInteractive",
+                            "-ExecutionPolicy",
+                            "Bypass",
+                            "-Command",
+                            convert,
+                        ])
+                        .env("NEXI_ICON_SRC", &icon_source)
+                        .env("NEXI_ICON_PNG", &temp_png)
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .status()
+                        .map(|status| status.success())
+                        .unwrap_or(false);
+                    let result = if converted {
+                        std::fs::read(&temp_png).ok()
+                    } else {
+                        None
+                    };
+                    let _ = std::fs::remove_file(&temp_png);
+                    result
+                };
+                if let Some(png) = png_bytes {
+                    if write_png_ico(&png, &ico_path).is_ok() {
+                        icon_ico = ico_path.display().to_string();
+                    }
+                }
+            }
+        }
+        let ps_args = format!(
+            "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{}\"",
+            ps1_path.display()
+        );
+        let script = r#"$ws = New-Object -ComObject WScript.Shell
+$desktop = [Environment]::GetFolderPath('Desktop')
+if (-not $desktop) { $desktop = Join-Path $env:USERPROFILE 'Desktop' }
+$path = Join-Path $desktop ($env:NEXI_LNK_NAME + '.lnk')
+$iconLoc = $env:NEXI_LNK_LAUNCHER + ',0'
+if ($env:NEXI_LNK_ICO -and (Test-Path $env:NEXI_LNK_ICO)) { $iconLoc = $env:NEXI_LNK_ICO + ',0' }
+$s = $ws.CreateShortcut($path)
+$s.TargetPath = $env:NEXI_LNK_TARGET
+$s.Arguments = $env:NEXI_LNK_ARGS
+$s.WorkingDirectory = $env:NEXI_LNK_WORKDIR
+$s.Description = $env:NEXI_LNK_DESC
+$s.IconLocation = $iconLoc
+$s.Save()
+Write-Output $path"#;
+        let output = std::process::Command::new(&powershell)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                script,
+            ])
+            .env("NEXI_LNK_NAME", &file_name)
+            .env("NEXI_LNK_TARGET", &powershell)
+            .env("NEXI_LNK_LAUNCHER", &target)
+            .env("NEXI_LNK_ARGS", &ps_args)
+            .env("NEXI_LNK_WORKDIR", &workdir)
+            .env("NEXI_LNK_DESC", format!("Launch {name} in Nexi Launcher"))
+            .env("NEXI_LNK_ICO", &icon_ico)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        match output {
+            Ok(out) if out.status.success() => {
+                let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                let message = format!(
+                    "Shortcut \"{file_name}.lnk\" created on the desktop."
+                );
+                logging::info("shortcut", &message);
+                Ok(json!({"ok": true, "message": message, "path": path}))
+            }
+            Ok(out) => {
+                let error = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                let error = if error.is_empty() {
+                    "PowerShell could not save the shortcut.".to_string()
+                } else {
+                    error
+                };
+                Ok(json!({
+                    "ok": false,
+                    "error": format!("Could not create the shortcut: {error}")
+                }))
+            }
+            Err(error) => Ok(json!({
+                "ok": false,
+                "error": format!("Could not create the shortcut: {error}")
+            })),
+        }
+    }
+}
+
 pub fn dispatch(
     state: &Arc<AppState>,
     method: &str,
@@ -2233,6 +2536,7 @@ pub fn dispatch(
         "pick_image" => Some(pick_image(args)),
         "export_scan" => Some(export_scan(state)),
         "export_profile" => Some(export_profile(state, args)),
+        "create_shortcut" => Some(create_shortcut(state, args)),
         _ => None,
     }
 }

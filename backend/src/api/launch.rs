@@ -129,6 +129,56 @@ fn instance_mods_dir(root: &Path) -> PathBuf {
     instance_game_dir(root).join("mods")
 }
 
+fn pre_commands_of(instance: &Value) -> Vec<String> {
+    match instance.get("pre_commands") {
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| str_of(Some(item)).trim().to_string())
+            .filter(|item| !item.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Run one pre-load command through the system shell in the build's game
+/// folder. A non-zero exit code stops the launch and is reported back.
+fn run_pre_command(command: &str, cwd: &Path) -> Result<(), String> {
+    let mut cmd;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd = Command::new("cmd");
+        cmd.args(["/C", command]);
+        cmd.creation_flags(0x0800_0000);
+    }
+    #[cfg(not(windows))]
+    {
+        cmd = Command::new("sh");
+        cmd.args(["-c", command]);
+    }
+    if cwd.is_dir() {
+        cmd.current_dir(cwd);
+    }
+    let output = cmd.output().map_err(|error| error.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let detail = if !stderr.is_empty() {
+        stderr
+    } else if !stdout.is_empty() {
+        stdout
+    } else {
+        match output.status.code() {
+            Some(code) => format!("exit code {code}"),
+            None => "terminated".to_string(),
+        }
+    };
+    let detail: String = detail.chars().take(300).collect();
+    Err(format!("\"{command}\" ({detail})"))
+}
+
 fn now_secs() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1897,6 +1947,34 @@ fn fail_start(
     json!({"ok": false, "error": message})
 }
 
+/// Select a profile by slug and start it (used by desktop shortcuts).
+pub fn launch_profile_by_slug(state: &Arc<AppState>, slug: &str) -> Value {
+    let slug = slug.trim();
+    if slug.is_empty() {
+        return json!({"ok": false, "error": "Profile not found."});
+    }
+    let known = {
+        let mut core = state.core.lock().unwrap();
+        let known = core
+            .instances
+            .iter()
+            .any(|item| util::str_of(item.get("_slug")) == slug);
+        if known {
+            core.selected_slug = slug.to_string();
+            core.save();
+        }
+        known
+    };
+    if !known {
+        crate::logging::warn("launch", &format!("shortcut profile not found: {slug}"));
+        return json!({"ok": false, "error": "Profile not found."});
+    }
+    let mut payload = Map::new();
+    payload.insert("select".into(), json!(slug));
+    emit(state, "refresh", payload);
+    play(state, &[])
+}
+
 pub fn play(state: &Arc<AppState>, args: &[Value]) -> Value {
     adopt_previous_sessions();
     remember_state(state);
@@ -2085,6 +2163,39 @@ pub fn play(state: &Arc<AppState>, args: &[Value]) -> Value {
         payload.insert("slug".into(), json!(slug));
         payload.insert("message".into(), json!("Starting\u{2026}"));
         emit(state, "play", payload);
+    }
+
+    // Pre-load commands run one by one before the game process is started.
+    let pre_commands = pre_commands_of(&instance);
+    if !pre_commands.is_empty() {
+        let root = PathBuf::from(str_of(instance.get("_root")));
+        let cwd = instance_game_dir(&root);
+        let total = pre_commands.len();
+        for (index, command) in pre_commands.iter().enumerate() {
+            if cancelled(&cancel) {
+                return finish_cancel(state, &slug, &cancel);
+            }
+            super::status(
+                state,
+                "launch",
+                &format!(
+                    "Pre-load command {}/{}: {}",
+                    index + 1,
+                    total,
+                    command
+                ),
+                false,
+            );
+            game_line(state, &format!("Pre-load command: {command}"));
+            if let Err(error) = run_pre_command(command, &cwd) {
+                return fail_start(
+                    state,
+                    &slug,
+                    &cancel,
+                    &format!("Pre-load command failed: {error}"),
+                );
+            }
+        }
     }
 
     let check_cancel = |cancel: &Arc<AtomicBool>| -> Result<(), LaunchErr> {

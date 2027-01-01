@@ -5,7 +5,7 @@
 const THEMES = ["mint", "orange", "indigo", "white", "red", "yellow", "custom"];
 const THEME_NAMES = { 
   mint: "Mint", 
-  orange: "Soft orange", 
+  orange: "Orange", 
   indigo: "Indigo",
   white: "White",
   red: "Red",
@@ -26,6 +26,7 @@ const MODES = ["dark", "light"];
 const NAV_POSITIONS = ["top", "left"];
 const NAV_TAB_SCREENS = ["home", "profiles", "prism", "skins", "axi", "settings"];
 const BUILDS_POSITIONS = ["side", "profiles"];
+const HEADER_POSITIONS = ["right", "top"];
 const DESIGNS = ["classic", "material", "ore"];
 const DESIGN_NAMES = { classic: "Classic look", material: "M3 Expressive", ore: "Ore UI" };
 const LANGUAGES = ["en", "ru"];
@@ -37,6 +38,7 @@ let activeLanguage = "";
 let activeNavPosition = "";
 let activeSideExpanded = null;
 let activeBuildsPosition = "";
+let activeHeaderPosition = "";
 const SIDE_MIN_WIDTH = 46;
 const SIDE_MAX_WIDTH = 380;
 const SIDE_EXPAND_AT = 120;
@@ -451,6 +453,42 @@ function applyBuildsPosition(position) {
   });
 }
 
+/* The selected build's card sits on the right side of the Profiles screen by
+   default ("right"); "top" puts the wide header back above the tabs. */
+function applyHeaderPosition(position) {
+  const next = HEADER_POSITIONS.includes(position) ? position : "right";
+  if (next === activeHeaderPosition) return;
+  activeHeaderPosition = next;
+  const head = $("#detail-head");
+  const aside = $("#build-side");
+  const detail = $("#profile-detail");
+  if (!head || !aside || !detail) return;
+  const onRight = next === "right";
+  document.body.classList.toggle("header-in-right", onRight);
+  const menu = $("#build-more-menu");
+  const del = $("#btn-side-delete");
+  const actions = head.querySelector(".side-head-actions");
+  if (typeof closeBuildMore === "function") closeBuildMore();
+  if (onRight) {
+    aside.appendChild(head);
+    aside.hidden = false;
+    // Delete lives in the "more" dropdown beside Play on the card.
+    if (menu && del) menu.appendChild(del);
+  } else {
+    // Top header keeps Delete hidden.
+    if (actions && del) actions.appendChild(del);
+    detail.insertBefore(head, detail.firstChild);
+    aside.hidden = true;
+  }
+  if (typeof syncBuildSide === "function") syncBuildSide();
+  if (typeof syncRailSegments === "function") syncRailSegments();
+  requestAnimationFrame(() => {
+    if (typeof updateAllSegFills === "function") updateAllSegFills(true);
+    if (typeof updateAllSegHovers === "function") updateAllSegHovers();
+    if (typeof syncRailSegments === "function") syncRailSegments();
+  });
+}
+
 /* Rail tooltips stay on screen while the pointer travels between two icons:
    the hide is deferred just long enough for the next icon to take over, so
    the tip slides to the new row instead of blinking out and back in. */
@@ -523,6 +561,7 @@ function applyNavPosition(position) {
       if (tab.dataset.screen === "settings") continue;
       tab.removeAttribute("title");
       tab.removeAttribute("aria-label");
+      delete tab.dataset.tip;
       tabs.appendChild(tab);
     }
     if (skinTab) tabs.appendChild(skinTab);
@@ -549,7 +588,8 @@ function applyNavPosition(position) {
     return name ? name.textContent : "";
   });
   bindRailTip(siteTab,
-    () => siteTab.getAttribute("title") || siteTab.getAttribute("aria-label"));
+    () => siteTab.dataset.tip || siteTab.getAttribute("title")
+      || siteTab.getAttribute("aria-label"));
   const newBuild = $("#btn-new-profile");
   bindRailTip(newBuild, () => {
     const label = newBuild.querySelector(".side-label");
@@ -596,6 +636,7 @@ function applyState(next) {
     { sync: false });
   }
   applyBuildsPosition(S.builds_position);
+  applyHeaderPosition(S.header_position);
   applyLanguage(S.language);
   if (typeof applyPet === "function") applyPet(S.pet);
   if (typeof applyPetSpotState === "function") applyPetSpotState(S.pet_spot);
@@ -636,7 +677,9 @@ async function refreshState() {
 }
 
 function ensureScreenData() {
-  if (!S.instance && ["mods", "loaders"].includes(screen)) {
+  const templateModsTarget = screen === "mods"
+    && typeof modsTemplate !== "undefined" && modsTemplate && modsTemplate.id;
+  if (!S.instance && ["mods", "loaders"].includes(screen) && !templateModsTarget) {
     setScreen("profiles");
     return;
   }
@@ -668,13 +711,16 @@ function setScreen(name) {
     name = "settings";
     openAccount = true;
   }
-  if (["mods", "loaders"].includes(name) && !S.instance) {
+  const templateModsTarget = name === "mods"
+    && typeof modsTemplate !== "undefined" && modsTemplate && modsTemplate.id;
+  if (["mods", "loaders"].includes(name) && !S.instance && !templateModsTarget) {
     setStatus("Create or select a profile first.");
     name = "profiles";
   }
   /* The Modpacks page and the mods browser share one layout but keep their
      own content kind, so normalise the kind before rendering. */
   if (name === "modpacks") {
+    if (typeof modsTemplate !== "undefined") modsTemplate = null;
     if (mods.kind !== "modpack") {
       mods.kind = "modpack";
       mods.key = "";
@@ -806,6 +852,18 @@ function updateScreenHeads() {
     ? ` · ${mods.loader === "any"
       ? "any loader" : (LOADER_LABELS[mods.loader] || mods.loader)}`
     : "";
+  const tplTarget = typeof modsTemplateTarget === "function"
+    ? modsTemplateTarget() : null;
+  const backTemplate = $("#btn-mods-back-template");
+  if (backTemplate) backTemplate.classList.toggle("hidden", !tplTarget);
+  if (tplTarget) {
+    $("#mods-sub").textContent =
+      `${source} · ${meta.plural} · ${target}${loaderPart} · template ${tplTarget.name || "Template"}`;
+    if (!S.instance) {
+      $("#loaders-sub").textContent = "Select a profile to install a loader.";
+    }
+    return;
+  }
   if (!S.instance) {
     $("#mods-sub").textContent = mods.kind === "modpack"
       ? `${source} · modpacks · ${target}${loaderPart} · installs as a new profile`

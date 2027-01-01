@@ -116,6 +116,7 @@
     <path d="m12 4.5 2.3 4.67 5.15.75-3.73 3.63.88 5.13L12 16.26l-4.6 2.42.88-5.13-3.73-3.63 5.15-.75L12 4.5Z"/>
   </symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="18.5" r="1.6" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6.5 9.2 5.5 5.6 5.5-5.6"/></symbol>
   <symbol id="i-min" viewBox="0 0 24 24"><path d="M6.4 12h11.2"/></symbol>
   <symbol id="i-max" viewBox="0 0 24 24">
@@ -286,16 +287,16 @@
       </div>
       <div class="topbar-nav" role="group" aria-label="Navigation">
         <button class="nav-btn" id="btn-nav-back" type="button"
-                title="Back" aria-label="Back" disabled>
+                data-tip="Back" aria-label="Back" disabled>
           <svg class="icon"><use href="#i-arrow-left"/></svg>
         </button>
         <button class="nav-btn" id="btn-nav-forward" type="button"
-                title="Forward" aria-label="Forward" disabled>
+                data-tip="Forward" aria-label="Forward" disabled>
           <svg class="icon"><use href="#i-arrow-right"/></svg>
         </button>
       </div>
       <span class="pet-slot empty" id="pet-slot">
-        <button class="pet" id="pet" type="button" title="Axi"
+        <button class="pet" id="pet" type="button" data-tip="Axi"
                 aria-label="Axi">
           <span class="pet-body" id="pet-body">
             <img class="pet-img" id="pet-img" src="axi.png" alt=""
@@ -315,7 +316,7 @@
     </div>
     <div class="topbar-right">
       <button class="topbar-update hidden" id="btn-topbar-update" type="button"
-              title="Update available" aria-label="Update available">
+              data-tip="Update available" aria-label="Update available">
         <svg class="icon"><use href="#i-import"/></svg>
         <svg class="icon btn-spinner"><use href="#i-spinner"/></svg>
         <span id="topbar-update-label">Update</span>
@@ -343,7 +344,7 @@
           <svg class="icon"><use href="#i-gear"/></svg><span>Settings</span>
         </button>
         <button class="tab skin-tab" data-screen="account" type="button"
-                title="Account and skin" aria-label="Account and skin"
+                data-tip="Account and skin" aria-label="Account and skin"
                 aria-haspopup="dialog" aria-expanded="false">
           <span class="skin-tab-head" id="skin-tab-head">?</span>
           <span class="side-account-text">
@@ -352,22 +353,22 @@
           </span>
         </button>
         <button class="tab site-profile" id="btn-site-profile" type="button"
-                title="Open your profile on the Nexi site"
+                data-tip="Open your profile on the Nexi site"
                 aria-label="Open your profile on the Nexi site">
           <span class="site-skin">?</span>
         </button>
       </nav>
       <div class="titlebar-controls">
         <button class="titlebar-btn" id="btn-win-min" type="button"
-                title="Minimize" aria-label="Minimize">
+                data-tip="Minimize" aria-label="Minimize">
           <svg class="icon"><use href="#i-min"/></svg>
         </button>
         <button class="titlebar-btn" id="btn-win-max" type="button"
-                title="Maximize" aria-label="Maximize">
+                data-tip="Maximize" aria-label="Maximize">
           <svg class="icon"><use href="#i-max"/></svg>
         </button>
         <button class="titlebar-btn close" id="btn-win-close" type="button"
-                title="Close" aria-label="Close">
+                data-tip="Close" aria-label="Close">
           <svg class="icon"><use href="#i-x"/></svg>
         </button>
       </div>
@@ -387,7 +388,7 @@
         </div>
         <div class="profile-list" id="profile-list"></div>
         <button class="btn ghost" id="btn-new-profile" type="button"
-                title="New profile, import or browse modpacks"
+                data-tip="New profile, import or browse modpacks"
                 aria-label="New profile, import or browse modpacks"
                 aria-haspopup="dialog">
           <svg class="icon"><use href="#i-plus"/></svg>
@@ -464,17 +465,17 @@
         <div class="home-view-tabs" role="tablist" aria-label="Main menu panel">
           <button class="friends-icon-btn view-tab active" id="btn-home-view-friends"
                   data-home-view="friends" type="button" role="tab"
-                  aria-selected="true" title="Friends" aria-label="Friends">
+                  aria-selected="true" data-tip="Friends" aria-label="Friends">
             <svg class="icon"><use href="#i-users"/></svg>
           </button>
           <button class="friends-icon-btn view-tab" id="btn-home-view-clans"
                   data-home-view="clans" type="button" role="tab"
-                  aria-selected="false" title="Clans" aria-label="Clans">
+                  aria-selected="false" data-tip="Clans" aria-label="Clans">
             <svg class="icon"><use href="#i-clan"/></svg>
           </button>
           <button class="friends-icon-btn view-tab" id="btn-home-view-shared"
                   data-home-view="shared" type="button" role="tab"
-                  aria-selected="false" title="Shared builds"
+                  aria-selected="false" data-tip="Shared builds"
                   aria-label="Shared builds">
             <svg class="icon"><use href="#i-builds"/></svg>
           </button>
@@ -486,11 +487,11 @@
           </div>
           <div class="home-friends-tools">
             <button class="friends-icon-btn hidden" id="btn-friends-profile"
-                    type="button" title="My profile" aria-label="My profile">
+                    type="button" data-tip="My profile" aria-label="My profile">
               <svg class="icon"><use href="#i-profile"/></svg>
             </button>
             <button class="friends-icon-btn hidden" id="btn-friends-refresh"
-                    type="button" title="Refresh" aria-label="Refresh">
+                    type="button" data-tip="Refresh" aria-label="Refresh">
               <svg class="icon"><use href="#i-refresh"/></svg>
             </button>
           </div>
@@ -575,10 +576,13 @@
             <video class="detail-banner hidden" id="detail-banner-video"
                    autoplay muted loop playsinline aria-hidden="true"></video>
             <div class="detail-banner-shade" aria-hidden="true"></div>
-            <div class="detail-title">
-              <h1 id="detail-name">Profile</h1>
-              <div class="meta" id="detail-meta"></div>
-              <div class="path" id="detail-path"></div>
+            <div class="detail-hero">
+              <span class="detail-head-icon" id="detail-head-icon" aria-hidden="true"></span>
+              <div class="detail-title">
+                <h1 id="detail-name">Profile</h1>
+                <div class="meta" id="detail-meta"></div>
+                <div class="path" id="detail-path"></div>
+              </div>
             </div>
             <div class="detail-side">
               <span class="badge" id="detail-badge">vanilla</span>
@@ -586,30 +590,52 @@
                 <svg class="icon"><use href="#i-clock"/></svg>
                 <span id="detail-playtime-text"></span>
               </span>
-              <button class="btn ghost optimize-quick" id="btn-quick-optimize"
-                      type="button"
-                      title="Review performance mods, game settings and Java flags">
-                <svg class="icon"><use href="#i-spark"/></svg>
-                <span>Optimize</span>
-              </button>
-              <button class="btn primary play" id="btn-play" type="button">
-                <svg class="icon"><use href="#i-play"/></svg>
-                <span id="play-label">Play</span>
-              </button>
-              <div class="play-row hidden" id="play-running">
-                <button class="btn ghost" id="btn-stop" type="button">
-                  <svg class="icon"><use href="#i-stop"/></svg>
-                  <span id="stop-label">Stop</span>
+              <div class="play-cluster" id="play-cluster">
+                <button class="btn primary play" id="btn-play" type="button">
+                  <svg class="icon"><use href="#i-play"/></svg>
+                  <span id="play-label">Play</span>
                 </button>
-                <button class="btn primary" id="btn-restart" type="button">
-                  <svg class="icon"><use href="#i-refresh"/></svg>
-                  Restart
-                </button>
-                <button class="btn danger hidden" id="btn-kill" type="button">
-                  <svg class="icon"><use href="#i-x"/></svg>
-                  Kill
-                </button>
+                <div class="play-row hidden" id="play-running">
+                  <button class="btn ghost" id="btn-stop" type="button">
+                    <svg class="icon"><use id="stop-icon" href="#i-stop"/></svg>
+                    <span id="stop-label">Stop</span>
+                  </button>
+                  <button class="btn primary" id="btn-restart" type="button">
+                    <svg class="icon"><use href="#i-refresh"/></svg>
+                    Restart
+                  </button>
+                </div>
+                <div class="build-more" id="build-more">
+                  <button class="btn ghost build-more-btn" id="btn-build-more"
+                          type="button" aria-haspopup="menu" aria-expanded="false"
+                          aria-label="More actions" data-tip="More actions">
+                    <svg class="icon"><use href="#i-more"/></svg>
+                  </button>
+                  <div class="build-more-menu" id="build-more-menu" role="menu"
+                       aria-label="Build actions" hidden>
+                    <button class="btn ghost" id="btn-more-shortcut" type="button"
+                            role="menuitem">
+                      <svg class="icon"><use href="#i-external"/></svg>
+                      <span>Desktop shortcut</span>
+                    </button>
+                  </div>
+                </div>
               </div>
+            </div>
+            <div class="side-head-actions">
+              <button class="btn ghost side-head-action" id="btn-side-settings" type="button">
+                <svg class="icon"><use href="#i-gear"/></svg><span>Settings</span>
+              </button>
+              <button class="btn ghost side-head-action" id="btn-side-open-folder" type="button">
+                <svg class="icon"><use href="#i-folder"/></svg><span>Open folder</span>
+              </button>
+              <button class="btn ghost side-head-action" id="btn-side-copy" type="button">
+                <svg class="icon"><use href="#i-copy"/></svg><span>Duplicate</span>
+              </button>
+              <button class="btn danger side-head-action side-head-delete" id="btn-side-delete" type="button">
+                <svg class="icon"><use href="#i-trash"/></svg>
+                <span id="side-delete-label">Delete profile</span>
+              </button>
             </div>
           </div>
 
@@ -676,7 +702,7 @@
                   </div>
                   <div class="pane-actions">
                     <button class="btn ghost files-tool" id="btn-pane-conflicts"
-                            type="button" title="Check conflicts"
+                            type="button" data-tip="Check conflicts"
                             aria-label="Check conflicts">
                       <svg class="icon"><use href="#i-alert"/></svg>
                       <span class="conflict-spin" aria-hidden="true"></span>
@@ -684,20 +710,20 @@
                       <span class="conflict-badge hidden" id="btn-pane-conflicts-count">0</span>
                     </button>
                     <button class="btn ghost files-tool" id="btn-pane-update-all"
-                            type="button" title="Update all"
+                            type="button" data-tip="Update all"
                             aria-label="Update all">
                       <svg class="icon"><use href="#i-refresh"/></svg>
                       <span class="files-tool-label">Update all</span>
                       <span class="conflict-badge update-badge hidden" id="btn-pane-update-count">0</span>
                     </button>
                     <button class="btn ghost files-tool" id="btn-pane-browse-mods"
-                            type="button" title="Browse mods"
+                            type="button" data-tip="Browse mods"
                             aria-label="Browse mods">
                       <svg class="icon"><use href="#i-mods"/></svg>
                       <span class="files-tool-label">Browse mods</span>
                     </button>
                     <button class="btn ghost files-tool" id="btn-pane-open-mods"
-                            type="button" title="Open mods folder"
+                            type="button" data-tip="Open mods folder"
                             aria-label="Open mods folder">
                       <svg class="icon"><use href="#i-folder"/></svg>
                       <span class="files-tool-label">Open mods folder</span>
@@ -710,7 +736,7 @@
                     <div class="mods-table-head" role="row">
                       <span class="mods-check-cell">
                         <input type="checkbox" class="pane-check" id="pane-mods-select-all"
-                               aria-label="Select all mods" title="Select all mods">
+                               aria-label="Select all mods" data-tip="Select all mods">
                       </span>
                       <span class="mods-th mods-th-project" role="columnheader">Project</span>
                       <span class="mods-th mods-th-version" role="columnheader">Version</span>
@@ -876,7 +902,7 @@
                   <div class="pane-actions files-toolbar">
                     <button class="btn ghost files-tool" id="btn-files-add"
                             type="button"
-                            title="Copy files from your computer into this folder"
+                            data-tip="Copy files from your computer into this folder"
                             aria-label="Add files">
                       <svg class="icon"><use href="#i-plus"/></svg>
                       <span class="files-tool-label">Add files</span>
@@ -889,7 +915,7 @@
                       <span class="files-tool-label">New folder</span>
                     </button>
                     <button class="btn ghost files-tool" id="btn-files-trash"
-                            type="button" title="Recently deleted files"
+                            type="button" data-tip="Recently deleted files"
                             aria-label="Recently deleted files">
                       <svg class="icon"><use href="#i-trash"/></svg>
                       <span class="files-tool-label">Trash</span>
@@ -1157,6 +1183,19 @@
                         Back up worlds before each launch
                       </label>
                     </div>
+                    <div class="setting-block" id="pane-pre-commands-block">
+                      <div class="setting-text">
+                        <span class="setting-name">Pre-load commands</span>
+                        <span class="hint">Commands run one by one before the
+                           game starts, in this build's minecraft folder. One
+                           command per line. If a command fails, the launch is
+                           stopped.</span>
+                      </div>
+                      <textarea class="input java-args" id="pane-pre-commands"
+                                rows="2" spellcheck="false" autocomplete="off"
+                                placeholder="echo Preparing build…"
+                                aria-label="Pre-load commands"></textarea>
+                    </div>
                     <div class="setting-block" id="pane-jvm-block">
                       <span class="field-label">PERFORMANCE</span>
                       <div class="optimize-card">
@@ -1193,12 +1232,12 @@
                         <div class="optimize-card-actions">
                           <button class="btn primary sm" id="btn-pane-optimize"
                                   type="button"
-                                  title="Review the optimization before anything is changed">
+                                  data-tip="Review the optimization before anything is changed">
                             <svg class="icon"><use href="#i-spark"/></svg>Optimize
                           </button>
                           <button class="btn ghost sm hidden"
                                   id="btn-pane-optimize-off" type="button"
-                                  title="Remove the mods and restore the settings the launcher changed">
+                                  data-tip="Remove the mods and restore the settings the launcher changed">
                             <svg class="icon"><use href="#i-x"/></svg>Turn off optimization
                           </button>
                         </div>
@@ -1389,6 +1428,16 @@
                           <svg class="icon"><use href="#i-copy"/></svg>
                           <span class="files-tool-label">Duplicate</span>
                         </button>
+                        <button class="btn ghost files-tool" id="btn-pane-shortcut"
+                                type="button" aria-label="Create desktop shortcut">
+                          <svg class="icon"><use href="#i-external"/></svg>
+                          <span class="files-tool-label">Shortcut</span>
+                        </button>
+                        <button class="btn ghost files-tool" id="btn-pane-template"
+                                type="button" aria-label="Save as template">
+                          <svg class="icon"><use href="#i-star"/></svg>
+                          <span class="files-tool-label">Save template</span>
+                        </button>
                         <button class="btn ghost files-tool" id="btn-pane-backup-worlds"
                                 type="button" aria-label="Backup worlds">
                           <svg class="icon"><use href="#i-archive"/></svg>
@@ -1413,6 +1462,10 @@
             </div>
           </div>
         </section>
+
+        <!-- Selected build card on the right side of the Profiles screen.
+             Appearance -> Build header can move it back above the tabs. -->
+        <aside class="build-side" id="build-side" aria-label="Selected build" hidden></aside>
       </div>
     </section>
 
@@ -1428,22 +1481,40 @@
                missing files are downloaded from Mojang.</p>
           </div>
           <button class="create-close" id="btn-close-create" type="button"
-                  title="Close" aria-label="Close">
+                  data-tip="Close" aria-label="Close">
             <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
           </button>
         </div>
         <div class="create-body">
           <div class="create-media-row">
             <button class="btn ghost create-media-btn create-icon-btn" id="btn-create-icon"
-                    type="button" title="Set icon">
+                    type="button" data-tip="Set icon">
               <svg class="icon"><use href="#i-image"/></svg>
               <span>Icon</span>
             </button>
             <button class="btn ghost create-media-btn create-banner-btn" id="btn-create-banner"
-                    type="button" title="Set background">
+                    type="button" data-tip="Set background">
               <svg class="icon"><use href="#i-banner"/></svg>
               <span>Background</span>
             </button>
+          </div>
+
+          <div class="field">
+            <div class="vsel vsel-create" id="template-select">
+              <button class="vsel-btn" id="template-select-btn" type="button"
+                      aria-haspopup="listbox" aria-expanded="false"
+                      aria-label="Build template">
+                <span class="vsel-label" id="template-select-label">Build template — none</span>
+                <svg class="icon"><use href="#i-chev"/></svg>
+              </button>
+              <div class="vsel-menu vsel-menu-fit" id="template-select-menu"
+                   role="listbox" aria-label="Build templates">
+                <div class="vsel-options list-box" id="template-list"></div>
+                <div class="vsel-foot">
+                  <span class="hint">Templates copy version, loader, mods and settings.</span>
+                </div>
+              </div>
+            </div>
           </div>
 
           <label class="field">
@@ -1550,6 +1621,9 @@
           <p class="screen-sub" id="mods-sub">Search Modrinth by name.</p>
         </div>
         <div class="toolbar-tight">
+          <button class="btn ghost hidden" id="btn-mods-back-template" type="button">
+            <svg class="icon"><use href="#i-arrow-left"/></svg>Back to template
+          </button>
           <div class="seg content-sources" id="source-seg"
                aria-label="Content source">
             <button data-source="modrinth" class="on" type="button">
@@ -1582,7 +1656,7 @@
                    spellcheck="false" autocomplete="off"
                    aria-label="Search by name">
             <button class="content-search-go" id="btn-mod-search" type="button"
-                    title="Search" aria-label="Search">
+                    data-tip="Search" aria-label="Search">
               <svg class="icon"><use href="#i-arrow-right"/></svg>
             </button>
           </div>
@@ -1644,7 +1718,7 @@
                       type="button" disabled>Install</button>
               <button class="btn primary mod-version-btn mod-split-tail hidden"
                       id="btn-mod-select-version" type="button" disabled
-                      aria-label="Select version" title="Choose which version to install"
+                      aria-label="Select version" data-tip="Choose which version to install"
                       ><svg class="icon"><use href="#i-chevron-down"/></svg></button>
             </div>
             <div class="mod-action-row hidden" id="mod-manage">
@@ -1948,6 +2022,10 @@
               <button class="btn ghost" id="btn-pick-java" type="button">
                 Browse…
               </button>
+              <button class="btn ghost" id="btn-download-java" type="button">
+                <svg class="icon"><use href="#i-download"/></svg>
+                Download Java…
+              </button>
             </div>
             <div class="row-head tight">
               <p class="hint" id="java-hint">Leave empty — the launcher
@@ -1959,7 +2037,7 @@
           </div>
         </section>
 
-        <section class="card settings-card wide" id="defaults-card">
+        <section class="card settings-card wide hidden" id="defaults-card">
           <div class="card-head">
             <span class="eyebrow">GAME DEFAULTS</span>
             <span class="count" id="defaults-profile">No profile selected</span>
@@ -2046,6 +2124,109 @@
             </div>
           </div>
         </section>
+
+        <section class="card settings-card wide" id="instance-template-card">
+          <div class="card-head">
+            <span class="eyebrow">INSTANCE TEMPLATE FOLDER</span>
+            <span class="status-pill" id="instance-template-pill">not set</span>
+          </div>
+          <p class="hint">Put the files every new build should start with into
+             one folder. When you create a build, the folder contents are
+             copied into its <b>minecraft</b> folder once. Existing builds are
+             not changed unless you press «Apply to selected build».</p>
+          <ol class="template-steps">
+            <li>Make a folder anywhere on your PC (for example
+                <code>Documents\NexiTemplate</code>).</li>
+            <li>Put <code>options.txt</code>, <code>servers.dat</code>,
+                <code>resourcepacks</code>, <code>shaderpacks</code>,
+                <code>config</code> or anything else you want into it.</li>
+            <li>Press «Browse…» below and pick that folder.</li>
+          </ol>
+          <div class="template-folder-controls">
+            <input class="input" id="instance-template-input" spellcheck="false"
+                   autocomplete="off" placeholder="No template folder selected">
+            <button class="btn ghost" id="btn-pick-instance-template" type="button">
+              <svg class="icon"><use href="#i-folder"/></svg>Browse…
+            </button>
+            <button class="btn ghost" id="btn-apply-instance-template" type="button">
+              <svg class="icon"><use href="#i-copy"/></svg>Apply to selected build
+            </button>
+            <button class="link" id="btn-clear-instance-template" type="button">
+              Clear
+            </button>
+          </div>
+          <p class="hint" id="instance-template-status"></p>
+        </section>
+
+        <section class="card settings-card wide" id="instance-dirs-card">
+          <div class="card-head">
+            <span class="eyebrow">BUILD FOLDERS</span>
+            <span class="count" id="instance-dirs-count">1</span>
+          </div>
+          <p class="hint">New builds are created in the default folder. Extra
+             folders are scanned for builds too, so existing collections can
+             live on another drive.</p>
+          <div class="settings-template-list" id="instance-dirs-list"></div>
+          <div class="pane-actions">
+            <button class="btn ghost" id="btn-add-instance-dir" type="button">
+              <svg class="icon"><use href="#i-folder"/></svg>Add folder
+            </button>
+          </div>
+          <p class="hint" id="instance-dirs-status"></p>
+        </section>
+
+        <section class="card settings-card wide" id="templates-card">
+          <div class="card-head">
+            <span class="eyebrow">BUILD TEMPLATES</span>
+            <span class="count" id="templates-count">0</span>
+          </div>
+          <p class="hint">A build template is a ready-to-use copy of a build:
+             Minecraft version, loader, mods, <code>options.txt</code>,
+             resource packs and build settings. Use it to start a new build
+             without setting everything up again.</p>
+          <ol class="template-steps">
+            <li><b>Save:</b> select a finished build, type a name and press
+                «Save template». Saving with the same name updates the
+                template.</li>
+            <li><b>Use:</b> press «Use» on a saved template below. The New
+                profile dialog opens with the template already picked — just
+                enter a name and press «Create profile».</li>
+          </ol>
+          <div class="setting-row" id="template-save-row">
+            <div class="setting-text">
+              <span class="setting-name" id="template-save-name">Selected build</span>
+              <p class="hint">Save the selected build as a template. Saving
+                 again with the same name updates the template.</p>
+            </div>
+            <div class="template-save-controls">
+              <input class="input" id="template-save-input" maxlength="48"
+                     placeholder="Template name" spellcheck="false"
+                     autocomplete="off">
+              <button class="btn ghost" id="btn-template-save" type="button">
+                <svg class="icon"><use href="#i-star"/></svg>Save template
+              </button>
+            </div>
+          </div>
+          <div class="setting-row" id="template-new-row">
+            <div class="setting-text">
+              <span class="setting-name">Build a template by hand</span>
+              <p class="hint">Create an empty template and fill it right here:
+                 add mods, resource packs, shader packs, configs and
+                 options.txt without touching any files on disk.</p>
+            </div>
+            <div class="template-save-controls">
+              <input class="input" id="template-new-input" maxlength="48"
+                     placeholder="New template name" spellcheck="false"
+                     autocomplete="off">
+              <button class="btn ghost" id="btn-template-new" type="button">
+                <svg class="icon"><use href="#i-plus"/></svg>New template
+              </button>
+            </div>
+          </div>
+          <div class="settings-template-list" id="settings-template-list"></div>
+          <div class="template-editor hidden" id="template-editor"></div>
+          <p class="hint" id="template-status"></p>
+        </section>
       </div>
 
       <div class="settings-pane" data-settings-pane="appearance"
@@ -2070,7 +2251,7 @@
                     aria-checked="false" data-theme-option="orange">
               <span class="theme-swatch"></span>
               <span class="theme-text">
-                <span class="theme-name">Soft orange</span>
+                <span class="theme-name">Orange</span>
                 <span class="theme-hex">#FF7A59</span>
               </span>
             </button>
@@ -2087,7 +2268,7 @@
               <span class="theme-swatch"></span>
               <span class="theme-text">
                 <span class="theme-name">White</span>
-                <span class="theme-hex">#F8FAFC · default</span>
+                <span class="theme-hex">#F8FAFC</span>
               </span>
             </button>
             <button class="theme-option" type="button" role="radio"
@@ -2111,7 +2292,7 @@
               <span class="theme-swatch"></span>
               <span class="theme-text">
                 <span class="theme-name">Custom</span>
-                <span class="theme-hex">Your colour</span>
+                <span class="theme-hex">Pick a colour</span>
               </span>
             </button>
           </div>
@@ -2239,6 +2420,20 @@
 
             <div class="setting-row">
               <div class="setting-text">
+                <span class="setting-name">Build header</span>
+                <p class="hint">Show the selected build's card (icon, name,
+                   Play and build actions) on the right side of the build page,
+                   or keep the wide banner above the tabs.</p>
+              </div>
+              <div class="seg" id="header-seg" role="radiogroup"
+                   aria-label="Build header">
+                <button type="button" data-header-option="top">Top</button>
+                <button type="button" data-header-option="right">Right</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-text">
                 <span class="setting-name">Language</span>
                 <p class="hint">Interface language. Changes apply right
                    away.</p>
@@ -2262,7 +2457,7 @@
                 <span class="count path background-name" id="background-name">Panorama</span>
                 <div class="background-buttons">
                   <button class="btn ghost" id="btn-pick-background"
-                          type="button" title="Choose a background…">
+                          type="button" data-tip="Choose a background…">
                     <svg class="icon"><use href="#i-folder"/></svg>Choose…
                   </button>
                   <button class="link" id="btn-clear-background"
@@ -2421,9 +2616,24 @@
 
       <div class="settings-pane" data-settings-pane="plugins" role="tabpanel">
         <section class="card settings-card wide" id="plugins-card">
-          <div class="card-head">
+          <div class="card-head plugin-card-head">
             <span class="eyebrow">PLUGINS</span>
             <span class="count" id="plugins-count">0</span>
+            <div class="pane-actions plugin-card-actions">
+              <button class="btn ghost" id="btn-plugins-import" type="button"
+                      title="Import plugin archive (.zip, .rar, .7z)"
+                      aria-label="Import plugin archive (.zip, .rar, .7z)">
+                <svg class="icon"><use href="#i-import"/></svg>
+              </button>
+              <button class="btn ghost" id="btn-plugins-open" type="button"
+                      title="Open plugins folder" aria-label="Open plugins folder">
+                <svg class="icon"><use href="#i-folder"/></svg>
+              </button>
+              <button class="btn ghost" id="btn-plugins-reload" type="button"
+                      title="Reload plugins" aria-label="Reload plugins">
+                <svg class="icon"><use href="#i-refresh"/></svg>
+              </button>
+            </div>
           </div>
           <p class="hint">A plugin is a folder with a <code>plugin.json</code>
              manifest. Enabled plugins load when the launcher starts and can
@@ -2439,18 +2649,6 @@
             <span>Built-in plugins</span>
             <span class="plugin-builtin-count" id="builtin-plugins-count">0</span>
           </button>
-          <div class="pane-actions plugin-card-actions">
-            <button class="btn ghost" id="btn-plugins-import" type="button"
-                    title="Import a plugin from a .zip archive">
-              <svg class="icon"><use href="#i-import"/></svg>Import .zip
-            </button>
-            <button class="btn ghost" id="btn-plugins-open" type="button">
-              <svg class="icon"><use href="#i-folder"/></svg>Open folder
-            </button>
-            <button class="btn ghost" id="btn-plugins-reload" type="button">
-              <svg class="icon"><use href="#i-refresh"/></svg>Reload
-            </button>
-          </div>
         </section>
       </div>
 
@@ -2488,15 +2686,15 @@
           <div class="dns-presets" id="dns-presets">
             <button class="btn ghost dns-preset" type="button"
                     data-dns-preset="9.9.9.9, 149.112.112.112"
-                    title="Quad9 — 9.9.9.9, 149.112.112.112">Quad9<small>9.9.9.9</small></button>
+                    data-tip="Quad9 — 9.9.9.9, 149.112.112.112">Quad9<small>9.9.9.9</small></button>
             <button class="btn ghost dns-preset" type="button"
                     data-dns-preset="8.8.8.8, 8.8.4.4"
-                    title="Google — 8.8.8.8, 8.8.4.4">Google<small>8.8.8.8</small></button>
+                    data-tip="Google — 8.8.8.8, 8.8.4.4">Google<small>8.8.8.8</small></button>
             <button class="btn ghost dns-preset" type="button"
                     data-dns-preset="1.1.1.1, 1.0.0.1"
-                    title="Cloudflare — 1.1.1.1, 1.0.0.1">Cloudflare<small>1.1.1.1</small></button>
+                    data-tip="Cloudflare — 1.1.1.1, 1.0.0.1">Cloudflare<small>1.1.1.1</small></button>
             <button class="btn ghost dns-preset" type="button"
-                    data-dns-preset="" title="Use the system DNS">System DNS</button>
+                    data-dns-preset="" data-tip="Use the system DNS">System DNS</button>
           </div>
           <p class="hint">Comma-separated IP addresses. Leave empty for the
              system DNS. Applies to the launcher only, not the game.</p>
@@ -2685,7 +2883,7 @@
     <!-- Nexi site profile ----------------------------------------------- -->
     <section class="screen site-screen" id="screen-site">
       <iframe class="site-frame" id="site-frame"
-              title="Profile on the Nexi site"></iframe>
+              data-tip="Profile on the Nexi site"></iframe>
     </section>
 
     <!-- A third perch on the bottom edge of the panel. Unlike the Home dock
@@ -2700,45 +2898,48 @@
   <footer class="statusbar">
     <div class="status-left">
       <button class="status-copy" id="status-copy" type="button"
-              title="Copy status" aria-label="Copy status">
+              data-tip="Copy status" aria-label="Copy status">
         <svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>
       </button>
       <button class="status-text" id="status" type="button"
-              title="Show status history" aria-label="Show status history"
+              data-tip="Show status history" aria-label="Show status history"
               aria-haspopup="dialog" aria-controls="status-history"
               aria-expanded="false"><span id="status-label">Ready.</span></button>
     </div>
-    <!-- While a game is being prepared this chip stays in the bar even when
-         the launch panel itself is hidden. -->
-    <button class="status-task hidden" id="status-task" type="button"
-            title="Show launch progress" aria-label="Show launch progress"
-            aria-controls="launch-panel" aria-expanded="false">
+    <!-- Live launcher status on the right of the bar: ready, a background
+         download/install, a launch in progress, or the running game. -->
+    <button class="status-task" id="status-task" type="button"
+            data-state="idle" data-tip="Launcher status" aria-label="Launcher status"
+            aria-live="polite">
       <span class="status-task-spinner" aria-hidden="true"></span>
-      <span class="status-task-label">Launching</span>
-      <span class="status-task-time" id="status-task-time">0:00</span>
+      <span class="status-task-dot" aria-hidden="true"></span>
+      <span class="status-task-label" id="status-task-label">Ready</span>
+      <span class="status-task-percent" id="status-task-percent" hidden></span>
+      <span class="status-task-time" id="status-task-time" hidden>0:00</span>
     </button>
     <div class="status-history" id="status-history" role="dialog"
          aria-label="Status history" hidden>
       <div class="status-history-head">
         <span class="status-history-title">Status history</span>
         <button class="status-history-action" id="status-history-copy"
-                type="button" title="Copy history">Copy history</button>
+                type="button" data-tip="Copy history">Copy history</button>
         <button class="status-history-close" id="status-history-close"
-                type="button" title="Close" aria-label="Close">
+                type="button" data-tip="Close" aria-label="Close">
           <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
         </button>
       </div>
       <ol class="status-history-list" id="status-history-list"></ol>
     </div>
-    <!-- The launch panel opens above the status bar while a build starts. It
-         lists the launch steps and turns into the running state's timer. -->
+    <!-- Details for the status chip on the right. It is anchored to the chip
+         and opens when the chip is hovered or focused: launch steps, a running
+         game or a background download. -->
     <div class="launch-panel hidden" id="launch-panel" role="dialog"
          aria-label="Launch progress" aria-live="polite">
       <div class="launch-panel-head">
-        <span class="launch-panel-eyebrow">Launching</span>
+        <span class="launch-panel-eyebrow" id="launch-panel-eyebrow">Launching</span>
         <span class="launch-panel-time" id="launch-panel-time">0:00</span>
         <button class="launch-panel-close" id="launch-panel-close" type="button"
-                title="Hide launch progress" aria-label="Hide launch progress">
+                data-tip="Hide details" aria-label="Hide details">
           <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
         </button>
       </div>
@@ -2761,8 +2962,12 @@
           <span class="launch-stage-label">Start game</span>
         </li>
       </ol>
+      <div class="launch-panel-progress hidden" id="launch-panel-progress"
+           aria-hidden="true">
+        <span class="launch-panel-progress-bar" id="launch-panel-progress-bar"></span>
+      </div>
       <div class="launch-panel-detail" id="launch-panel-detail">Checking your account…</div>
-      <div class="launch-panel-actions">
+      <div class="launch-panel-actions" id="launch-panel-actions">
         <button class="btn ghost sm launch-panel-log" id="launch-panel-logs"
                 type="button">
           <svg class="icon" aria-hidden="true"><use href="#i-logs"/></svg>
@@ -2853,6 +3058,7 @@
 
 <div class="profile-tip" id="profile-tip" role="tooltip"></div>
 <div class="ellipsis-tip" id="ellipsis-tip" role="tooltip"></div>
+<div class="hover-tip" id="hover-tip" role="tooltip"></div>
 
 <div class="ctx-menu" id="profile-menu" role="menu" aria-label="Profile actions">
   <button class="ctx-item" type="button" role="menuitem" data-profile-action="open-folder">
@@ -2873,6 +3079,9 @@
   </button>
   <button class="ctx-item" type="button" role="menuitem" data-profile-action="duplicate">
     <svg class="icon"><use href="#i-copy"/></svg><span>Duplicate</span>
+  </button>
+  <button class="ctx-item" type="button" role="menuitem" data-profile-action="shortcut">
+    <svg class="icon"><use href="#i-external"/></svg><span>Desktop shortcut</span>
   </button>
   <div class="ctx-sep"></div>
   <button class="ctx-item" type="button" role="menuitem" data-profile-action="backup">
@@ -2901,11 +3110,11 @@
     <div class="shot-viewer-stage" id="shot-viewer-stage">
       <img id="shot-viewer-img" alt="" draggable="false">
       <button class="shot-nav shot-prev" id="btn-shot-prev" type="button"
-              aria-label="Previous screenshot" title="Previous screenshot">
+              aria-label="Previous screenshot" data-tip="Previous screenshot">
         <svg class="icon"><use href="#i-chev"/></svg>
       </button>
       <button class="shot-nav shot-next" id="btn-shot-next" type="button"
-              aria-label="Next screenshot" title="Next screenshot">
+              aria-label="Next screenshot" data-tip="Next screenshot">
         <svg class="icon"><use href="#i-chev"/></svg>
       </button>
     </div>
@@ -2917,15 +3126,15 @@
       <span class="pane-actions">
         <span class="shot-viewer-zoom">
           <button class="btn ghost sm" id="btn-shot-zoom-out" type="button"
-                  aria-label="Zoom out" title="Zoom out">
+                  aria-label="Zoom out" data-tip="Zoom out">
             <svg class="icon"><use href="#i-minus"/></svg>
           </button>
           <button class="btn ghost sm shot-zoom-reset" id="btn-shot-zoom-reset"
-                  type="button" aria-label="Reset zoom" title="Reset zoom">
+                  type="button" aria-label="Reset zoom" data-tip="Reset zoom">
             100%
           </button>
           <button class="btn ghost sm" id="btn-shot-zoom-in" type="button"
-                  aria-label="Zoom in" title="Zoom in">
+                  aria-label="Zoom in" data-tip="Zoom in">
             <svg class="icon"><use href="#i-plus"/></svg>
           </button>
         </span>
@@ -2958,19 +3167,19 @@
       </div>
       <div class="map-viewer-tools">
         <button class="btn ghost map-tool" id="btn-map-zoom-out" type="button"
-                title="Zoom out" aria-label="Zoom out">
+                data-tip="Zoom out" aria-label="Zoom out">
           <svg class="icon"><use href="#i-min"/></svg>
         </button>
         <button class="btn ghost map-tool" id="btn-map-zoom-reset" type="button"
-                title="Fit the map" aria-label="Fit the map">
+                data-tip="Fit the map" aria-label="Fit the map">
           <svg class="icon"><use href="#i-max"/></svg>
         </button>
         <button class="btn ghost map-tool" id="btn-map-zoom-in" type="button"
-                title="Zoom in" aria-label="Zoom in">
+                data-tip="Zoom in" aria-label="Zoom in">
           <svg class="icon"><use href="#i-plus"/></svg>
         </button>
         <button class="btn ghost map-tool" id="btn-map-close" type="button"
-                title="Close the map" aria-label="Close the map">
+                data-tip="Close the map" aria-label="Close the map">
           <svg class="icon"><use href="#i-x"/></svg>
         </button>
       </div>
@@ -3041,7 +3250,7 @@
   <div class="mirror-backdrop" data-builtin-plugins-close></div>
   <div class="mirror-card plugin-card builtin-plugin-card">
     <div class="mirror-head">
-      <span class="eyebrow">NEXI</span>
+      <span class="eyebrow">BUILT-IN PLUGINS</span>
       <button class="btn ghost mirror-close" type="button"
               data-builtin-plugins-close aria-label="Close">
         <svg class="icon"><use href="#i-x"/></svg>
@@ -3112,6 +3321,57 @@
       <button class="btn ghost" id="version-picker-cancel" type="button">Cancel</button>
       <button class="btn primary" id="version-picker-install" type="button"
               disabled>Install</button>
+    </div>
+  </div>
+</div>
+
+<!-- Custom Java runtimes: Eclipse Temurin builds downloaded on demand and
+     stored in the shared runtime folder next to the Mojang runtimes. -->
+<div class="mirror-modal hidden" id="java-download-modal" role="dialog"
+     aria-modal="true" aria-labelledby="java-download-title">
+  <div class="mirror-backdrop" data-java-modal-close></div>
+  <div class="mirror-card java-download-card">
+    <div class="mirror-head">
+      <span class="eyebrow">JAVA RUNTIME</span>
+      <button class="btn ghost mirror-close" type="button"
+              data-java-modal-close aria-label="Close">
+        <svg class="icon"><use href="#i-x"/></svg>
+      </button>
+    </div>
+    <h2 class="mirror-title" id="java-download-title">Download Java</h2>
+    <p class="mirror-text">Pick the Java version a build needs. Free
+       Eclipse Temurin (Adoptium) runtimes are downloaded once into the
+       shared runtime folder and selected automatically.</p>
+    <div class="java-version-list" id="java-version-list"></div>
+    <p class="hint java-download-status" id="java-download-status"></p>
+    <div class="mod-fix-foot">
+      <button class="btn ghost" id="btn-java-modal-close" type="button">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Force-kill warning: terminating the game skips the save-on-stop path, so
+     the player confirms before the process is killed. -->
+<div class="mirror-modal kill-modal hidden" id="kill-modal" role="dialog"
+     aria-modal="true" aria-labelledby="kill-title">
+  <div class="mirror-backdrop" data-kill-close></div>
+  <div class="mirror-card kill-dialog-card">
+    <div class="kill-dialog-head">
+      <span class="kill-dialog-badge" aria-hidden="true">
+        <svg class="icon"><use href="#i-x"/></svg>
+      </span>
+      <div class="kill-dialog-titles">
+        <h2 class="mirror-title" id="kill-title">Force kill the game?</h2>
+        <p class="mirror-text" id="kill-text">This closes the game immediately.
+           World progress and settings since the last save will be lost.</p>
+      </div>
+    </div>
+    <div class="mod-fix-foot kill-dialog-foot">
+      <button class="btn ghost" id="btn-kill-cancel" type="button">Cancel</button>
+      <button class="btn danger kill-confirm" id="btn-kill-confirm" type="button">
+        <svg class="icon"><use href="#i-x"/></svg>
+        <span>Kill game</span>
+      </button>
     </div>
   </div>
 </div>
@@ -3440,7 +3700,7 @@
         <svg class="icon"><use href="#i-folder"/></svg>Open logs
       </button>
       <button class="btn ghost" id="btn-crash-share" type="button"
-              title="Upload this log to mclo.gs and copy a public link">
+              data-tip="Upload this log to mclo.gs and copy a public link">
         <svg class="icon"><use href="#i-share"/></svg><span data-share-label>Share on mclo.gs</span>
       </button>
       <div class="crash-actions">
@@ -3450,16 +3710,32 @@
   </div>
 </div>
 
-<!-- Accounts popover: opens next to the rail's account head. -->
+<!-- Accounts modal: the rail's account head stays inside it as the close
+     button (bottom-left tile), and the panel unfolds around that tile. -->
 <div class="account-popover hidden" id="account-popover" role="dialog"
-     aria-label="Accounts">
-  <div class="account-popover-list" id="account-popover-list"></div>
-  <div class="account-popover-foot">
-    <button class="account-popover-manage" type="button"
-            id="btn-account-popover-manage">
-      <svg class="icon"><use href="#i-gear"/></svg>
-      <span>Manage accounts</span>
-    </button>
+     aria-labelledby="account-popover-title">
+  <button class="account-popover-close" type="button"
+          id="btn-account-popover-close" data-tip="Close" aria-label="Close">
+    <svg class="icon"><use href="#i-x"/></svg>
+  </button>
+  <div class="account-popover-body">
+    <div class="account-popover-head">
+      <h2 class="account-popover-title" id="account-popover-title">Accounts</h2>
+      <span class="account-popover-count" id="account-popover-count"></span>
+      <button class="account-popover-gear" type="button"
+              id="btn-account-popover-manage"
+              data-tip="Manage accounts" aria-label="Manage accounts">
+        <svg class="icon"><use href="#i-gear"/></svg>
+      </button>
+    </div>
+    <div class="account-popover-list" id="account-popover-list"></div>
+    <div class="account-popover-foot">
+      <button class="account-popover-add" type="button"
+              id="btn-account-popover-add">
+        <svg class="icon"><use href="#i-plus"/></svg>
+        <span>Add account</span>
+      </button>
+    </div>
   </div>
 </div>
 
@@ -3476,7 +3752,7 @@
         <p class="choice-sub">Start from scratch or bring in a modpack.</p>
       </div>
       <button class="choice-close" type="button" data-new-build-close
-              title="Close" aria-label="Close">
+              data-tip="Close" aria-label="Close">
         <svg class="icon"><use href="#i-x"/></svg>
       </button>
     </div>
@@ -3525,7 +3801,7 @@
            that owns the game.</p>
       </div>
       <button class="ms-close" type="button" data-ms-close
-              title="Close" aria-label="Close">
+              data-tip="Close" aria-label="Close">
         <svg class="icon"><use href="#i-x"/></svg>
       </button>
     </header>
@@ -3539,7 +3815,7 @@
       <section class="ms-wait hidden" id="ms-wait" aria-live="polite">
         <p class="ms-lead">Enter this code on Microsoft's sign-in page:</p>
         <button class="ms-code" id="btn-ms-copy" type="button"
-                title="Copy the code">
+                data-tip="Copy the code">
           <code id="ms-device-code"></code>
           <span class="ms-copy-hint">
             <svg class="icon"><use href="#i-copy"/></svg>Copy
@@ -3630,7 +3906,7 @@
         <p class="hint welcome-disclaimer">NOT AN OFFICIAL MINECRAFT PRODUCT.
           NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</p>
         <iframe class="welcome-legal" id="welcome-legal-frame"
-                title="Terms of Use and Privacy Policy"
+                data-tip="Terms of Use and Privacy Policy"
                 src="legal.html?lang=en&amp;mode=dark"></iframe>
         <label class="welcome-accept">
           <input type="checkbox" id="welcome-legal-accept">
@@ -3661,7 +3937,7 @@
                   aria-checked="false" data-theme-option="orange">
             <span class="theme-swatch"></span>
             <span class="theme-text">
-              <span class="theme-name">Soft orange</span>
+              <span class="theme-name">Orange</span>
               <span class="theme-hex">#FF7A59</span>
             </span>
           </button>
@@ -3678,7 +3954,7 @@
             <span class="theme-swatch"></span>
             <span class="theme-text">
               <span class="theme-name">White</span>
-              <span class="theme-hex">#F8FAFC · default</span>
+              <span class="theme-hex">#F8FAFC</span>
             </span>
           </button>
           <button class="theme-option" type="button" role="radio"
@@ -3702,7 +3978,7 @@
             <span class="theme-swatch"></span>
             <span class="theme-text">
               <span class="theme-name">Custom</span>
-              <span class="theme-hex">Your colour</span>
+              <span class="theme-hex">Pick a colour</span>
             </span>
           </button>
         </div>
@@ -3728,6 +4004,165 @@
                aria-label="Launcher design">
             <button type="button" data-wdesign="classic">Classic look</button>
             <button type="button" data-wdesign="material">M3 Expressive</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="welcome-step hidden" data-wstep="interface">
+        <span class="eyebrow">INTERFACE</span>
+        <h1 class="welcome-title">Arrange your launcher</h1>
+        <p class="welcome-sub">Choose where tabs, builds and the build card
+          live. Everything can be changed later in Settings → Appearance.</p>
+
+        <div class="layout-group">
+          <span class="welcome-group-title">TABS</span>
+          <div class="layout-options" id="welcome-nav" role="radiogroup"
+               aria-label="Tab position">
+            <button class="layout-option" type="button" role="radio"
+                aria-checked="false" data-wnav="top">
+              <span class="layout-preview lp-nav-top" aria-hidden="true">
+              <span class="lp-topbar">
+                <span class="lp-brand"><i></i>NEXI</span>
+                <span class="lp-tab on"><svg><use href="#i-home"/></svg>Home</span>
+                <span class="lp-tab"><svg><use href="#i-builds"/></svg>Builds</span>
+                <span class="lp-tab"><svg><use href="#i-gear"/></svg>Settings</span>
+              </span>
+              <span class="lp-page">
+                <span class="lp-card">
+                  <span class="lp-thumb"></span>
+                  <span class="lp-card-text"><b>Skybound</b><i>1.21.4 · Fabric</i></span>
+                  <span class="lp-play"><svg><use href="#i-play"/></svg>Play</span>
+                </span>
+              </span>
+            </span>
+              <span class="layout-text">
+                <span class="layout-name">Top bar</span>
+                <span class="layout-hint">Tabs across the top</span>
+              </span>
+            </button>
+            <button class="layout-option" type="button" role="radio"
+                aria-checked="false" data-wnav="left">
+              <span class="layout-preview lp-nav-left" aria-hidden="true">
+              <span class="lp-topbar"><span class="lp-brand"><i></i>NEXI</span></span>
+              <span class="lp-body">
+                <span class="lp-rail">
+                  <span class="lp-rail-btn on"><svg><use href="#i-home"/></svg></span>
+                  <span class="lp-rail-btn"><svg><use href="#i-builds"/></svg></span>
+                  <span class="lp-rail-btn"><svg><use href="#i-gear"/></svg></span>
+                </span>
+                <span class="lp-page">
+                  <span class="lp-card">
+                    <span class="lp-thumb"></span>
+                    <span class="lp-card-text"><b>Skybound</b><i>1.21.4 · Fabric</i></span>
+                    <span class="lp-play"><svg><use href="#i-play"/></svg>Play</span>
+                  </span>
+                </span>
+              </span>
+            </span>
+              <span class="layout-text">
+                <span class="layout-name">Left rail</span>
+                <span class="layout-hint">Tabs in the sidebar</span>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div class="layout-group">
+          <span class="welcome-group-title">BUILDS</span>
+          <div class="layout-options" id="welcome-builds" role="radiogroup"
+               aria-label="Builds panel">
+            <button class="layout-option" type="button" role="radio"
+                aria-checked="false" data-wbuilds="side">
+              <span class="layout-preview lp-builds-side" aria-hidden="true">
+              <span class="lp-topbar"><span class="lp-brand"><i></i>NEXI</span></span>
+              <span class="lp-body">
+                <span class="lp-side-rail">
+                  <span class="lp-side-title">BUILDS</span>
+                  <span class="lp-build on"><span class="lp-build-icon">S</span><span><b>Skybound</b><i>Fabric</i></span></span>
+                  <span class="lp-build"><span class="lp-build-icon">D</span><span><b>Deep Rock</b><i>Forge</i></span></span>
+                  <span class="lp-build"><span class="lp-build-icon">C</span><span><b>Creative</b><i>Vanilla</i></span></span>
+                </span>
+                <span class="lp-page"><span class="lp-detail"><b>Skybound</b><i>Mods · Worlds · Logs</i><span class="lp-bar-line"></span><span class="lp-bar-line short"></span></span></span>
+              </span>
+            </span>
+              <span class="layout-text">
+                <span class="layout-name">In the sidebar</span>
+                <span class="layout-hint">Builds live in the left rail</span>
+              </span>
+            </button>
+            <button class="layout-option" type="button" role="radio"
+                aria-checked="false" data-wbuilds="profiles">
+              <span class="layout-preview lp-builds-profiles" aria-hidden="true">
+              <span class="lp-topbar"><span class="lp-brand"><i></i>NEXI</span></span>
+              <span class="lp-body">
+                <span class="lp-rail">
+                  <span class="lp-rail-btn"><svg><use href="#i-home"/></svg></span>
+                  <span class="lp-rail-btn on"><svg><use href="#i-builds"/></svg></span>
+                  <span class="lp-rail-btn"><svg><use href="#i-gear"/></svg></span>
+                </span>
+                <span class="lp-page">
+                  <span class="lp-profiles-list">
+                    <span class="lp-build on"><span class="lp-build-icon">S</span><span><b>Skybound</b><i>Fabric</i></span></span>
+                    <span class="lp-build"><span class="lp-build-icon">D</span><span><b>Deep Rock</b><i>Forge</i></span></span>
+                    <span class="lp-build"><span class="lp-build-icon">C</span><span><b>Creative</b><i>Vanilla</i></span></span>
+                  </span>
+                  <span class="lp-detail"><b>Skybound</b><i>Mods · Worlds · Logs</i><span class="lp-bar-line"></span><span class="lp-bar-line short"></span></span>
+                </span>
+              </span>
+            </span>
+              <span class="layout-text">
+                <span class="layout-name">Inside Profiles</span>
+                <span class="layout-hint">Builds take over the Profiles tab</span>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div class="layout-group">
+          <span class="welcome-group-title">BUILD CARD</span>
+          <div class="layout-options" id="welcome-header" role="radiogroup"
+               aria-label="Build header">
+            <button class="layout-option" type="button" role="radio"
+                aria-checked="false" data-wheader="top">
+              <span class="layout-preview lp-header-top" aria-hidden="true">
+              <span class="lp-page">
+                <span class="lp-banner">
+                  <span class="lp-banner-icon">S</span>
+                  <span class="lp-banner-text"><b>Skybound</b><i>1.21.4 · Fabric</i></span>
+                  <span class="lp-play"><svg><use href="#i-play"/></svg>Play</span>
+                </span>
+                <span class="lp-tabs"><i class="on"></i><i></i><i></i><i></i></span>
+                <span class="lp-bar-line"></span><span class="lp-bar-line short"></span>
+              </span>
+            </span>
+              <span class="layout-text">
+                <span class="layout-name">Top banner</span>
+                <span class="layout-hint">Wide header above the tabs</span>
+              </span>
+            </button>
+            <button class="layout-option" type="button" role="radio"
+                aria-checked="false" data-wheader="right">
+              <span class="layout-preview lp-header-right" aria-hidden="true">
+              <span class="lp-page">
+                <span class="lp-detail">
+                  <span class="lp-tabs"><i class="on"></i><i></i><i></i><i></i></span>
+                  <span class="lp-bar-line"></span><span class="lp-bar-line short"></span>
+                  <span class="lp-bar-line"></span>
+                </span>
+                <span class="lp-head-card">
+                  <span class="lp-head-top"><span class="lp-head-icon">S</span><span class="lp-head-name"><b>Skybound</b><i>Fabric 1.21.4</i></span></span>
+                  <span class="lp-tag">FABRIC</span>
+                  <span class="lp-play wide"><svg><use href="#i-play"/></svg>Play</span>
+                  <span class="lp-menu-row"></span>
+                  <span class="lp-menu-row"></span>
+                </span>
+              </span>
+            </span>
+              <span class="layout-text">
+                <span class="layout-name">Right card</span>
+                <span class="layout-hint">Compact card beside the tabs</span>
+              </span>
+            </button>
           </div>
         </div>
       </section>
@@ -3919,7 +4354,7 @@
         </button>
         <button class="btn ghost sm mod-page-close-icon"
                 id="btn-mod-page-close-x" type="button" aria-label="Close"
-                title="Close">
+                data-tip="Close">
           <svg class="icon"><use href="#i-x"/></svg>
         </button>
       </div>

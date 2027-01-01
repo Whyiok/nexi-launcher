@@ -102,6 +102,7 @@ let editSlug = "";
 let createIconPath = "";
 let createBannerPath = "";
 const builds = { list: [], selected: -1, loading: false, request: 0 };
+const templates = { list: [], loaded: false, loading: false, selected: "", pendingBuild: "" };
 /* Version & loader editor in the profile settings pane. */
 const vedit = { key: "", mc: "", loader: "any", build: "", origMc: "",
                 req: 0, busy: false, optionsFor: "" };
@@ -118,6 +119,9 @@ const mods = { hits: [], selected: -1, loader: "any", game: "", kind: "mod",
                fullOpen: false, fullClosing: false, pageSeq: 0,
                searchActive: false, pendingSearch: null,
                loadingMore: false, searchSeq: 0 };
+/* When the Mods page is opened from a build template editor it targets the
+   template folder instead of the selected profile. */
+let modsTemplate = null;
 /* Each profile keeps its own mod browser: search text, results and selection. */
 const browserStates = new Map();
 const detail = { slug: "", contents: null, loading: false, pane: "mods",
@@ -899,6 +903,9 @@ function instanceKey() {
 
 /* Mods only work in profiles that have a mod loader installed. */
 function modsAllowed() {
+  if (typeof modsTemplate !== "undefined" && modsTemplate && modsTemplate.id) {
+    return String(modsTemplate.loader || "any").toLowerCase() !== "vanilla";
+  }
   return !S.instance
     || ["fabric", "forge", "neoforge", "quilt"].includes(S.instance.loader);
 }
@@ -913,16 +920,16 @@ function gateControl(node, reason) {
     node.removeAttribute("disabled");
     node.setAttribute("aria-disabled", "true");
     node.classList.add("is-gated");
-    if (node._gatedTitle == null) node._gatedTitle = node.title || "";
-    node.title = reason;
+    if (node._gatedTip == null) node._gatedTip = node.dataset.tip || "";
+    node.dataset.tip = reason;
   } else {
     delete node.dataset.gate;
     node.removeAttribute("aria-disabled");
     node.classList.remove("is-gated");
-    if (node._gatedTitle != null) {
-      if (node.title) node.title = node._gatedTitle;
-      else node.removeAttribute("title");
-      node._gatedTitle = null;
+    if (node._gatedTip != null) {
+      if (node._gatedTip) node.dataset.tip = node._gatedTip;
+      else delete node.dataset.tip;
+      node._gatedTip = null;
     }
   }
 }
@@ -937,7 +944,9 @@ document.addEventListener("click", (event) => {
 }, true);
 
 function browserKey() {
-  return `${mods.kind}|${mods.source}|${instanceKey()}`;
+  const target = typeof modsTargetSlug === "function"
+    ? modsTargetSlug() : instanceKey();
+  return `${mods.kind}|${mods.source}|${target}`;
 }
 
 function stateInstanceKey(state) {
@@ -1042,7 +1051,7 @@ const FILL_CONTAINERS = [
   "#skin-library-seg",
   "#kind-seg", "#source-seg", "#loader-seg", "#loaders-seg",
   "#mode-seg", "#lang-seg", "#winter-seg", "#brand-seg",
-  "#nav-seg", "#builds-seg",
+  "#nav-seg", "#builds-seg", "#header-seg",
   "#pet-switch",
   "#settings-tabs", "#logs-tabs",
   "#welcome-mode", "#welcome-design",
@@ -1069,6 +1078,7 @@ function updateSegFill(container, instant = false) {
   const active = segActiveButton(container);
   if (!active || !active.offsetWidth) {
     fill.classList.add("off");
+    fill._segPos = null;
     return;
   }
   const snap = instant || !fill.classList.contains("animate")
@@ -1081,6 +1091,7 @@ function updateSegFill(container, instant = false) {
   fill.style.height = `${active.offsetHeight}px`;
   fill.style.transform =
     `translate(${active.offsetLeft}px, ${active.offsetTop}px)`;
+  fill._segPos = { x: active.offsetLeft, y: active.offsetTop };
   if (!fill.classList.contains("animate")) {
     requestAnimationFrame(() => {
       fill.classList.add("animate");
@@ -1199,9 +1210,27 @@ function renderVselMenu(select) {
 
 function closeVsel(wrap) {
   if (!wrap || !wrap.classList.contains("open")) return;
-  wrap.classList.remove("open");
+  wrap.classList.remove("open", "up");
   const btn = wrap.querySelector(".vsel-btn");
   if (btn) btn.setAttribute("aria-expanded", "false");
+}
+
+/* Open the list upward when there is not enough room below inside the
+   surrounding scroll area (the welcome wizard body), so the menu never
+   stretches the scroll height or gets clipped. */
+function positionVsel(wrap) {
+  const btn = wrap.querySelector(".vsel-btn");
+  const menu = wrap.querySelector(".vsel-menu");
+  if (!btn || !menu) return;
+  wrap.classList.remove("up");
+  const host = wrap.closest(".welcome-body");
+  const rect = btn.getBoundingClientRect();
+  const top = host ? host.getBoundingClientRect().top : 0;
+  const bottom = host ? host.getBoundingClientRect().bottom : window.innerHeight;
+  const below = bottom - rect.bottom - 8;
+  const above = rect.top - top - 8;
+  const menuHeight = menu.offsetHeight || 0;
+  if (below < menuHeight && above > below) wrap.classList.add("up");
 }
 
 function upgradeSelect(select) {
@@ -1261,7 +1290,11 @@ function upgradeSelect(select) {
     if (select.disabled) return;
     const open = wrap.classList.toggle("open");
     btn.setAttribute("aria-expanded", String(open));
-    if (!open) return;
+    if (!open) {
+      wrap.classList.remove("up");
+      return;
+    }
+    positionVsel(wrap);
     const selected = menu.querySelector(".vsel-option.selected");
     if (selected) {
       menu.scrollTop = Math.max(0,
@@ -1270,14 +1303,15 @@ function upgradeSelect(select) {
     // Move focus into the list so arrows work right away, unless the menu
     // owns a search field that must keep the caret.
     if (!menu.querySelector("input")) {
-      (selected || menu.querySelector(".vsel-option"))?.focus();
+      (selected || menu.querySelector(".vsel-option"))
+        ?.focus({ preventScroll: true });
     }
   });
   menu.addEventListener("click", (event) => {
     const item = event.target.closest(".vsel-option");
     closeVsel(wrap);
     if (!item || select.disabled) return;
-    btn.focus();
+    btn.focus({ preventScroll: true });
     if (item.dataset.value !== select.value) {
       select.value = item.dataset.value;
       select.dispatchEvent(new Event("change", { bubbles: true }));
@@ -1288,7 +1322,7 @@ function upgradeSelect(select) {
       if (wrap.classList.contains("open")) {
         event.preventDefault();
         closeVsel(wrap);
-        btn.focus();
+        btn.focus({ preventScroll: true });
       }
       return;
     }
@@ -1306,10 +1340,11 @@ function upgradeSelect(select) {
       const next = index < 0
         ? items[0]
         : items[(index + step + items.length) % items.length];
-      next.focus();
+      next.focus({ preventScroll: true });
     } else if (event.key === "Home" || event.key === "End") {
       event.preventDefault();
-      (event.key === "Home" ? items[0] : items[items.length - 1]).focus();
+      (event.key === "Home" ? items[0] : items[items.length - 1])
+        .focus({ preventScroll: true });
     }
   });
 
@@ -1347,7 +1382,7 @@ function truncatedLabelFor(node) {
     if (card && card.closest(".side")
         && !document.body.classList.contains("side-expanded")
         && !card.closest(".rail-wide")) return null;
-    if (el.closest("[title]")) return null;
+    if (el.closest("[data-tip]")) return null;
     if (!(el instanceof HTMLElement)) {
       el = el.parentElement;
       continue;
@@ -1418,6 +1453,140 @@ if (ellipsisTip) {
   window.addEventListener("blur", hideEllipsisTip);
 }
 
+/* --------------------------------------------------------- shared hover tip */
+
+/* Native browser tooltips (the title attribute) pop up late and look
+   different on every system. Every title is moved to data-tip on startup and
+   whenever code sets one later, and one fixed tooltip draws all hints with the
+   launcher's own styling. The bare aria-label stays as semantics only. */
+const hoverTipEl = $("#hover-tip");
+let hoverTipTarget = null;
+let hoverTipTimer = 0;
+
+function adoptTitleAttr(el) {
+  if (!(el instanceof Element)) return;
+  if (el.tagName === "IFRAME" || el.tagName === "TITLE") return;
+  const value = el.getAttribute("title");
+  if (value == null) return;
+  el.removeAttribute("title");
+  const text = value.trim();
+  if (text) el.dataset.tip = text;
+  else delete el.dataset.tip;
+}
+
+if (typeof MutationObserver === "function") {
+  document.querySelectorAll("[title]").forEach(adoptTitleAttr);
+  const titleObserver = new MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+      if (mutation.type === "attributes" && mutation.attributeName === "title"
+          && mutation.target.hasAttribute("title")) {
+        adoptTitleAttr(mutation.target);
+      }
+    }
+  });
+  titleObserver.observe(document.documentElement, {
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["title"],
+  });
+}
+
+function hideHoverTip() {
+  clearTimeout(hoverTipTimer);
+  hoverTipTimer = 0;
+  hoverTipTarget = null;
+  if (hoverTipEl) hoverTipEl.classList.remove("show");
+}
+
+function hoverTipAllowed(el) {
+  if (!hoverTipEl || !el || !el.isConnected) return false;
+  if (el.closest("#profile-tip, #ellipsis-tip, #hover-tip")) return false;
+  // Collapsed rail items already have their own floating profile/rail tip.
+  if (typeof railTipHidden === "function" && railTipHidden(el)) return false;
+  return !!(el.dataset.tip || "").trim();
+}
+
+function placeHoverTip(el) {
+  const rect = el.getBoundingClientRect();
+  const tipRect = hoverTipEl.getBoundingClientRect();
+  const viewW = window.innerWidth;
+  const viewH = window.innerHeight;
+  const left = Math.max(8, Math.min(
+    rect.left + rect.width / 2 - tipRect.width / 2,
+    viewW - tipRect.width - 8));
+  let top = rect.bottom + 8;
+  let place = "below";
+  if (top + tipRect.height > viewH - 8) {
+    top = Math.max(8, rect.top - tipRect.height - 8);
+    place = "above";
+  }
+  const arrowX = Math.max(10, Math.min(
+    rect.left + rect.width / 2 - left,
+    tipRect.width - 10));
+  hoverTipEl.style.left = `${left}px`;
+  hoverTipEl.style.top = `${top}px`;
+  hoverTipEl.style.setProperty("--tip-arrow-x", `${arrowX}px`);
+  hoverTipEl.dataset.place = place;
+}
+
+function showHoverTip(el) {
+  if (!hoverTipAllowed(el)) return;
+  hoverTipTarget = el;
+  hoverTipEl.textContent = el.dataset.tip.trim();
+  hoverTipEl.classList.add("show");
+  placeHoverTip(el);
+}
+
+function scheduleHoverTip(el) {
+  clearTimeout(hoverTipTimer);
+  hoverTipTarget = el;
+  hoverTipTimer = setTimeout(() => {
+    hoverTipTimer = 0;
+    if (hoverTipTarget === el) showHoverTip(el);
+  }, 180);
+}
+
+if (hoverTipEl) {
+  document.addEventListener("pointerover", (event) => {
+    const raw = event.target;
+    const el = raw instanceof Element ? raw.closest("[data-tip]") : null;
+    if (!el || !hoverTipAllowed(el)) {
+      if (hoverTipTarget && !hoverTipTarget.contains(raw)) hideHoverTip();
+      return;
+    }
+    if (hoverTipTarget === el) {
+      if (!hoverTipTimer && !hoverTipEl.classList.contains("show")) {
+        scheduleHoverTip(el);
+      }
+      return;
+    }
+    scheduleHoverTip(el);
+  });
+  document.addEventListener("pointerout", (event) => {
+    if (!hoverTipTarget) return;
+    if (event.relatedTarget && hoverTipTarget.contains(event.relatedTarget)) {
+      return;
+    }
+    hideHoverTip();
+  });
+  document.addEventListener("focusin", (event) => {
+    const raw = event.target;
+    const el = raw instanceof Element ? raw.closest("[data-tip]") : null;
+    if (el && hoverTipAllowed(el)) {
+      clearTimeout(hoverTipTimer);
+      hoverTipTimer = 0;
+      showHoverTip(el);
+    } else {
+      hideHoverTip();
+    }
+  });
+  document.addEventListener("focusout", hideHoverTip);
+  document.addEventListener("pointerdown", hideHoverTip, true);
+  document.addEventListener("scroll", hideHoverTip, true);
+  window.addEventListener("resize", hideHoverTip);
+  window.addEventListener("blur", hideHoverTip);
+}
+
 /* ------------------------------------------------------------- modal blur */
 
 /* While a modal dialog is on screen the page behind it is blurred directly
@@ -1462,3 +1631,106 @@ new MutationObserver(queueDialogSync).observe(document.documentElement, {
 });
 window.addEventListener("resize", queueDialogSync);
 syncDialogOpen();
+
+/* Drag-to-toggle for .mod-switch: pressing a switch and pulling the knob left
+   or right moves it under the pointer and settles the new state on release.
+   A plain press without movement still goes through the normal click path. */
+(function () {
+  const KNOB = 13;
+  const PAD = 3;
+  let drag = null;
+
+  function travelOf(button) {
+    /* clientWidth already excludes the border; the knob sits PAD inside. */
+    return Math.max(0, button.clientWidth - PAD * 2 - KNOB);
+  }
+
+  /* The native click that follows a drag must not toggle the switch a second
+     time; the synthetic click we fire ourselves is untrusted and passes. */
+  function blockTrustedClick() {
+    const blocker = (event) => {
+      if (!event.isTrusted) return;
+      event.stopPropagation();
+      event.preventDefault();
+      document.removeEventListener("click", blocker, true);
+    };
+    document.addEventListener("click", blocker, true);
+    setTimeout(() => document.removeEventListener("click", blocker, true),
+      400);
+  }
+
+  function endDrag(cancelled) {
+    if (!drag) return;
+    const current = drag;
+    drag = null;
+    const button = current.button;
+    const releasedAt = current.pos;
+    button.classList.remove("dragging");
+    button.style.removeProperty("--switch-x");
+    document.body.classList.remove("switch-dragging");
+    if (!current.moved) return;
+    const wantOn = cancelled ? current.startOn
+      : current.pos > current.travel / 2;
+    button.classList.toggle("on", wantOn);
+    button.setAttribute("aria-checked", wantOn ? "true" : "false");
+    if (wantOn === current.startOn) return;
+    button._switchingByDrag = true;
+    blockTrustedClick();
+    try {
+      button.click();
+    } finally {
+      button._switchingByDrag = false;
+    }
+    /* The knob already sits under the pointer: settle it into the slot with
+       the same jelly motion the flip uses instead of a second full flip. */
+    const finalOn = button.classList.contains("on");
+    if (typeof window.playSwitchFlip === "function") {
+      window.playSwitchFlip(button, finalOn, releasedAt);
+    }
+  }
+
+  document.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    const button = event.target.closest
+      && event.target.closest(".mod-switch");
+    if (!button || button.disabled) return;
+    const travel = travelOf(button);
+    const startOn = button.classList.contains("on");
+    drag = {
+      button,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      travel,
+      startOn,
+      pos: startOn ? travel : 0,
+      moved: false,
+    };
+  });
+
+  document.addEventListener("pointermove", (event) => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const dx = event.clientX - drag.startX;
+    if (!drag.moved && Math.abs(dx) < 4) return;
+    if (!drag.moved) {
+      drag.moved = true;
+      drag.button.classList.add("dragging");
+      document.body.classList.add("switch-dragging");
+      try {
+        drag.button.setPointerCapture(event.pointerId);
+      } catch (err) { /* capture is optional */ }
+    }
+    const base = drag.startOn ? drag.travel : 0;
+    drag.pos = Math.min(Math.max(base + dx, 0), drag.travel);
+    drag.button.style.setProperty("--switch-x", `${drag.pos}px`);
+    const wantOn = drag.pos > drag.travel / 2;
+    drag.button.classList.toggle("on", wantOn);
+    drag.button.setAttribute("aria-checked", wantOn ? "true" : "false");
+  });
+
+  const finish = (event) => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    endDrag(event.type === "pointercancel");
+  };
+  document.addEventListener("pointerup", finish, true);
+  document.addEventListener("pointercancel", finish, true);
+})();

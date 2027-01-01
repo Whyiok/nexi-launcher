@@ -1254,6 +1254,353 @@ pub fn loader_install(state: &Arc<AppState>, args: &[Value]) -> Result<Value, St
     }
 }
 
+// -- custom Java runtimes (Eclipse Temurin) ---------------------------------
+
+const JAVA_CUSTOM_VERSIONS: [(&str, &str, &str); 5] = [
+    ("8", "Java 8", "Legacy modpacks and old Minecraft versions"),
+    ("11", "Java 11", "Some 1.16 – 1.17 setups"),
+    ("17", "Java 17", "Minecraft 1.18 – 1.20.4"),
+    ("21", "Java 21", "Minecraft 1.20.5 and newer"),
+    ("25", "Java 25", "Latest LTS runtime"),
+];
+
+fn custom_java_runtime_dir() -> PathBuf {
+    mc_root().join("runtime")
+}
+
+fn custom_java_folder(feature: &str) -> PathBuf {
+    custom_java_runtime_dir().join(format!("temurin-{feature}"))
+}
+
+fn java_adoptium_arch() -> &'static str {
+    match config::ARCH.to_lowercase().as_str() {
+        "arm64" | "aarch64" => "aarch64",
+        "x86" | "i686" => "x86",
+        _ => "x64",
+    }
+}
+
+fn java_adoptium_os() -> &'static str {
+    match config::OS_NAME.to_lowercase().as_str() {
+        "macos" | "darwin" => "mac",
+        "linux" => "linux",
+        _ => "windows",
+    }
+}
+
+fn custom_java_meta(feature: &str) -> Option<Value> {
+    let root = custom_java_folder(feature);
+    let text = fs::read_to_string(root.join("nexi-java.json")).ok()?;
+    let meta: Value = serde_json::from_str(&text).ok()?;
+    let exe = find_java_in(&root)?;
+    Some(json!({
+        "id": feature,
+        "feature": feature,
+        "name": util::str_of(meta.get("name")),
+        "label": util::str_of(meta.get("label")),
+        "version": util::str_of(meta.get("version")),
+        "path": exe,
+        "installed_at": util::str_of(meta.get("installed_at")),
+    }))
+}
+
+fn path_in_folder(path: &str, root: &Path) -> bool {
+    if path.is_empty() {
+        return false;
+    }
+    if config::OS_NAME == "windows" {
+        let norm = |value: &str| value.replace('/', "\\").to_lowercase();
+        norm(path).starts_with(&norm(&root.to_string_lossy()))
+    } else {
+        Path::new(path).starts_with(root)
+    }
+}
+
+fn file_sha256(path: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let mut file = fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|error| error.to_string())?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+fn extract_zip_to(archive_path: &Path, dest: &Path) -> Result<(), String> {
+    let file = fs::File::open(archive_path).map_err(|error| error.to_string())?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|error| error.to_string())?;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(|error| error.to_string())?;
+        let Some(name) = entry.enclosed_name().map(|path| path.to_path_buf()) else {
+            continue;
+        };
+        let target = dest.join(&name);
+        if entry.is_dir() {
+            fs::create_dir_all(&target).map_err(|error| error.to_string())?;
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        let mut out = fs::File::create(&target).map_err(|error| error.to_string())?;
+        std::io::copy(&mut entry, &mut out).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+fn install_custom_java(state: &Arc<AppState>, feature: &str) -> Result<String, String> {
+    let Some((_, label, _)) = JAVA_CUSTOM_VERSIONS
+        .iter()
+        .find(|(value, _, _)| *value == feature)
+    else {
+        return Err("Unknown Java version.".to_string());
+    };
+    if let Some(info) = custom_java_meta(feature) {
+        let exe = util::str_of(info.get("path"));
+        if !exe.is_empty() {
+            return Ok(exe);
+        }
+    }
+    let os = java_adoptium_os();
+    let arch = java_adoptium_arch();
+    let api = format!(
+        "https://api.adoptium.net/v3/assets/latest/{feature}/hotspot?architecture={arch}&image_type=jre&os={os}&vendor=eclipse"
+    );
+    log(
+        state,
+        &format!("Looking up Eclipse Temurin {label} ({arch}, {os})…"),
+    );
+    let assets: Value = fetch_json(&api, 45)
+        .map_err(|failure| format!("Could not reach Adoptium: {}", failure.message()))?;
+    let asset = assets
+        .as_array()
+        .and_then(|list| list.first())
+        .cloned()
+        .ok_or_else(|| format!("Adoptium has no {label} build for {os}/{arch}."))?;
+    let package = asset
+        .get("binary")
+        .and_then(|binary| binary.get("package"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let url = util::str_of(package.get("link"));
+    if url.is_empty() {
+        return Err("Adoptium did not return a download link.".to_string());
+    }
+    let file_name = {
+        let name = util::str_of(package.get("name"));
+        if name.is_empty() {
+            format!("temurin-{feature}.zip")
+        } else {
+            name
+        }
+    };
+    let size = package.get("size").and_then(Value::as_u64);
+    let checksum = util::str_of(package.get("checksum")).to_lowercase();
+    let release = {
+        let name = util::str_of(asset.get("release_name"));
+        if name.is_empty() {
+            format!("Temurin {feature}")
+        } else {
+            name
+        }
+    };
+    let downloads = custom_java_runtime_dir().join(".downloads");
+    fs::create_dir_all(&downloads).map_err(|error| error.to_string())?;
+    let archive_path = downloads.join(&file_name);
+    log(
+        state,
+        &format!(
+            "Downloading {release} ({:.1} MB)…",
+            size.unwrap_or(0) as f64 / (1024.0 * 1024.0)
+        ),
+    );
+    let mut last_error = String::new();
+    let mut downloaded = false;
+    for attempt in 0..3 {
+        match download_once(&url, &archive_path, size, None, 900, Some(state)) {
+            Ok(()) => {
+                downloaded = true;
+                break;
+            }
+            Err(error) => {
+                last_error = error;
+                if attempt < 2 {
+                    std::thread::sleep(Duration::from_millis(500 * (attempt as u64 + 1)));
+                }
+            }
+        }
+    }
+    if !downloaded {
+        return Err(format!("Download failed: {last_error}"));
+    }
+    if !checksum.is_empty() {
+        let actual = file_sha256(&archive_path)?;
+        if !actual.eq_ignore_ascii_case(&checksum) {
+            let _ = fs::remove_file(&archive_path);
+            return Err("Downloaded Java archive failed its checksum check.".to_string());
+        }
+    }
+    let tmp = custom_java_runtime_dir().join(format!(".temurin-{feature}-tmp"));
+    if tmp.exists() {
+        let _ = fs::remove_dir_all(&tmp);
+    }
+    fs::create_dir_all(&tmp).map_err(|error| error.to_string())?;
+    log(state, &format!("Extracting {release}…"));
+    let extract_result = if file_name.to_lowercase().ends_with(".zip") {
+        extract_zip_to(&archive_path, &tmp)
+    } else {
+        Err("Automatic extraction is only supported for .zip Java archives.".to_string())
+    };
+    let _ = fs::remove_file(&archive_path);
+    if let Err(error) = extract_result {
+        let _ = fs::remove_dir_all(&tmp);
+        return Err(format!("Could not extract Java: {error}"));
+    }
+    if find_java_in(&tmp).is_none() {
+        let _ = fs::remove_dir_all(&tmp);
+        return Err("Java files were downloaded, but the runtime is incomplete (lib/jvm.cfg is missing).".to_string());
+    }
+    let root = custom_java_folder(feature);
+    if root.exists() {
+        let _ = fs::remove_dir_all(&root);
+    }
+    if let Some(parent) = root.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    fs::rename(&tmp, &root).map_err(|error| {
+        let _ = fs::remove_dir_all(&tmp);
+        format!("Could not move Java into place: {error}")
+    })?;
+    let Some(exe) = find_java_in(&root) else {
+        return Err("Java runtime is incomplete after extraction.".to_string());
+    };
+    let meta = json!({
+        "name": format!("Temurin {label}"),
+        "label": label,
+        "version": release,
+        "feature": feature,
+        "path": exe,
+        "installed_at": chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+    });
+    let _ = fs::write(
+        root.join("nexi-java.json"),
+        serde_json::to_string_pretty(&meta).unwrap_or_default(),
+    );
+    Ok(exe)
+}
+
+fn java_custom_list(state: &Arc<AppState>) -> Result<Value, String> {
+    let active = state.core.lock().unwrap().java_path.clone();
+    let mut installed = Vec::new();
+    let mut available = Vec::new();
+    for (feature, label, note) in JAVA_CUSTOM_VERSIONS {
+        let root = custom_java_folder(feature);
+        let info = custom_java_meta(feature);
+        let is_installed = info.is_some();
+        let is_active = path_in_folder(&active, &root);
+        if let Some(mut item) = info {
+            item["active"] = json!(is_active);
+            installed.push(item);
+        }
+        available.push(json!({
+            "feature": feature,
+            "label": label,
+            "note": note,
+            "installed": is_installed,
+            "active": is_active,
+        }));
+    }
+    Ok(json!({
+        "ok": true,
+        "available": available,
+        "installed": installed,
+        "active_java": active,
+        "runtime_dir": custom_java_runtime_dir().to_string_lossy(),
+    }))
+}
+
+fn java_custom_install(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let feature = arg_str(args, 0).trim().to_string();
+    if !JAVA_CUSTOM_VERSIONS
+        .iter()
+        .any(|(value, _, _)| *value == feature)
+    {
+        return Ok(json!({"ok": false, "error": "Unknown Java version."}));
+    }
+    let _cancel = cancel_begin(state, "java");
+    busy_event(state, "java", true);
+    status(state, "java", &format!("Downloading Java {feature}…"), false);
+    let result = install_custom_java(state, &feature);
+    cancel_finish(state);
+    busy_event(state, "java", false);
+    match result {
+        Ok(exe) => {
+            {
+                let mut core = state.core.lock().unwrap();
+                core.java_path = exe.clone();
+                core.save();
+            }
+            let message = format!("Java {feature} downloaded and selected.");
+            log(state, &format!("Java {feature} is ready: {exe}"));
+            status(state, "java", &message, false);
+            Ok(json!({
+                "ok": true,
+                "path": exe,
+                "message": message,
+                "state": super::profiles::state(state),
+            }))
+        }
+        Err(error) => {
+            status(state, "java", &format!("Java download failed: {error}"), true);
+            Ok(json!({
+                "ok": false,
+                "error": error,
+                "state": super::profiles::state(state),
+            }))
+        }
+    }
+}
+
+fn java_custom_remove(state: &Arc<AppState>, args: &[Value]) -> Result<Value, String> {
+    let feature = arg_str(args, 0).trim().to_string();
+    if !JAVA_CUSTOM_VERSIONS
+        .iter()
+        .any(|(value, _, _)| *value == feature)
+    {
+        return Ok(json!({"ok": false, "error": "Unknown Java version."}));
+    }
+    let root = custom_java_folder(&feature);
+    if root.exists() {
+        if let Err(error) = fs::remove_dir_all(&root) {
+            return Ok(json!({
+                "ok": false,
+                "error": format!("Could not remove Java {feature}: {error}"),
+            }));
+        }
+    }
+    {
+        let mut core = state.core.lock().unwrap();
+        if path_in_folder(&core.java_path, &root) {
+            core.java_path.clear();
+            core.save();
+        }
+    }
+    Ok(json!({
+        "ok": true,
+        "message": format!("Java {feature} removed."),
+        "state": super::profiles::state(state),
+    }))
+}
+
 pub fn dispatch(
     state: &Arc<AppState>,
     method: &str,
@@ -1261,6 +1608,9 @@ pub fn dispatch(
 ) -> Option<Result<Value, String>> {
     match method {
         "loader_install" => Some(loader_install(state, args)),
+        "java_custom_list" => Some(java_custom_list(state)),
+        "java_custom_install" => Some(java_custom_install(state, args)),
+        "java_custom_remove" => Some(java_custom_remove(state, args)),
         _ => None,
     }
 }

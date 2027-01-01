@@ -306,6 +306,31 @@ class PluginManagerTests(unittest.TestCase):
         self.assertEqual(data["count"], 0)
         self.assertFalse((self.root / "extra").exists())
 
+    def test_default_enabled_optional_plugin_starts_on(self):
+        write_plugin(
+            self.optional / "extra-on",
+            {"id": "extra.on", "name": "Extra On", "version": "1.0",
+             "permissions": ["state", "ui.style"], "default_enabled": True,
+             "ui": "ui.js"},
+            ui="NexiPlugins.register({});")
+        data = self.manager.refresh()
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["enabled"], 1)
+        item = data["plugins"][0]
+        self.assertTrue(item["enabled"])
+        self.assertEqual(item["missing_permissions"], [])
+        self.assertEqual(item["granted_permissions"], ["state", "ui.style"])
+        saved = json.loads(self.state.read_text(encoding="utf-8"))
+        self.assertEqual(saved["disabled"], [])
+        self.assertEqual(saved["optional_installed"], ["extra.on"])
+        self.assertTrue(saved.get("permissions_sealed"))
+
+        # The user can still switch it off, and it stays off after a refresh.
+        self.manager.set_enabled("extra.on", False)
+        data = self.manager.refresh()
+        self.assertEqual(data["enabled"], 0)
+        self.assertFalse(data["plugins"][0]["enabled"])
+
     def test_renamed_optional_skips_an_already_installed_plugin(self):
         write_plugin(self.root / "old-folder",
                      {"id": "extra.one", "ui": "ui.js"},

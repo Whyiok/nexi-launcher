@@ -1,11 +1,13 @@
 {
   "id": "nexi.offline-ely",
   "name": "Offline & Ely.by accounts",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Offline accounts and Ely.by sign-in, launch and skins.",
   "author": "Nexi",
+  "avatar": "avatar.png",
   "api": 1,
-  "permissions": ["state", "accounts", "ui.mount", "ui.style"],
+  "permissions": ["state", "accounts.read", "accounts.manage", "ui.mount", "ui.style"],
+  "default_enabled": true,
   "python": "plugin.py",
   "ui": "ui.js",
   "panel": {

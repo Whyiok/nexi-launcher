@@ -306,6 +306,12 @@ pub(crate) fn mod_state_entry(
 }
 
 fn instance_game(state: &Arc<AppState>, instance_slug: &str) -> (Option<Value>, String, String) {
+    if let Some(id) = instance_slug.trim().strip_prefix("tpl:") {
+        return match super::create::template_instance_info(id) {
+            Some((instance, game, detected)) => (Some(instance), game, detected),
+            None => (None, String::new(), "any".to_string()),
+        };
+    }
     let instance = {
         let core = state.core.lock().unwrap();
         if !instance_slug.is_empty() {
@@ -392,7 +398,7 @@ where
     Ok(outcome)
 }
 
-fn search_modrinth(
+pub(crate) fn search_modrinth(
     query: &str,
     game_version: &str,
     loader: &str,
@@ -461,12 +467,12 @@ pub(crate) fn primary_file(version: &Value) -> Option<Value> {
     }
 }
 
-fn required_dependencies(version: &Value) -> Vec<Value> {
+pub(crate) fn required_dependencies(version: &Value) -> Vec<Value> {
     let text = crate::misc::modrinth_required_dependencies(&version.to_string());
     serde_json::from_str::<Vec<Value>>(&text).unwrap_or_default()
 }
 
-fn resolve_dependency(dep: &Value, game: &str, loader: &str) -> Option<Value> {
+pub(crate) fn resolve_dependency(dep: &Value, game: &str, loader: &str) -> Option<Value> {
     if let Some(version_id) = dep.get("version_id").and_then(Value::as_str) {
         if !version_id.is_empty() {
             return modrinth_get(&format!("/version/{version_id}"), &[], 45).ok();
@@ -1197,7 +1203,7 @@ pub(crate) fn content_versions(
     }
 }
 
-fn search_hit(hit: &Value, kind: &str, source: &str) -> Value {
+pub(crate) fn search_hit(hit: &Value, kind: &str, source: &str) -> Value {
     let categories = string_list(hit.get("categories"));
     let versions = string_list(hit.get("versions"));
     let license_value = match hit.get("license") {
@@ -1268,6 +1274,8 @@ pub fn content_search(state: &Arc<AppState>, args: &[Value]) -> Result<Value, St
         Some(value) => Some(util::str_of(Some(value))),
     };
     let source = content_source(&arg_str(args, 5));
+    let target_slug = arg_str(args, 6);
+    let template_target = target_slug.trim().starts_with("tpl:");
 
     let loader_display = if loader_arg.is_empty() {
         "any".to_string()
@@ -1277,7 +1285,8 @@ pub fn content_search(state: &Arc<AppState>, args: &[Value]) -> Result<Value, St
     let mut game = String::new();
     if game_version.is_none() {
         if kind != "modpack" {
-            let (instance, detected_game, detected) = instance_game(state, "");
+            let (instance, detected_game, detected) =
+                instance_game(state, if template_target { &target_slug } else { "" });
             if instance.is_none() {
                 return Ok(json!({
                     "hits": [],
@@ -1289,7 +1298,7 @@ pub fn content_search(state: &Arc<AppState>, args: &[Value]) -> Result<Value, St
                 }));
             }
             game = detected_game;
-            if kind == "mod" && detected == "any" {
+            if kind == "mod" && detected == "any" && !template_target {
                 return Ok(json!({
                     "hits": [],
                     "game": game,
@@ -1303,7 +1312,7 @@ pub fn content_search(state: &Arc<AppState>, args: &[Value]) -> Result<Value, St
         }
     } else {
         game = game_version.unwrap_or_default();
-        if kind != "modpack" {
+        if kind != "modpack" && !template_target {
             let has_active = {
                 let core = state.core.lock().unwrap();
                 core.active_instance_index().is_some()
@@ -1318,6 +1327,22 @@ pub fn content_search(state: &Arc<AppState>, args: &[Value]) -> Result<Value, St
                     "error": "No profile selected.",
                 }));
             }
+        }
+    }
+    if template_target {
+        let (instance, detected_game, _detected) = instance_game(state, &target_slug);
+        if instance.is_none() {
+            return Ok(json!({
+                "hits": [],
+                "game": "",
+                "loader": loader_display,
+                "total": 0,
+                "offset": offset,
+                "error": "Template not found.",
+            }));
+        }
+        if game.is_empty() {
+            game = detected_game;
         }
     }
     let loader = loader_display;
@@ -1752,7 +1777,8 @@ fn mods_install(
     let Some(instance) = instance else {
         return json!({"ok": false, "error": "No profile selected."});
     };
-    if detected == "any" {
+    let is_template = instance_slug.trim().starts_with("tpl:");
+    if detected == "any" && !is_template {
         return json!({
             "ok": false,
             "error": "This profile has no mod loader — install Fabric, Forge or NeoForge first.",
@@ -1971,7 +1997,8 @@ fn mods_update(
     let Some(instance) = instance else {
         return json!({"ok": false, "error": "No profile selected."});
     };
-    if detected == "any" {
+    let is_template = instance_slug.trim().starts_with("tpl:");
+    if detected == "any" && !is_template {
         return json!({
             "ok": false,
             "error": "This profile has no mod loader — install Fabric, Forge or NeoForge first.",
@@ -2473,6 +2500,10 @@ pub(crate) fn create_instance(name: &str, version_id: &str, ram: i64) -> Value {
     }
     let value = Value::Object(data);
     crate::state::write_instance(&root, &value);
+    let _ = super::create::apply_instance_template_folder(
+        &crate::config::instance_template_dir(),
+        &root.join("minecraft"),
+    );
     let mut created = json_object(&value);
     created.insert("_root".into(), json!(root.to_string_lossy()));
     created.insert("_slug".into(), json!(slug));

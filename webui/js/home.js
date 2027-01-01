@@ -370,15 +370,16 @@ function renderHomePlay() {
   // into Cancel so the launch can be aborted.
   button.disabled = false;
   button.classList.toggle("running", running);
+  button.classList.toggle("stopping", stopping);
   button.classList.toggle("starting", starting);
   button.classList.toggle("armed", armed);
   $("#home-play-label").textContent = running
-    ? (stopping ? "Stopping…" : "Stop") : (starting ? "Cancel launch" : "Play");
+    ? (stopping ? "Kill" : "Stop") : (starting ? "Cancel launch" : "Play");
   const sub = $("#home-play-sub");
   if (sub) {
     sub.textContent = !last
       ? ""
-      : (running ? (stopping ? "Closing the game and saving the world…" : "Game is running")
+      : (running ? (stopping ? "Stopping…" : "Game is running")
         : (starting ? "Preparing the game… Click to cancel"
           : (armed
             ? (pending.kind === "server"
@@ -421,16 +422,18 @@ function renderHomePlay() {
   }
   if (glyph) {
     glyph.style.display = chosenIcon ? "none" : "";
-    const href = running || starting
-      ? "i-stop"
-      : (pickShown
-        ? (pickKind === "world" ? "i-world" : "i-builds")
-        : "i-play");
+    const href = stopping
+      ? "i-x"
+      : (running || starting
+        ? "i-stop"
+        : (pickShown
+          ? (pickKind === "world" ? "i-world" : "i-builds")
+          : "i-play"));
     setIconHref(glyph, href);
   }
   button.title = !last
     ? "Create a profile to get started."
-    : (running ? (stopping ? "Closing the game and saving the world" : "Stop the game")
+    : (running ? (stopping ? "Force kill the game" : "Stop the game")
       : (starting ? "Cancel launch"
         : (armed
           ? (pending.kind === "server"
@@ -1124,6 +1127,13 @@ async function homeStart(slug, world = "", server = "") {
       setStatus("This profile is already running.", true);
       return;
     }
+    // Once Stop has been pressed the same control is Kill: clicking it asks
+    // for confirmation before forcing the process to close.
+    if (isInstanceStopping(slug)) {
+      renderHome();
+      openKillConfirm(slug);
+      return;
+    }
     // Stopping never clears the remembered world/server pick.
     homePersistPick();
     await selectProfileSilently(slug);
@@ -1195,10 +1205,17 @@ function homePlay() {
     setScreen("create");
     return;
   }
-  // While the game is running or being prepared the big button is Stop or
-  // Cancel. Do not pass a remembered world/server here, otherwise homeStart
-  // treats the click as a second launch instead of stopping the game.
-  if (isInstanceRunning(last.slug) || isInstanceStarting(last.slug)) {
+  // While the game is running or being prepared the big button is Stop,
+  // Kill or Cancel. Do not pass a remembered world/server here, otherwise
+  // homeStart treats the click as a second launch instead of stopping.
+  if (isInstanceRunning(last.slug)) {
+    if (isInstanceStopping(last.slug)) {
+      openKillConfirm(last.slug);
+      return;
+    }
+    return homeStart(last.slug);
+  }
+  if (isInstanceStarting(last.slug)) {
     return homeStart(last.slug);
   }
   const pending = homePendingValid();

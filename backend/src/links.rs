@@ -23,6 +23,36 @@ pub fn link_uri_from_args<S: AsRef<str>>(args: &[S]) -> String {
     )
 }
 
+/// Profile slug from a ``--launch-profile <slug>`` shortcut argument.
+pub fn launch_profile_from_args<S: AsRef<str>>(args: &[S]) -> String {
+    let items: Vec<&str> = args.iter().map(|arg| arg.as_ref()).collect();
+    for (index, item) in items.iter().enumerate() {
+        if *item == "--launch-profile" {
+            if let Some(value) = items.get(index + 1) {
+                return value.trim().to_string();
+            }
+        }
+        if let Some(value) = item.strip_prefix("--launch-profile=") {
+            return value.trim().to_string();
+        }
+    }
+    String::new()
+}
+
+/// The link a fresh launcher process should handle: a ``nexi://`` URL passed
+/// by the browser or a profile shortcut (``--launch-profile``).
+pub fn startup_link_from_args<S: AsRef<str>>(args: &[S]) -> String {
+    let direct = link_uri_from_args(args);
+    if !direct.is_empty() {
+        return direct;
+    }
+    let profile = launch_profile_from_args(args);
+    if profile.is_empty() {
+        return String::new();
+    }
+    format!("nexi://launch/{}", profile)
+}
+
 /// Hold a named mutex so only one launcher runs per Windows session.
 ///
 /// Returns ``Some(true)`` when this process owns the launcher, ``Some(false)``
@@ -209,6 +239,17 @@ where
 pub fn open_link(state: &Arc<AppState>, uri: &str, activate: bool) {
     if activate {
         let _ = crate::api::window::window_activate(state);
+    }
+    if let Some(slug) = uri.strip_prefix("nexi://launch/") {
+        let slug = slug.trim_matches('/').trim().to_string();
+        let state = state.clone();
+        thread::Builder::new()
+            .name("nexi-launch-profile".into())
+            .spawn(move || {
+                crate::api::launch::launch_profile_by_slug(&state, &slug);
+            })
+            .ok();
+        return;
     }
     if !uri.is_empty() {
         let state = state.clone();

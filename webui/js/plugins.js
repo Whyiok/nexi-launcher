@@ -75,19 +75,19 @@ function pluginBuiltinSignature() {
   return pluginListSignature(pluginBuiltinList()) + pluginRuntime.loadError;
 }
 
-/* Everything a row draws except the on/off state: that one is painted in
-   place so the row is not rebuilt when a plugin is toggled. */
+/* Everything a row draws except the parts that change when a plugin is
+   switched on or off (the switch itself, the action count and the runtime
+   error): those are painted in place so the row is not rebuilt and the
+   switch can animate between its states. */
 function pluginRowSignature(plugin) {
   return JSON.stringify([
     plugin.id, plugin.name, plugin.version, plugin.author, plugin.folder,
-    plugin.valid, plugin.builtin, plugin.has_ui, plugin.error,
+    plugin.valid, plugin.builtin, plugin.has_ui,
     plugin.avatar,
     plugin.permissions_declared, plugin.permissions,
     plugin.needed_permissions, plugin.permissions_analyzed,
     plugin.unused_permissions, plugin.undeclared_permissions,
     plugin.granted_permissions, plugin.missing_permissions,
-    pluginRuntime.errors.get(plugin.id) || "",
-    (plugin.actions || []).map((action) => action.name),
   ]);
 }
 
@@ -324,12 +324,14 @@ const PLUGIN_METHOD_PERMISSION_GROUPS = {
     "mods_find_source", "modpack_status"],
   "mods.manage": ["mods_install", "mods_uninstall", "mods_update",
     "mods_update_all", "mods_change_version", "mods_toggle",
+    "mods_set_locked",
     "mods_ignore_conflict", "mods_fix_conflicts", "mods_fix_apply",
     "mods_install_missing", "modpack_update"],
   "instances.read": ["versions", "builds", "active_instance", "profile_contents",
     "refresh_instances", "resolve_pack_icons", "screenshot_list",
     "screenshot_copy", "resolve_mod_icons", "export_scan"],
   "instances.manage": ["create", "update_instance", "duplicate_profile",
+    "create_shortcut",
     "delete", "open", "open_instance", "reorder_instances", "select",
     "export_profile", "import_launcher_instance", "pick_modrinth_instance",
     "pick_prism_instance", "pick_modpack", "import_modpack",
@@ -337,8 +339,18 @@ const PLUGIN_METHOD_PERMISSION_GROUPS = {
     "clear_profile_icon", "set_profile_banner", "clear_profile_banner",
     "pick_image"],
   "instances.settings": ["set_player", "set_ram", "set_game_defaults",
-    "apply_game_defaults", "instance_set_java_args", "instance_apply_jvm",
-    "instance_optimize", "instance_set_auto_backup", "instance_set_account"],
+    "apply_game_defaults", "instance_set_java_args",
+    "instance_set_pre_commands", "instance_apply_jvm",
+    "instance_optimize", "instance_set_auto_backup", "instance_set_account",
+    "create_build_template", "build_template_details",
+    "template_add_mod", "template_add_pack", "template_add_pack_folder",
+    "template_add_config", "template_import_options",
+    "template_save_options", "template_save_defaults", "template_set_meta",
+    "template_search", "template_install_modrinth",
+    "template_remove_entry", "template_open_folder",
+    "set_instance_template_dir", "pick_instance_template_dir",
+    "apply_instance_template_to_build",
+    "add_instance_dir", "remove_instance_dir", "pick_instance_dir"],
   "files.read": ["profile_files", "profile_file_read", "profile_files_search",
     "profile_file_open"],
   "files.manage": ["profile_file_write", "profile_file_rename",
@@ -375,9 +387,13 @@ const PLUGIN_METHOD_PERMISSION_GROUPS = {
   "settings.manage": ["set_default_ram", "set_theme", "set_custom_color",
     "set_design", "set_color_mode", "set_snow", "set_hide_brand", "set_mojang_skins",
     "set_side_expanded",
-    "set_side_width", "set_builds_position", "set_nav_position", "set_language",
+    "set_side_width", "set_builds_position", "set_nav_position",
+    "set_header_position", "set_language", "build_templates",
+    "save_build_template", "delete_build_template", "rename_build_template",
     "set_pet", "set_pet_spot", "set_home_pick", "complete_onboarding",
-    "accept_legal", "set_java", "pick_java", "open_shared", "save_ui_cache",
+    "accept_legal", "set_java", "pick_java",
+    "java_custom_list", "java_custom_install", "java_custom_remove",
+    "open_shared", "save_ui_cache",
     "load_ui_cache",
     "log_js", "on_close", "busy"],
   "setup.manage": ["setup_defaults", "apply_setup"],
@@ -670,14 +686,26 @@ function pluginToggle(plugin) {
        captured one: after the first toggle the copy is stale. */
     const live = pluginMeta(plugin.id) || plugin;
     if (live.enabled) {
+      /* Flip and animate right away; the backend answer then paints the
+         row in place, so the switch never waits for the round trip. */
+      toggle.classList.remove("on");
+      toggle.setAttribute("aria-checked", "false");
+      playSwitchFlip(toggle, false);
       disablePlugin(live);
       return;
     }
     if (pluginMissingPermissions(live).length) {
+      /* A drag may have moved the knob on already; put it back while the
+         permission dialog decides. */
+      toggle.classList.remove("on");
+      toggle.setAttribute("aria-checked", "false");
       askPluginPermissions(live);
       return;
     }
     toggle.disabled = true;
+    toggle.classList.add("on");
+    toggle.setAttribute("aria-checked", "true");
+    playSwitchFlip(toggle, true);
     void setPluginEnabled(live.id, true);
   });
   return toggle;
@@ -728,15 +756,14 @@ function pluginRow(plugin) {
   if (plugin.description) {
     main.appendChild(elem("p", "plugin-row-desc", plugin.description));
   }
-  const meta = [];
-  if (plugin.author) meta.push(plugin.author);
-  if (plugin.builtin) meta.push("Built in");
-  else if (plugin.folder) meta.push(plugin.folder);
-  if (plugin.actions && plugin.actions.length) {
-    meta.push(`${plugin.actions.length} action(s)`);
-  }
-  if (meta.length) main.appendChild(elem("span", "plugin-row-meta",
-    meta.join(" · ")));
+  const metaBase = [];
+  if (plugin.author) metaBase.push(plugin.author);
+  if (plugin.builtin) metaBase.push("Built in");
+  else if (plugin.folder) metaBase.push(plugin.folder);
+  const meta = elem("span", "plugin-row-meta");
+  main.appendChild(meta);
+  row._pluginMeta = meta;
+  row._pluginMetaBase = metaBase;
   const requestedPerms = pluginRequestedPermissions(plugin);
   const undeclaredPerms = pluginUndeclaredPermissions(plugin);
   if (!plugin.builtin && (requestedPerms.length || undeclaredPerms.length)) {
@@ -762,8 +789,9 @@ function pluginRow(plugin) {
     }
     main.appendChild(perms);
   }
-  const error = pluginRuntime.errors.get(plugin.id) || plugin.error;
-  if (error) main.appendChild(elem("p", "plugin-row-error", error));
+  const error = elem("p", "plugin-row-error hidden");
+  row._pluginError = error;
+  main.appendChild(error);
   lead.appendChild(pluginAvatar(plugin));
   lead.appendChild(main);
   row.appendChild(lead);
@@ -923,6 +951,35 @@ function disablePlugin(plugin) {
   void setPluginEnabled(plugin.id, false);
 }
 
+/* Runs the switch's one-off slide animation. The classes are added only when
+   the state really changed, so rows created already switched on stay still. */
+function playSwitchFlip(toggle, enabled, fromX) {
+  /* A drag already moved the knob into place; no extra flip on release. */
+  if (toggle._switchingByDrag) return;
+  clearTimeout(toggle._switchTimer);
+  const classes = ["switch-on", "switch-off",
+    "switch-settle-on", "switch-settle-off"];
+  toggle.classList.remove(...classes);
+  if (typeof fromX === "number") {
+    /* Settle from the point where the pointer let go of the knob. */
+    toggle.style.setProperty("--switch-from", `${fromX}px`);
+    void toggle.offsetWidth;
+    toggle.classList.add(enabled ? "switch-settle-on" : "switch-settle-off");
+    toggle._switchTimer = setTimeout(() => {
+      toggle.classList.remove(...classes);
+      toggle.style.removeProperty("--switch-from");
+      toggle._switchTimer = 0;
+    }, 440);
+    return;
+  }
+  void toggle.offsetWidth;
+  toggle.classList.add(enabled ? "switch-on" : "switch-off");
+  toggle._switchTimer = setTimeout(() => {
+    toggle.classList.remove(...classes);
+    toggle._switchTimer = 0;
+  }, 620);
+}
+
 function paintPluginRow(row, plugin) {
   const enabled = !!plugin.enabled;
   row.classList.toggle("off", !enabled);
@@ -937,10 +994,26 @@ function paintPluginRow(row, plugin) {
   }
   const toggle = row._pluginToggle;
   if (toggle) {
+    const wasOn = toggle.classList.contains("on");
     toggle.classList.toggle("on", enabled);
+    if (wasOn !== enabled) playSwitchFlip(toggle, enabled);
     toggle.setAttribute("aria-checked", enabled ? "true" : "false");
     toggle.title = enabled ? "Disable this plugin" : "Enable this plugin";
     toggle.disabled = !plugin.valid;
+  }
+  const meta = row._pluginMeta;
+  if (meta) {
+    const parts = (row._pluginMetaBase || []).slice();
+    const actions = (plugin.actions || []).length;
+    if (actions) parts.push(`${actions} action(s)`);
+    meta.textContent = parts.join(" · ");
+    meta.classList.toggle("hidden", !parts.length);
+  }
+  const errorNode = row._pluginError;
+  if (errorNode) {
+    const error = pluginRuntime.errors.get(plugin.id) || plugin.error || "";
+    errorNode.textContent = error;
+    errorNode.classList.toggle("hidden", !error);
   }
 }
 
@@ -1519,4 +1592,5 @@ function initPlugins() {
 window.renderPluginsCard = renderPluginsCard;
 window.dispatchPluginEvent = dispatchPluginEvent;
 window.initPlugins = initPlugins;
+window.playSwitchFlip = playSwitchFlip;
 })();

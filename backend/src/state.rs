@@ -20,6 +20,7 @@ pub const THEMES: [&str; 7] = ["mint", "orange", "indigo", "white", "red", "yell
 pub const DESIGNS: [&str; 3] = ["classic", "material", "ore"];
 pub const NAV_POSITIONS: [&str; 2] = ["top", "left"];
 pub const BUILDS_POSITIONS: [&str; 2] = ["side", "profiles"];
+pub const HEADER_POSITIONS: [&str; 2] = ["right", "top"];
 pub const PETS: [&str; 1] = ["axi"];
 pub const PET_HIDDEN: &str = "none";
 pub const SIDE_MIN_WIDTH: i64 = 46;
@@ -44,7 +45,10 @@ pub struct Core {
     pub side_expanded: bool,
     pub side_width: i64,
     pub builds_position: String,
+    pub header_position: String,
     pub vcs_folder: String,
+    pub instance_template_dir: String,
+    pub instance_dirs: Vec<String>,
     pub pet: String,
     pub pet_spot: String,
     pub home_pick: Value,
@@ -271,22 +275,60 @@ pub fn read_instance(root: &Path) -> Option<Value> {
     Some(Value::Object(data))
 }
 
-pub fn list_instances() -> Vec<Value> {
-    let dir = config::instances_dir();
-    let mut found = Vec::new();
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return found;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
+pub fn list_instances(extra_dirs: &[String]) -> Vec<Value> {
+    let mut dirs: Vec<PathBuf> = vec![config::instances_dir()];
+    for raw in extra_dirs {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let path = PathBuf::from(trimmed);
         if !path.is_dir() {
             continue;
         }
-        if let Some(data) = read_instance(&path) {
+        let key = path.to_string_lossy().to_lowercase();
+        if dirs
+            .iter()
+            .any(|item| item.to_string_lossy().to_lowercase() == key)
+        {
+            continue;
+        }
+        dirs.push(path);
+    }
+    let mut found: Vec<Value> = Vec::new();
+    let mut taken: Vec<String> = Vec::new();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut items: Vec<Value> = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            if let Some(data) = read_instance(&path) {
+                items.push(data);
+            }
+        }
+        items.sort_by_key(|item| crate::util::str_of(item.get("name")).to_lowercase());
+        for mut data in items {
+            let base = crate::util::str_of(data.get("_slug"));
+            let mut slug = base.clone();
+            let mut suffix = 2;
+            while taken.iter().any(|item| item.eq_ignore_ascii_case(&slug)) {
+                slug = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+            if slug != base {
+                if let Some(map) = data.as_object_mut() {
+                    map.insert("_slug".into(), json!(slug));
+                }
+            }
+            taken.push(slug);
             found.push(data);
         }
     }
-    found.sort_by_key(|item| crate::util::str_of(item.get("name")).to_lowercase());
     found
 }
 
@@ -365,7 +407,23 @@ impl Core {
             let value = crate::util::str_of(saved(&settings, "builds_position").as_ref()).trim().to_lowercase();
             if BUILDS_POSITIONS.contains(&value.as_str()) { value } else { "side".into() }
         };
+        let header_position = {
+            let value = crate::util::str_of(saved(&settings, "header_position").as_ref()).trim().to_lowercase();
+            if HEADER_POSITIONS.contains(&value.as_str()) { value } else { "right".into() }
+        };
         let vcs_folder = crate::util::str_of(saved(&settings, "vcs_folder").as_ref());
+        let instance_template_dir =
+            crate::util::str_of(saved(&settings, "instance_template_dir").as_ref())
+                .trim()
+                .to_string();
+        let instance_dirs = match saved(&settings, "instance_dirs") {
+            Some(Value::Array(items)) => items
+                .iter()
+                .map(|item| crate::util::str_of(Some(item)).trim().to_string())
+                .filter(|item| !item.is_empty())
+                .collect(),
+            _ => Vec::new(),
+        };
         let nexi_base_url = {
             let stored = saved(&settings, "nexi");
             let raw = stored
@@ -456,7 +514,10 @@ impl Core {
             side_expanded,
             side_width,
             builds_position,
+            header_position,
             vcs_folder,
+            instance_template_dir,
+            instance_dirs,
             pet,
             pet_spot,
             home_pick,
@@ -494,7 +555,7 @@ impl Core {
             Some(slug) => slug,
             None => self.selected_slug.clone(),
         };
-        self.instances = list_instances();
+        self.instances = list_instances(&self.instance_dirs);
         let order = self.instance_order.clone();
         self.instances.sort_by(|left, right| {
             let l_slug = util::str_of(left.get("_slug"));
@@ -609,7 +670,13 @@ impl Core {
         data.insert("side_expanded".into(), json!(self.side_expanded));
         data.insert("side_width".into(), json!(self.side_width));
         data.insert("builds_position".into(), json!(self.builds_position));
+        data.insert("header_position".into(), json!(self.header_position));
         data.insert("vcs_folder".into(), json!(self.vcs_folder));
+        data.insert(
+            "instance_template_dir".into(),
+            json!(self.instance_template_dir),
+        );
+        data.insert("instance_dirs".into(), json!(self.instance_dirs));
         data.insert("pet".into(), json!(self.pet));
         data.insert("pet_spot".into(), json!(self.pet_spot));
         data.insert("home_pick".into(), self.home_pick.clone());

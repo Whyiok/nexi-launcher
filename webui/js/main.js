@@ -6,6 +6,24 @@ let bound = false;
 
 /* A console is a module the user can fold away: the log stays mounted and
    keeps updating, only its body is hidden and the card shrinks to its header. */
+function closeBuildMore() {
+  const menu = $("#build-more-menu");
+  const button = $("#btn-build-more");
+  if (!menu) return;
+  menu.hidden = true;
+  if (button) button.setAttribute("aria-expanded", "false");
+}
+
+function toggleBuildMore() {
+  const menu = $("#build-more-menu");
+  const button = $("#btn-build-more");
+  if (!menu || !button) return;
+  const open = menu.hidden;
+  menu.hidden = !open;
+  button.setAttribute("aria-expanded", open ? "true" : "false");
+  if (open) resetPaneDelete();
+}
+
 function toggleConsole(button) {
   const selector = button.dataset.consoleToggle;
   const target = $(selector);
@@ -315,8 +333,11 @@ function bind() {
   // the left builds rail depending on Appearance → Tab position.
   document.addEventListener("click", (event) => {
     const pop = $("#account-popover");
+    // composedPath is captured when the click starts: a row inside the modal
+    // may re-render itself (switching accounts) before the event reaches the
+    // document, leaving event.target detached from the popover.
     if (pop && !pop.classList.contains("hidden")
-        && !event.target.closest("#account-popover")
+        && !event.composedPath().includes(pop)
         && !event.target.closest(".skin-tab")) {
       closeAccountPopover();
     }
@@ -352,10 +373,15 @@ function bind() {
     }
   });
   document.addEventListener("keydown", (event) => {
-    const modal = $("#new-build-modal");
-    if (event.key !== "Escape" || !modal || modal.classList.contains("hidden")) {
+    if (event.key !== "Escape") return;
+    const popover = $("#account-popover");
+    if (popover && !popover.classList.contains("hidden")) {
+      event.preventDefault();
+      closeAccountPopover();
       return;
     }
+    const modal = $("#new-build-modal");
+    if (!modal || modal.classList.contains("hidden")) return;
     event.preventDefault();
     closeNewBuildModal();
   });
@@ -480,6 +506,10 @@ function bind() {
     const option = event.target.closest("[data-builds-option]");
     if (option) changeBuildsPosition(option.dataset.buildsOption);
   });
+  $("#header-seg").addEventListener("click", (event) => {
+    const option = event.target.closest("[data-header-option]");
+    if (option) changeHeaderPosition(option.dataset.headerOption);
+  });
   $("#pet-switch").addEventListener("click", togglePet);
   $("#btn-pick-background").addEventListener("click", pickBackground);
   $("#btn-clear-background").addEventListener("click", clearBackground);
@@ -503,9 +533,12 @@ function bind() {
   $("#btn-pane-banner").addEventListener("click", setProfileBanner);
   $("#btn-pane-clear-banner").addEventListener("click", clearProfileBanner);
   $("#btn-play").addEventListener("click", play);
-  $("#btn-stop").addEventListener("click", stopGame);
+  $("#btn-stop").addEventListener("click", () => {
+    const slug = S.instance ? S.instance.slug : "";
+    if (slug && isInstanceStopping(slug)) openKillConfirm();
+    else stopGame();
+  });
   $("#btn-restart").addEventListener("click", restartGame);
-  $("#btn-kill").addEventListener("click", killGame);
   $("#profile-menu").addEventListener("click", async (event) => {
     const item = event.target.closest("[data-profile-action]");
     if (!item || item.disabled) return;
@@ -631,9 +664,51 @@ function bind() {
   $("#btn-pane-mods").addEventListener("click", () => openBrowser("mod"));
   $("#btn-pane-logs").addEventListener("click", () => setDetailPane("logs"));
   $("#btn-pane-duplicate").addEventListener("click", duplicateProfile);
+  $("#btn-pane-template").addEventListener("click", saveBuildTemplate);
+  $("#btn-pane-shortcut").addEventListener("click", createProfileShortcut);
+  $("#btn-more-shortcut").addEventListener("click", createProfileShortcut);
+  const settingsTemplateSave = $("#btn-template-save");
+  if (settingsTemplateSave) {
+    settingsTemplateSave.addEventListener("click", saveSettingsTemplate);
+  }
+  const settingsTemplateInput = $("#template-save-input");
+  if (settingsTemplateInput) {
+    settingsTemplateInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        saveSettingsTemplate();
+      }
+    });
+  }
+  if (typeof bindInstanceFolderControls === "function") {
+    bindInstanceFolderControls();
+  }
   $("#btn-pane-backup-worlds").addEventListener("click", backupWorlds);
   $("#btn-pane-verify").addEventListener("click", verifyFiles);
   $("#btn-pane-delete").addEventListener("click", paneDeleteProfile);
+  $("#btn-side-settings").addEventListener("click", () => {
+    setScreen("profiles");
+    setDetailPane("settings");
+  });
+  $("#btn-side-open-folder").addEventListener("click", () => call("open", "game"));
+  $("#btn-side-copy").addEventListener("click", duplicateProfile);
+  $("#btn-side-delete").addEventListener("click", () => {
+    paneDeleteProfile();
+    if (!paneDeleteSlug) closeBuildMore();
+  });
+  $("#btn-build-more").addEventListener("click", (event) => {
+    event.stopPropagation();
+    toggleBuildMore();
+  });
+  $("#build-more-menu").addEventListener("click", (event) => {
+    if (event.target.closest("#btn-more-shortcut")) closeBuildMore();
+  });
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest("#build-more")) closeBuildMore();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeBuildMore();
+  });
   $("#btn-pane-icon").addEventListener("click", setProfileIcon);
   $("#btn-pane-clear-icon").addEventListener("click", clearProfileIcon);
   $("#pane-ram-down").addEventListener("click", () => changePaneRam(-1));
@@ -644,6 +719,28 @@ function bind() {
 
   $("#btn-pick-java").addEventListener("click", pickJava);
   $("#btn-auto-java").addEventListener("click", useAutoJava);
+  const downloadJavaBtn = $("#btn-download-java");
+  if (downloadJavaBtn) {
+    downloadJavaBtn.addEventListener("click", openJavaDownloadModal);
+  }
+  const javaModal = $("#java-download-modal");
+  if (javaModal) {
+    javaModal.addEventListener("click", (event) => {
+      if (event.target.closest("[data-java-modal-close]")) {
+        closeJavaDownloadModal();
+      }
+    });
+    const javaModalClose = $("#btn-java-modal-close");
+    if (javaModalClose) {
+      javaModalClose.addEventListener("click", closeJavaDownloadModal);
+    }
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && javaDownloadState.open) {
+        event.preventDefault();
+        closeJavaDownloadModal();
+      }
+    });
+  }
   $("#java-path").addEventListener("keydown", (event) => {
     if (event.key === "Enter") applyJavaPath();
   });
@@ -673,6 +770,15 @@ function bind() {
     setScreen("settings");
     setSettingsTab("account", true);
   });
+  const closeFromPopover = $("#btn-account-popover-close");
+  if (closeFromPopover) closeFromPopover.addEventListener("click", closeAccountPopover);
+  const addFromPopover = $("#btn-account-popover-add");
+  if (addFromPopover) {
+    addFromPopover.addEventListener("click", () => {
+      closeAccountPopover();
+      openMsLoginModal();
+    });
+  }
   // Skins page and the skin editor dialog.
   const skinEdit = $("#btn-skin-edit");
   if (skinEdit) skinEdit.addEventListener("click", openSkinEditModal);
@@ -847,10 +953,24 @@ function bind() {
   });
   $("#mod-list").addEventListener("scroll", maybeLoadMore);
   $("#btn-open-mods-folder").addEventListener("click", () => {
+    const tpl = typeof modsTemplateTarget === "function"
+      ? modsTemplateTarget() : null;
+    if (tpl) {
+      call("template_open_folder", tpl.id);
+      return;
+    }
     if (mods.kind === "resourcepack") call("open_instance", "resourcepacks");
     else if (mods.kind === "shader") call("open_instance", "shaderpacks");
     else call("open", "mods");
   });
+  const backTemplate = $("#btn-mods-back-template");
+  if (backTemplate) {
+    backTemplate.addEventListener("click", () => {
+      if (typeof returnToTemplateBrowser === "function") {
+        returnToTemplateBrowser();
+      }
+    });
+  }
 
   $("#loaders-seg").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-loader]");

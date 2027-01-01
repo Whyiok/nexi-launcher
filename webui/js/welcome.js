@@ -7,7 +7,7 @@
  * Settings screen, so the result is indistinguishable from a manual setup.
  * The final step calls complete_onboarding() and never appears again. */
 
-const WELCOME_STEPS = ["language", "appearance", "game", "packs"];
+const WELCOME_STEPS = ["language", "appearance", "interface", "game", "packs"];
 let welcomeStep = 0;
 let welcomeBound = false;
 let welcomeLegalOnly = false;
@@ -174,6 +174,11 @@ function renderWelcomeChoices() {
     button.classList.toggle("on", on);
     button.setAttribute("aria-checked", on ? "true" : "false");
   });
+  const welcomeCustomHex = $("#welcome-themes [data-theme-option='custom'] .theme-hex");
+  if (welcomeCustomHex) {
+    welcomeCustomHex.textContent = S.custom_color
+      ? String(S.custom_color).toUpperCase() : "Pick a colour";
+  }
   $$("#welcome-mode [data-wmode]").forEach((button) => {
     const on = button.dataset.wmode === S.color_mode;
     button.classList.toggle("on", on);
@@ -184,6 +189,19 @@ function renderWelcomeChoices() {
     button.classList.toggle("on", on);
     button.setAttribute("aria-checked", on ? "true" : "false");
   });
+  const welcomeSync = (selector, attr, value) => {
+    $$(selector).forEach((button) => {
+      const on = button.dataset[attr] === value;
+      button.classList.toggle("on", on);
+      button.setAttribute("aria-checked", on ? "true" : "false");
+    });
+  };
+  welcomeSync("#welcome [data-wnav]", "wnav",
+    NAV_POSITIONS.includes(S.nav_position) ? S.nav_position : "left");
+  welcomeSync("#welcome [data-wbuilds]", "wbuilds",
+    BUILDS_POSITIONS.includes(S.builds_position) ? S.builds_position : "side");
+  welcomeSync("#welcome [data-wheader]", "wheader",
+    HEADER_POSITIONS.includes(S.header_position) ? S.header_position : "right");
   updateSegFill($("#welcome-mode"));
   updateSegFill($("#welcome-design"));
 }
@@ -625,6 +643,24 @@ function bindWelcome() {
     const option = event.target.closest("[data-wdesign]");
     if (!option) return;
     await changeDesign(option.dataset.wdesign);
+    renderWelcomeChoices();
+  });
+  $("#welcome-nav").addEventListener("click", async (event) => {
+    const option = event.target.closest("[data-wnav]");
+    if (!option) return;
+    await changeNavPosition(option.dataset.wnav);
+    renderWelcomeChoices();
+  });
+  $("#welcome-builds").addEventListener("click", async (event) => {
+    const option = event.target.closest("[data-wbuilds]");
+    if (!option) return;
+    await changeBuildsPosition(option.dataset.wbuilds);
+    renderWelcomeChoices();
+  });
+  $("#welcome-header").addEventListener("click", async (event) => {
+    const option = event.target.closest("[data-wheader]");
+    if (!option) return;
+    await changeHeaderPosition(option.dataset.wheader);
     renderWelcomeChoices();
   });
 

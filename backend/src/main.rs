@@ -8,6 +8,7 @@
 
 #![allow(dead_code)]
 #![allow(non_snake_case)]
+#![recursion_limit = "512"]
 
 // ---- shared pure modules from native/src ---------------------------------
 #[path = "../../native/src/blockassets.rs"]
@@ -85,7 +86,7 @@ fn main() {
 
     if links::acquire_single_instance() == Some(false) {
         logging::warn("backend", "another launcher instance is already running");
-        let link_uri = links::link_uri_from_args(&raw_args[1..]);
+        let link_uri = links::startup_link_from_args(&raw_args[1..]);
         if !link_uri.is_empty() && links::forward_link(&link_uri) {
             logging::info("backend", "nexi link forwarded to the running launcher");
         }
@@ -96,7 +97,7 @@ fn main() {
     let app = state::AppState::new();
     app.bridge.serve(app.clone());
 
-    let link_uri = links::link_uri_from_args(&raw_args[1..]);
+    let link_uri = links::startup_link_from_args(&raw_args[1..]);
     let app_for_links = app.clone();
     if !links::start_link_server(move |uri| links::open_link(&app_for_links, &uri, true)) {
         // Another launcher answers on the link port: hand it our link and leave.

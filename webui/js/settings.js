@@ -2,6 +2,856 @@
 
 /* ------------------------------------------------------ settings sections */
 
+/* ------------------------------------------------ settings: build templates */
+
+let settingsTemplates = [];
+let settingsTemplatesLoaded = false;
+let templateRenameId = "";
+let templateSaveFor = "";
+
+function setTemplateStatus(text, isError = false) {
+  const node = $("#template-status");
+  if (!node) return;
+  node.textContent = text || "";
+  node.classList.toggle("error", !!isError);
+}
+
+function loadSettingsTemplates() {
+  call("build_templates").then((result) => {
+    settingsTemplates = result.templates || [];
+    settingsTemplatesLoaded = true;
+    templates.list = settingsTemplates;
+    templates.loaded = true;
+    renderSettingsTemplates();
+  });
+}
+
+function renderSettingsTemplates() {
+  const list = $("#settings-template-list");
+  if (!list) return;
+  const saveName = $("#template-save-name");
+  const saveInput = $("#template-save-input");
+  const saveBtn = $("#btn-template-save");
+  if (saveName) {
+    saveName.textContent = S.instance
+      ? (S.instance.name || "Selected build")
+      : "No build selected";
+  }
+  if (saveBtn) saveBtn.disabled = !S.instance;
+  if (saveInput) {
+    saveInput.disabled = !S.instance;
+    if (S.instance) {
+      const slug = S.instance.slug || "";
+      if (templateSaveFor !== slug && document.activeElement !== saveInput) {
+        saveInput.value = S.instance.name || "";
+      }
+      templateSaveFor = slug;
+    } else {
+      templateSaveFor = "";
+    }
+  }
+  const count = $("#templates-count");
+  if (count) count.textContent = String(settingsTemplates.length);
+  list.replaceChildren();
+  if (!settingsTemplatesLoaded) {
+    list.appendChild(elem("div", "empty-row", "Loading templates…"));
+    return;
+  }
+  if (!settingsTemplates.length) {
+    list.appendChild(elem("div", "empty-row",
+      "No templates yet — save a build above to create one."));
+    return;
+  }
+  for (const tpl of settingsTemplates) {
+    const row = elem("div", "template-row settings-template-row");
+    const info = elem("div", "template-info");
+    const actions = elem("div", "template-actions");
+    if (templateRenameId === tpl.id) {
+      const input = elem("input", "input template-name-input");
+      input.value = tpl.name || "";
+      input.maxLength = 48;
+      input.spellcheck = false;
+      const save = () => renameSettingsTemplate(tpl.id, input.value);
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          save();
+        } else if (event.key === "Escape") {
+          templateRenameId = "";
+          renderSettingsTemplates();
+        }
+      });
+      info.appendChild(input);
+      const ok = templateIconButton("Save", "i-check", "btn ghost sm");
+      ok.addEventListener("click", save);
+      const cancel = templateIconButton("Cancel", "i-x", "btn ghost sm");
+      cancel.addEventListener("click", () => {
+        templateRenameId = "";
+        renderSettingsTemplates();
+      });
+      actions.append(ok, cancel);
+      row.append(info, actions);
+      list.appendChild(row);
+      requestAnimationFrame(() => {
+        input.focus();
+        input.select();
+      });
+      continue;
+    }
+    info.appendChild(elem("span", "template-name", tpl.name || "Template"));
+    info.appendChild(elem("span", "template-meta", templateSide(tpl)));
+    const edit = templateIconButton("Edit", "i-edit", "btn ghost sm");
+    edit.title = "Add mods, resource packs, options.txt and other files";
+    edit.addEventListener("click", () => openTemplateEditor(tpl.id));
+    const use = templateIconButton("Use", "i-play", "btn ghost sm template-use");
+    use.title = "Start a new profile from this template";
+    use.addEventListener("click", () => useSettingsTemplate(tpl.id));
+    const rename = templateIconButton("Rename", "i-file", "btn ghost sm");
+    rename.title = "Rename this template";
+    rename.addEventListener("click", () => {
+      templateRenameId = tpl.id;
+      renderSettingsTemplates();
+    });
+    const del = templateIconButton("Delete", "i-trash", "btn ghost sm");
+    del.title = "Delete this template";
+    del.addEventListener("click", async () => {
+      const result = await call("delete_build_template", tpl.id);
+      setTemplateStatus(result.ok
+        ? (result.message || "Template removed.")
+        : (result.error || "Could not delete the template."), !result.ok);
+      if (result.ok) {
+        templateRenameId = "";
+        if (templateEditorId === tpl.id) closeTemplateEditor();
+        loadSettingsTemplates();
+      }
+    });
+    actions.append(edit, use, rename, del);
+    if (templateEditorId === tpl.id) row.classList.add("editing");
+    row.append(info, actions);
+    list.appendChild(row);
+  }
+}
+
+function useSettingsTemplate(id) {
+  if (!id) return;
+  if (typeof resetCreateMode === "function") resetCreateMode();
+  if (typeof chooseTemplate === "function") chooseTemplate(id);
+  if (typeof setScreen === "function") setScreen("create");
+  if (typeof screenStatus === "function") {
+    screenStatus("create",
+      "Template picked - enter a profile name and press «Create profile».");
+  }
+}
+
+/* ------------------------------------------- settings: template editor */
+
+let templateEditorId = "";
+let templateEditorData = null;
+let templateDefaultsTimer = 0;
+
+const TEMPLATE_SECTION_LABELS = {
+  mods: "Mods",
+  resourcepacks: "Resource packs",
+  shaderpacks: "Shader packs",
+  config: "Configs",
+};
+const TEMPLATE_SECTION_ICONS = {
+  mods: "i-mods",
+  resourcepacks: "i-layers",
+  shaderpacks: "i-spark",
+  config: "i-file",
+};
+const TEMPLATE_LOADERS = [
+  ["any", "Any loader"],
+  ["fabric", "Fabric"],
+  ["neoforge", "NeoForge"],
+  ["forge", "Forge"],
+  ["quilt", "Quilt"],
+  ["vanilla", "Vanilla"],
+];
+const TEMPLATE_BROWSER_KINDS = [
+  ["mod", "Mods", "i-mods"],
+  ["resourcepack", "Resource packs", "i-layers"],
+  ["shader", "Shader packs", "i-spark"],
+];
+
+function templateIconButton(label, iconId, cls = "btn ghost sm") {
+  const button = elem("button", cls);
+  button.type = "button";
+  button.innerHTML = `<svg class="icon"><use href="#${iconId}"/></svg>`;
+  button.appendChild(document.createTextNode(label));
+  return button;
+}
+
+/* Compact icon-only button; the full action name shows in the shared hover
+   tip (data-tip), so no per-button tooltip node is needed. */
+function templateToolButton(label, iconId, cls = "btn ghost sm") {
+  const button = templateIconButton("", iconId, `${cls} template-tool`);
+  button.dataset.tip = label;
+  return button;
+}
+
+function templateSectionTitle(iconId, text) {
+  const title = elem("span", "template-section-title");
+  title.innerHTML = `<svg class="icon"><use href="#${iconId}"/></svg>`;
+  title.appendChild(document.createTextNode(text));
+  return title;
+}
+
+/* Opens the regular Mods page, but pointed at this template's folder. */
+function openTemplateModsPage(kind) {
+  const data = templateEditorData;
+  if (!templateEditorId || !data) return;
+  const meta = data.meta || {};
+  modsTemplate = {
+    id: templateEditorId,
+    name: meta.name || "Template",
+    base: meta.base || "",
+    loader: meta.loader || "any",
+    path: data.path || "",
+  };
+  mods.profile = `tpl:${templateEditorId}`;
+  mods.kind = kind || "mod";
+  mods.key = "";
+  mods.loader = ["fabric", "quilt", "forge", "neoforge"]
+    .includes(String(meta.loader || "").toLowerCase())
+    ? String(meta.loader).toLowerCase() : "any";
+  mods.game = meta.base || "";
+  if (typeof setScreen === "function") setScreen("mods");
+}
+
+/* Returns from the Mods page to the template editor that opened it. */
+function returnToTemplateBrowser() {
+  const tpl = typeof modsTemplateTarget === "function"
+    ? modsTemplateTarget() : null;
+  if (!tpl) return;
+  templateEditorId = tpl.id;
+  if (typeof setSettingsTab === "function") setSettingsTab("game", true);
+  if (typeof setScreen === "function") setScreen("settings");
+  if (typeof openTemplateEditor === "function") openTemplateEditor(tpl.id);
+}
+
+async function createSettingsTemplate() {
+  const input = $("#template-new-input");
+  const name = input ? input.value.trim() : "";
+  if (!name) {
+    setTemplateStatus("Enter a template name.", true);
+    if (input) input.focus();
+    return;
+  }
+  const result = await call("create_build_template", name);
+  if (!result || !result.ok) {
+    setTemplateStatus((result && result.error)
+      || "Could not create the template.", true);
+    return;
+  }
+  if (input) input.value = "";
+  setTemplateStatus(result.message || "Template created.", false);
+  loadSettingsTemplates();
+  const id = result.template && result.template.id;
+  if (id) openTemplateEditor(id);
+}
+
+function closeTemplateEditor() {
+  templateEditorId = "";
+  templateEditorData = null;
+  renderTemplateEditor();
+  renderSettingsTemplates();
+}
+
+async function openTemplateEditor(id) {
+  templateEditorId = id || "";
+  if (!templateEditorId) {
+    templateEditorData = null;
+    renderTemplateEditor();
+    return;
+  }
+  const result = await call("build_template_details", templateEditorId);
+  if (templateEditorId !== id) return;
+  if (!result || !result.ok) {
+    setTemplateStatus((result && result.error)
+      || "Could not open the template.", true);
+    templateEditorId = "";
+    templateEditorData = null;
+    renderTemplateEditor();
+    renderSettingsTemplates();
+    return;
+  }
+  templateEditorData = result;
+  renderTemplateEditor();
+  renderSettingsTemplates();
+  const box = $("#template-editor");
+  if (box && box.scrollIntoView) {
+    box.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+}
+
+async function templateEditorAction(method, extraArgs = [], options = {}) {
+  if (!templateEditorId) return;
+  const id = templateEditorId;
+  const args = [id, ...extraArgs];
+  if (method === "template_save_options") args.push(options.text || "");
+  let result;
+  try {
+    result = await call(method, ...args);
+  } catch (error) {
+    result = { ok: false, error: String(error) };
+  }
+  if (templateEditorId !== id) return;
+  if (result && result.cancelled) return;
+  if (!result || !result.ok) {
+    setTemplateStatus((result && result.error) || "Action failed.", true);
+    return;
+  }
+  setTemplateStatus(result.message || "Done.", false);
+  loadSettingsTemplates();
+  openTemplateEditor(id);
+}
+
+function templateRangeField(label, id, min, max, step, value) {
+  const field = elem("div", "mini-field range-field");
+  const labelNode = elem("span", "field-label", `${label} `);
+  const valueNode = elem("span", "range-value");
+  valueNode.id = `${id}-value`;
+  labelNode.appendChild(valueNode);
+  const input = elem("input");
+  input.type = "range";
+  input.id = id;
+  input.min = String(min);
+  input.max = String(max);
+  input.step = String(step);
+  input.value = String(value);
+  input.setAttribute("aria-label", label);
+  input.addEventListener("input", renderTemplateDefaultsValues);
+  input.addEventListener("change", queueTemplateDefaultsSave);
+  field.append(labelNode, input);
+  return field;
+}
+
+function templateSelectField(label, id, options, value) {
+  const field = elem("label", "mini-field");
+  field.appendChild(elem("span", "field-label", label));
+  const select = elem("select", "input");
+  select.id = id;
+  for (const [optionValue, optionLabel] of options) {
+    const option = elem("option", "", optionLabel);
+    option.value = String(optionValue);
+    select.appendChild(option);
+  }
+  select.value = String(value);
+  select.addEventListener("change", queueTemplateDefaultsSave);
+  field.appendChild(select);
+  if (typeof upgradeSelect === "function") upgradeSelect(select);
+  return field;
+}
+
+function renderTemplateDefaultsValues() {
+  const fov = $("#tpl-default-fov");
+  const distance = $("#tpl-default-distance");
+  const brightness = $("#tpl-default-brightness");
+  const sensitivity = $("#tpl-default-sensitivity");
+  for (const input of [fov, distance, brightness, sensitivity]) {
+    updateRangeFill(input);
+  }
+  if (fov && $("#tpl-default-fov-value")) {
+    $("#tpl-default-fov-value").textContent = `${fov.value}°`;
+  }
+  if (distance && $("#tpl-default-distance-value")) {
+    $("#tpl-default-distance-value").textContent = distance.value;
+  }
+  if (brightness && $("#tpl-default-brightness-value")) {
+    $("#tpl-default-brightness-value").textContent = `${brightness.value}%`;
+  }
+  if (sensitivity && $("#tpl-default-sensitivity-value")) {
+    $("#tpl-default-sensitivity-value").textContent = `${sensitivity.value}%`;
+  }
+}
+
+function fillTemplateDefaults(values) {
+  const data = normalizeGameDefaults(values);
+  const fields = {
+    "#tpl-default-gui-scale": data.gui_scale,
+    "#tpl-default-particles": data.particles,
+    "#tpl-default-fps": data.fps_limit,
+    "#tpl-default-fov": data.fov,
+    "#tpl-default-distance": data.render_distance,
+    "#tpl-default-brightness": data.brightness,
+    "#tpl-default-sensitivity": data.mouse_sensitivity,
+    "#tpl-default-language": data.language,
+  };
+  for (const [selector, value] of Object.entries(fields)) {
+    const input = $(selector);
+    if (!input) continue;
+    input.value = String(value);
+    updateRangeFill(input);
+  }
+  renderTemplateDefaultsValues();
+}
+
+function readTemplateDefaults() {
+  const value = (selector, fallback) => {
+    const input = $(selector);
+    return input ? input.value : fallback;
+  };
+  return normalizeGameDefaults({
+    gui_scale: value("#tpl-default-gui-scale", 0),
+    particles: value("#tpl-default-particles", 0),
+    fps_limit: value("#tpl-default-fps", 260),
+    fov: value("#tpl-default-fov", 70),
+    render_distance: value("#tpl-default-distance", 12),
+    brightness: value("#tpl-default-brightness", 50),
+    mouse_sensitivity: value("#tpl-default-sensitivity", 100),
+    language: value("#tpl-default-language", "en_us"),
+  });
+}
+
+function queueTemplateDefaultsSave() {
+  if (!templateEditorId) return;
+  clearTimeout(templateDefaultsTimer);
+  templateDefaultsTimer = setTimeout(saveTemplateDefaults, 350);
+}
+
+async function saveTemplateDefaults() {
+  clearTimeout(templateDefaultsTimer);
+  const id = templateEditorId;
+  if (!id) return;
+  const result = await call("template_save_defaults", id, readTemplateDefaults());
+  if (templateEditorId !== id) return;
+  if (!result || !result.ok) {
+    setTemplateStatus((result && result.error)
+      || "Could not save options.txt.", true);
+    return;
+  }
+  if (templateEditorData && result.defaults) {
+    templateEditorData.defaults = result.defaults;
+  }
+  setTemplateStatus(result.message || "options.txt saved in the template.", false);
+}
+
+async function saveTemplateMeta() {
+  const id = templateEditorId;
+  if (!id) return;
+  const baseInput = $("#template-base-input");
+  const loaderInput = $("#template-loader-select");
+  const base = baseInput ? baseInput.value.trim() : "";
+  const loader = loaderInput ? loaderInput.value : "any";
+  const result = await call("template_set_meta", id, base, loader);
+  if (templateEditorId !== id) return;
+  if (!result || !result.ok) {
+    setTemplateStatus((result && result.error)
+      || "Could not save template version.", true);
+    return;
+  }
+  if (templateEditorData && result.template) {
+    templateEditorData.meta = { ...(templateEditorData.meta || {}), ...result.template };
+  }
+  setTemplateStatus(result.message || "Template version and loader saved.", false);
+  loadSettingsTemplates();
+}
+
+function renderTemplateEditor() {
+  const box = $("#template-editor");
+  if (!box) return;
+  const data = templateEditorData;
+  if (!templateEditorId || !data || !data.ok) {
+    box.classList.add("hidden");
+    box.replaceChildren();
+    return;
+  }
+  box.classList.remove("hidden");
+  box.replaceChildren();
+  const meta = data.meta || {};
+
+  const head = elem("div", "template-editor-head");
+  const title = elem("div", "template-info");
+  title.appendChild(elem("span", "template-name", meta.name || "Template"));
+  title.appendChild(elem("span", "template-meta",
+    "Template contents — files and options here are copied into every new "
+    + "build that uses this template."));
+  const headActions = elem("div", "template-actions");
+  const openBtn = templateToolButton("Open folder", "i-folder");
+  openBtn.addEventListener("click", () => call("template_open_folder", templateEditorId));
+  const closeBtn = templateToolButton("Close", "i-x");
+  closeBtn.addEventListener("click", closeTemplateEditor);
+  headActions.append(closeBtn, openBtn);
+  head.append(title, headActions);
+  box.appendChild(head);
+
+  /* Version and loader decide which Modrinth files are offered. */
+  const targetSection = elem("div", "template-section");
+  const targetHead = elem("div", "template-section-head");
+  targetHead.appendChild(templateSectionTitle("i-builds",
+    "Minecraft version & loader"));
+  targetSection.appendChild(targetHead);
+  const targetRow = elem("div", "template-target-row");
+  const baseField = elem("label", "mini-field");
+  baseField.appendChild(elem("span", "field-label", "MINECRAFT VERSION"));
+  const baseInput = elem("input", "input");
+  baseInput.id = "template-base-input";
+  baseInput.value = meta.base || "";
+  baseInput.placeholder = "Any version (e.g. 1.21.1)";
+  baseInput.spellcheck = false;
+  baseInput.addEventListener("change", saveTemplateMeta);
+  baseInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      saveTemplateMeta();
+    }
+  });
+  baseField.appendChild(baseInput);
+  const loaderField = elem("label", "mini-field");
+  loaderField.appendChild(elem("span", "field-label", "MOD LOADER"));
+  const loaderSelect = elem("select", "input");
+  loaderSelect.id = "template-loader-select";
+  for (const [value, label] of TEMPLATE_LOADERS) {
+    const option = elem("option", "", label);
+    option.value = value;
+    loaderSelect.appendChild(option);
+  }
+  const currentLoader = String(meta.loader || "any").toLowerCase();
+  loaderSelect.value = TEMPLATE_LOADERS.some(([value]) => value === currentLoader)
+    ? currentLoader : "any";
+  loaderSelect.addEventListener("change", saveTemplateMeta);
+  loaderField.appendChild(loaderSelect);
+  if (typeof upgradeSelect === "function") upgradeSelect(loaderSelect);
+  targetRow.append(baseField, loaderField);
+  targetSection.appendChild(targetRow);
+  targetSection.appendChild(elem("div", "hint",
+    "Used for Modrinth browsing from the sections below. Leave the version "
+    + "empty to search any Minecraft version."));
+  box.appendChild(targetSection);
+
+  for (const kind of ["mods", "resourcepacks", "shaderpacks", "config"]) {
+    const files = (data.files && data.files[kind]) || [];
+    const section = elem("div", "template-section");
+    const sectionHead = elem("div", "template-section-head");
+    sectionHead.appendChild(templateSectionTitle(TEMPLATE_SECTION_ICONS[kind],
+      `${TEMPLATE_SECTION_LABELS[kind]} · ${files.length}`));
+    const buttons = elem("div", "template-section-actions");
+    const addButton = (label, iconId, handler) => {
+      const button = templateToolButton(label, iconId);
+      button.addEventListener("click", handler);
+      buttons.appendChild(button);
+    };
+    if (kind === "mods") {
+      addButton("Download mods…", "i-mods",
+        () => openTemplateModsPage("mod"));
+      addButton("Add .jar…", "i-import",
+        () => templateEditorAction("template_add_mod"));
+    } else if (kind === "config") {
+      addButton("Add file…", "i-import",
+        () => templateEditorAction("template_add_config"));
+    } else {
+      addButton(kind === "resourcepacks"
+        ? "Download resource packs…" : "Download shader packs…",
+        kind === "resourcepacks" ? "i-image" : "i-layers",
+        () => openTemplateModsPage(kind === "resourcepacks"
+          ? "resourcepack" : "shader"));
+      addButton("Add .zip…", "i-import",
+        () => templateEditorAction("template_add_pack", [kind]));
+      addButton("Add folder…", "i-folder",
+        () => templateEditorAction("template_add_pack_folder", [kind]));
+    }
+    sectionHead.appendChild(buttons);
+    section.appendChild(sectionHead);
+    if (!files.length) {
+      section.appendChild(elem("div", "template-empty", "Nothing here yet."));
+    } else {
+      const fileList = elem("div", "template-file-list");
+      for (const name of files) {
+        const chip = elem("span", "template-file-chip");
+        chip.appendChild(elem("span", "template-file-name", name));
+        const remove = elem("button", "template-file-remove");
+        remove.type = "button";
+        remove.innerHTML = '<svg class="icon"><use href="#i-x"/></svg>';
+        remove.title = `Remove ${name}`;
+        remove.setAttribute("aria-label", `Remove ${name}`);
+        remove.addEventListener("click",
+          () => templateEditorAction("template_remove_entry", [kind, name]));
+        chip.appendChild(remove);
+        fileList.appendChild(chip);
+      }
+      section.appendChild(fileList);
+    }
+    box.appendChild(section);
+  }
+
+  /* options.txt sliders, same controls as the old Game defaults card. */
+  const optionsSection = elem("div", "template-section");
+  const optionsHead = elem("div", "template-section-head");
+  optionsHead.appendChild(templateSectionTitle("i-gear",
+    "options.txt settings" + (data.options_exists ? "" : " · not added yet")));
+  const optionsButtons = elem("div", "template-section-actions");
+  const importBtn = templateToolButton("Import options.txt…", "i-import");
+  importBtn.addEventListener("click",
+    () => templateEditorAction("template_import_options"));
+  const removeBtn = templateToolButton("Remove options.txt", "i-trash");
+  removeBtn.disabled = !data.options_exists;
+  removeBtn.addEventListener("click",
+    () => templateEditorAction("template_remove_entry", ["options", ""]));
+  optionsButtons.append(importBtn, removeBtn);
+  optionsHead.appendChild(optionsButtons);
+  optionsSection.appendChild(optionsHead);
+
+  const grid = elem("div", "defaults-grid template-defaults-grid");
+  grid.append(
+    templateSelectField("GUI SCALE", "tpl-default-gui-scale", [
+      [0, "Auto"], [1, "1x"], [2, "2x"], [3, "3x"], [4, "4x"],
+    ], 0),
+    templateSelectField("PARTICLES", "tpl-default-particles", [
+      [0, "All"], [1, "Decreased"], [2, "Minimal"],
+    ], 0),
+    templateSelectField("FPS LIMIT", "tpl-default-fps", [
+      [260, "Unlimited"], [60, "60"], [120, "120"], [144, "144"], [240, "240"],
+    ], 260),
+    templateRangeField("FOV", "tpl-default-fov", 30, 110, 5, 70),
+    templateRangeField("RENDER DISTANCE", "tpl-default-distance", 2, 32, 1, 12),
+    templateRangeField("BRIGHTNESS", "tpl-default-brightness", 0, 100, 1, 50),
+    templateRangeField("MOUSE SENSITIVITY", "tpl-default-sensitivity", 0, 200, 1, 100),
+    templateSelectField("GAME LANGUAGE", "tpl-default-language", [
+      ["en_us", "English"], ["ru_ru", "Русский"],
+    ], "en_us"),
+  );
+  optionsSection.appendChild(grid);
+  optionsSection.appendChild(elem("p", "hint",
+    "Changes are saved into the template's options.txt automatically and "
+    + "copied into every new build made from this template."));
+  box.appendChild(optionsSection);
+  fillTemplateDefaults(data.defaults);
+}
+
+async function renameSettingsTemplate(id, raw) {
+  const name = (raw || "").trim();
+  if (!name) {
+    setTemplateStatus("Enter a template name.", true);
+    return;
+  }
+  const result = await call("rename_build_template", id, name);
+  if (!result.ok) {
+    setTemplateStatus(result.error || "Could not rename the template.", true);
+    return;
+  }
+  templateRenameId = "";
+  setTemplateStatus(result.message || "Renamed.", false);
+  loadSettingsTemplates();
+}
+
+async function saveSettingsTemplate() {
+  if (!S.instance) {
+    setTemplateStatus("Select a build on the Builds page first.", true);
+    return;
+  }
+  const input = $("#template-save-input");
+  const name = (input ? input.value.trim() : "") || S.instance.name || "";
+  if (!name) return;
+  const button = $("#btn-template-save");
+  if (button) button.disabled = true;
+  let result;
+  try {
+    result = await call("save_build_template", name);
+  } finally {
+    if (button) button.disabled = !S.instance;
+  }
+  setTemplateStatus(result.message || result.error || "Done.", !result.ok);
+  if (result.ok) loadSettingsTemplates();
+}
+
+/* -------------------------------------- settings: build folders & template */
+
+function setInstanceTemplateStatus(text, isError = false) {
+  const node = $("#instance-template-status");
+  if (!node) return;
+  node.textContent = text || "";
+  node.classList.toggle("error", !!isError);
+}
+
+function setInstanceDirsStatus(text, isError = false) {
+  const node = $("#instance-dirs-status");
+  if (!node) return;
+  node.textContent = text || "";
+  node.classList.toggle("error", !!isError);
+}
+
+function fillInstanceTemplateInput() {
+  const input = $("#instance-template-input");
+  if (!input) return;
+  const value = S.instance_template_dir || "";
+  if (document.activeElement !== input) input.value = value;
+  const pill = $("#instance-template-pill");
+  if (pill) {
+    pill.textContent = value ? "active" : "not set";
+    pill.classList.toggle("on", !!value);
+  }
+  const applyBtn = $("#btn-apply-instance-template");
+  if (applyBtn) {
+    applyBtn.disabled = !value || !S.instance;
+    applyBtn.title = !value
+      ? "Choose a template folder first."
+      : (!S.instance ? "Select a build first." : "");
+  }
+  const clearBtn = $("#btn-clear-instance-template");
+  if (clearBtn) clearBtn.classList.toggle("hidden", !value);
+}
+
+async function saveInstanceTemplateDir(raw) {
+  const path = (raw || "").trim();
+  const result = await call("set_instance_template_dir", path);
+  if (!result || !result.ok) {
+    setInstanceTemplateStatus((result && result.error)
+      || "Could not save the template folder.", true);
+    return;
+  }
+  setInstanceTemplateStatus(result.message || "Saved.", false);
+  if (result.state) applyState(result.state);
+  else await refreshState();
+  fillInstanceTemplateInput();
+}
+
+async function pickInstanceTemplateDir() {
+  const result = await call("pick_instance_template_dir");
+  if (!result || !result.ok) {
+    if (result && result.cancelled) return;
+    setInstanceTemplateStatus((result && result.error)
+      || "Could not pick the folder.", true);
+    return;
+  }
+  setInstanceTemplateStatus(result.message || "Saved.", false);
+  if (result.state) applyState(result.state);
+  else await refreshState();
+  fillInstanceTemplateInput();
+}
+
+async function applyInstanceTemplateToBuild() {
+  if (!S.instance) {
+    setInstanceTemplateStatus("Select a build on the Builds page first.", true);
+    return;
+  }
+  if (!S.instance_template_dir) {
+    setInstanceTemplateStatus("Choose a template folder first.", true);
+    return;
+  }
+  const button = $("#btn-apply-instance-template");
+  if (button) button.disabled = true;
+  setInstanceTemplateStatus("Copying template files…", false);
+  let result;
+  try {
+    result = await call("apply_instance_template_to_build");
+  } finally {
+    fillInstanceTemplateInput();
+  }
+  if (!result || !result.ok) {
+    setInstanceTemplateStatus((result && result.error)
+      || "Could not apply the template folder.", true);
+    return;
+  }
+  setInstanceTemplateStatus(result.message || "Template folder applied.", false);
+}
+
+function renderInstanceDirs() {
+  const list = $("#instance-dirs-list");
+  if (!list) return;
+  const primary = (S.paths && S.paths.instances) || "";
+  const extra = Array.isArray(S.instance_dirs) ? S.instance_dirs : [];
+  const count = $("#instance-dirs-count");
+  if (count) count.textContent = String((primary ? 1 : 0) + extra.length);
+  list.replaceChildren();
+  const addRow = (path, isDefault) => {
+    const row = elem("div", "template-row settings-template-row");
+    const info = elem("div", "template-info");
+    info.appendChild(elem("span", "template-name", path));
+    info.appendChild(elem("span", "template-meta", isDefault
+      ? "Default folder — new builds are created here"
+      : "Extra build folder"));
+    const actions = elem("div", "template-actions");
+    if (!isDefault) {
+      const del = elem("button", "btn ghost sm", "Remove");
+      del.type = "button";
+      del.addEventListener("click", () => removeInstanceDir(path));
+      actions.appendChild(del);
+    }
+    row.append(info, actions);
+    list.appendChild(row);
+  };
+  if (primary) addRow(primary, true);
+  for (const path of extra) addRow(path, false);
+  if (!primary && !extra.length) {
+    list.appendChild(elem("div", "empty-row", "No build folders yet."));
+  }
+}
+
+async function removeInstanceDir(path) {
+  const result = await call("remove_instance_dir", path);
+  if (!result || !result.ok) {
+    setInstanceDirsStatus((result && result.error)
+      || "Could not remove the folder.", true);
+    return;
+  }
+  setInstanceDirsStatus(result.message || "Removed.");
+  if (result.state) applyState(result.state);
+  else await refreshState();
+  renderInstanceDirs();
+}
+
+async function pickInstanceDir() {
+  const result = await call("pick_instance_dir");
+  if (!result || !result.ok) {
+    if (result && result.cancelled) return;
+    setInstanceDirsStatus((result && result.error)
+      || "Could not add the folder.", true);
+    return;
+  }
+  setInstanceDirsStatus(result.message || "Folder added.");
+  if (result.state) applyState(result.state);
+  else await refreshState();
+  renderInstanceDirs();
+}
+
+function bindInstanceFolderControls() {
+  const input = $("#instance-template-input");
+  if (input) {
+    const save = () => saveInstanceTemplateDir(input.value);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        save();
+      } else if (event.key === "Escape") {
+        fillInstanceTemplateInput();
+        input.blur();
+      }
+    });
+    input.addEventListener("blur", () => save());
+  }
+  const pick = $("#btn-pick-instance-template");
+  if (pick) pick.addEventListener("click", pickInstanceTemplateDir);
+  const clear = $("#btn-clear-instance-template");
+  if (clear) {
+    clear.addEventListener("click", () => {
+      const field = $("#instance-template-input");
+      if (field) field.value = "";
+      saveInstanceTemplateDir("");
+    });
+  }
+  const applyTemplate = $("#btn-apply-instance-template");
+  if (applyTemplate) {
+    applyTemplate.addEventListener("click", applyInstanceTemplateToBuild);
+  }
+  const newTemplate = $("#btn-template-new");
+  if (newTemplate) {
+    newTemplate.addEventListener("click", createSettingsTemplate);
+  }
+  const newTemplateInput = $("#template-new-input");
+  if (newTemplateInput) {
+    newTemplateInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        createSettingsTemplate();
+      }
+    });
+  }
+  const add = $("#btn-add-instance-dir");
+  if (add) add.addEventListener("click", pickInstanceDir);
+}
+
 let settingsTab = "account";
 /* The Logs section keeps its own small rail for each log source. */
 let logsTab = "launcher";
@@ -48,6 +898,11 @@ function setSettingsTab(name, instant = false) {
   if (screen === "settings" && target === "logs"
       && typeof openLogs === "function") {
     openLogs();
+  }
+  if (screen === "settings" && target === "game") {
+    if (typeof loadSettingsTemplates === "function") loadSettingsTemplates();
+    if (typeof fillInstanceTemplateInput === "function") fillInstanceTemplateInput();
+    if (typeof renderInstanceDirs === "function") renderInstanceDirs();
   }
 }
 
@@ -149,6 +1004,9 @@ function fillSettings() {
   fillBackground();
   fillGameDefaults();
   if (typeof fillUpdate === "function") fillUpdate();
+  if (typeof fillInstanceTemplateInput === "function") fillInstanceTemplateInput();
+  if (typeof renderInstanceDirs === "function") renderInstanceDirs();
+  if (typeof renderSettingsTemplates === "function") renderSettingsTemplates();
   if (typeof renderPluginsCard === "function") renderPluginsCard();
   if (typeof renderNetworkSettings === "function") renderNetworkSettings();
 }
@@ -217,6 +1075,11 @@ function fillTheme() {
   });
   const label = $("#theme-name");
   if (label) label.textContent = THEME_NAMES[theme];
+  const customHex = $("#theme-grid [data-theme-option='custom'] .theme-hex");
+  if (customHex) {
+    customHex.textContent = S.custom_color
+      ? String(S.custom_color).toUpperCase() : "Pick a colour";
+  }
 
   // Show/hide custom color picker based on theme
   const picker = $("#custom-color-picker");
@@ -291,6 +1154,13 @@ function fillAppearanceOptions() {
     button.classList.toggle("on", on);
     button.setAttribute("aria-checked", on ? "true" : "false");
   });
+  const headerPosition = HEADER_POSITIONS.includes(S.header_position)
+    ? S.header_position : "right";
+  $$("#header-seg [data-header-option]").forEach((button) => {
+    const on = button.dataset.headerOption === headerPosition;
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-checked", on ? "true" : "false");
+  });
   renderPetSwitch();
   updateSegFill($("#mode-seg"));
   updateSegFill($("#lang-seg"));
@@ -298,6 +1168,7 @@ function fillAppearanceOptions() {
   updateSegFill($("#brand-seg"));
   updateSegFill($("#nav-seg"));
   updateSegFill($("#builds-seg"));
+  updateSegFill($("#header-seg"));
 }
 
 /* The companion is Axi only. A single switch hides it from the launcher and
@@ -306,7 +1177,11 @@ function renderPetSwitch() {
   const button = $("#pet-switch");
   if (!button) return;
   const on = S.pet !== "none";
+  const wasOn = button.classList.contains("on");
   button.classList.toggle("on", on);
+  if (wasOn !== on && typeof window.playSwitchFlip === "function") {
+    window.playSwitchFlip(button, on);
+  }
   button.setAttribute("aria-checked", on ? "true" : "false");
   button.title = on ? "Hide Axi" : "Show Axi";
   button.setAttribute("aria-label", button.title);
@@ -452,22 +1327,88 @@ function activeGameAccount() {
    when the Settings screen happens to be rebuilt. */
 function syncSideAccount() {
   const account = activeGameAccount();
-  if (account) {
-    renderSkinTab(account);
-    return;
+  if (account) renderSkinTab(account);
+  else renderSkinTab(null);
+  // Background state refreshes should also update the open accounts modal.
+  const pop = $("#account-popover");
+  if (pop && !pop.classList.contains("hidden") && !pop.classList.contains("is-closing")) {
+    renderAccountPopover();
   }
-  renderSkinTab(null);
 }
 
-/* The head at the bottom of the rail opens this small popover: pick the
-   account the launcher plays with, sign in a new one, or jump to the full
-   account settings. */
+/* The head at the bottom of the rail unfolds this modal: the active account
+   as a hero tile, the other accounts to switch to, and the two account
+   actions. */
+let accountPopoverSig = "";
+let accountPopoverPaint = false;
+
+function accountPopoverSignature(accounts) {
+  return JSON.stringify(accounts.map((account) => [
+    account.id, account.name || "", account.label || "", account.type || "",
+    account.active ? 1 : 0, account.uuid || "",
+    S.mojang_skins !== false ? 1 : 0,
+  ]));
+}
+
+function placeAccountFlow(list, activeId, previousFlow, previousId) {
+  const row = list.querySelector(".account-popover-row.on");
+  if (!row) return;
+  const top = row.offsetTop;
+  const height = row.offsetHeight;
+  const flow = document.createElement("span");
+  flow.className = "account-popover-flow";
+  flow.dataset.account = activeId;
+  flow.setAttribute("aria-hidden", "true");
+  const reduce = window.matchMedia
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const moving = accountPopoverPaint && !reduce && previousFlow
+    && previousId !== activeId
+    && previousFlow.account === previousId
+    && Number.isFinite(previousFlow.top)
+    && Number.isFinite(previousFlow.height)
+    && previousFlow.height > 0;
+  if (moving) {
+    flow.style.top = `${previousFlow.top}px`;
+    flow.style.height = `${previousFlow.height}px`;
+    list.prepend(flow);
+    void flow.offsetHeight;
+  } else {
+    list.prepend(flow);
+  }
+  flow.style.top = `${top}px`;
+  flow.style.height = `${height}px`;
+}
+
 function renderAccountPopover() {
   const list = $("#account-popover-list");
   if (!list) return;
-  list.replaceChildren();
   const accounts = (S.accounts || []).filter(
     (account) => account.type !== "nexi");
+  const signature = accountPopoverSignature(accounts);
+  // Skip identical rebuilds: the optimistic switch already painted the list,
+  // and the backend state that follows must not restart the flow animation.
+  if (signature === accountPopoverSig) return;
+  accountPopoverSig = signature;
+  const oldFlow = list.querySelector(".account-popover-flow");
+  const oldActive = list.querySelector(".account-popover-row.on");
+  const previousId = oldActive ? oldActive.dataset.popoverAccount || "" : "";
+  const previousFlow = oldFlow ? (() => {
+    const listRect = list.getBoundingClientRect();
+    const flowRect = oldFlow.getBoundingClientRect();
+    return {
+      account: oldFlow.dataset.account || "",
+      top: flowRect.top - listRect.top + list.scrollTop,
+      height: flowRect.height,
+    };
+  })() : null;
+  list.replaceChildren();
+  const count = $("#account-popover-count");
+  if (count) {
+    count.textContent = accounts.length ? String(accounts.length) : "";
+    count.hidden = !accounts.length;
+  }
+  const addButton = $("#btn-account-popover-add");
+  if (addButton) addButton.hidden = !accounts.length;
   if (!accounts.length) {
     const empty = document.createElement("div");
     empty.className = "account-popover-empty";
@@ -492,66 +1433,99 @@ function renderAccountPopover() {
     row.type = "button";
     row.className = "account-popover-row" + (account.active ? " on" : "");
     row.dataset.popoverAccount = account.id;
-    row.setAttribute("aria-pressed", account.active ? "true" : "false");
     row.title = account.name;
-    row.appendChild(accountAvatar(account));
-    const text = document.createElement("span");
-    text.className = "setting-text";
-    const name = document.createElement("span");
-    name.className = "account-name";
-    name.textContent = account.name;
-    const hint = document.createElement("span");
-    hint.className = "hint";
-    hint.textContent = accountTypeLabel(account);
-    text.append(name, hint);
-    row.appendChild(text);
+    row.setAttribute("aria-pressed", account.active ? "true" : "false");
+    const rowMain = document.createElement("span");
+    rowMain.className = "account-popover-card-main";
+    rowMain.appendChild(accountAvatar(account));
+    const rowText = document.createElement("span");
+    rowText.className = "setting-text";
+    const rowName = document.createElement("span");
+    rowName.className = "account-name";
+    rowName.textContent = account.name;
+    const rowHint = document.createElement("span");
+    rowHint.className = "hint";
+    rowHint.textContent = accountTypeLabel(account);
+    rowText.append(rowName, rowHint);
+    rowMain.appendChild(rowText);
     if (account.active) {
       const check = document.createElement("span");
       check.className = "account-popover-check";
       check.title = "Active account";
       check.setAttribute("aria-label", "Active account");
       check.innerHTML = '<svg class="icon"><use href="#i-check"/></svg>';
-      row.appendChild(check);
+      rowMain.appendChild(check);
+    } else {
+      const use = document.createElement("span");
+      use.className = "account-popover-use";
+      use.textContent = "Use";
+      rowMain.appendChild(use);
     }
-    row.addEventListener("click", async () => {
-      if (!account.active) await selectAccount(account.id);
-      closeAccountPopover();
+    row.appendChild(rowMain);
+    row.addEventListener("click", () => {
+      // Keep the modal open; the active marker moves before the backend
+      // answers, so switching feels instant.
+      if (!account.active) selectAccount(account.id);
     });
     list.appendChild(row);
   }
+  const activeAccount = accounts.find((account) => account.active)
+    || accounts[0];
+  placeAccountFlow(list, activeAccount.id, previousFlow, previousId);
 }
+
+let accountPopoverCloseTimer = 0;
 
 function openAccountPopover(anchor) {
   const pop = $("#account-popover");
   if (!pop || !anchor) return;
+  clearTimeout(accountPopoverCloseTimer);
+  accountPopoverPaint = false;
+  pop.classList.remove("hidden", "is-closing");
   renderAccountPopover();
-  pop.classList.remove("hidden");
-  const rect = anchor.getBoundingClientRect();
-  const width = pop.offsetWidth;
-  const height = pop.offsetHeight;
-  // Prefer the right side of the rail, flip to the left when it would leave
-  // the window, then clamp both axes.
-  let left = rect.right + 10;
-  if (left + width > window.innerWidth - 8) {
-    left = rect.left - width - 10;
-  }
-  left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
-  const top = Math.max(8, Math.min(
-    rect.top + rect.height / 2 - height / 2,
-    window.innerHeight - height - 8));
+  accountPopoverPaint = true;
+  // The rail's head lives inside the modal as its close tile (6px inset plus
+  // a 1px border): the card is placed so that tile sits exactly on the head.
+  // Anchoring the bottom edge lets the panel grow upward as cards expand.
+  const head = anchor.querySelector(".skin-tab-head") || anchor;
+  const headRect = head.getBoundingClientRect();
+  const left = headRect.left - 7;
+  const bottom = window.innerHeight - (headRect.bottom + 7);
   pop.style.left = `${left}px`;
-  pop.style.top = `${top}px`;
+  pop.style.top = "auto";
+  pop.style.bottom = `${bottom}px`;
+  anchor.classList.add("is-open");
   anchor.setAttribute("aria-expanded", "true");
   const first = pop.querySelector(
-    ".account-popover-row, .account-popover-empty-action");
+    ".account-popover-row, .account-popover-add, .account-popover-empty-action");
   if (first) first.focus({ preventScroll: true });
 }
 
 function closeAccountPopover() {
   const pop = $("#account-popover");
-  if (pop) pop.classList.add("hidden");
   const anchor = $(".skin-tab");
   if (anchor) anchor.setAttribute("aria-expanded", "false");
+  if (!pop || pop.classList.contains("hidden")) {
+    if (anchor) anchor.classList.remove("is-open");
+    return;
+  }
+  const hadFocus = pop.contains(document.activeElement);
+  if (hadFocus && anchor) anchor.focus({ preventScroll: true });
+  clearTimeout(accountPopoverCloseTimer);
+  const finish = () => {
+    accountPopoverPaint = false;
+    pop.classList.remove("is-closing");
+    pop.classList.add("hidden");
+    if (anchor) anchor.classList.remove("is-open");
+  };
+  const reduce = window.matchMedia
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reduce) {
+    finish();
+    return;
+  }
+  pop.classList.add("is-closing");
+  accountPopoverCloseTimer = setTimeout(finish, 240);
 }
 
 function toggleAccountPopover(anchor) {
@@ -588,14 +1562,41 @@ function fillAccount() {
 }
 
 
+function paintAccountSwitch(activeId) {
+  for (const account of S.accounts || []) {
+    account.active = account.id === activeId;
+  }
+  S.active_account = activeId;
+  // Updates the rail's head and name plus the open accounts modal.
+  if (typeof syncSideAccount === "function") syncSideAccount();
+  if (screen === "settings") renderAccountList(S.accounts || []);
+}
+
+let accountSwitchSeq = 0;
+
 async function selectAccount(accountId) {
+  const accounts = S.accounts || [];
+  const target = accounts.find((account) => account.id === accountId);
+  if (!target || target.active) return;
+  const previousId = (accounts.find((account) => account.active) || {}).id || "";
+  const token = ++accountSwitchSeq;
+  // Move the active marker right away instead of waiting for the backend.
+  paintAccountSwitch(accountId);
+  setStatus("Active account switched.");
   const result = await call("account_select", accountId);
+  // A newer click won the race: let its result stand.
+  if (token !== accountSwitchSeq) return;
   if (!result || !result.ok) {
+    if (result && result.state) {
+      applyState(result.state);
+    } else {
+      paintAccountSwitch(previousId);
+    }
     setStatus((result && result.error) || "Could not switch accounts.", true);
     return;
   }
   if (result.state) applyState(result.state);
-  setStatus("Active account switched.");
+  else paintAccountSwitch(accountId);
 }
 
 const accountDrag = { row: null, startY: 0, grab: 0, shift: 0, active: false };
@@ -851,6 +1852,24 @@ async function changeBuildsPosition(position) {
   setStatus(position === "profiles"
     ? "Builds moved into the Profiles tab."
     : "Builds are back in the sidebar.");
+}
+
+async function changeHeaderPosition(position) {
+  if (!HEADER_POSITIONS.includes(position)) return;
+  S.header_position = position;
+  applyHeaderPosition(position);
+  fillAppearanceOptions();
+  const result = await call("set_header_position", position);
+  if (!result || !result.ok) {
+    setStatus((result && result.error)
+      || "Could not save the build header position.", true);
+    if (result && result.state) applyState(result.state);
+    return;
+  }
+  if (result.state) applyState(result.state);
+  setStatus(position === "right"
+    ? "Build header moved to the right side."
+    : "Build header is back on top.");
 }
 
 async function changeLanguage(language) {
@@ -1224,6 +2243,175 @@ async function useAutoJava() {
   setStatus("Java set to automatic.");
 }
 
+/* Custom Java runtimes (Eclipse Temurin) downloaded from Settings → Game. */
+const javaDownloadState = {
+  open: false,
+  loading: false,
+  installing: "",
+  data: null,
+  error: "",
+  status: "",
+};
+
+async function refreshJavaCatalog(keepError = false) {
+  javaDownloadState.loading = true;
+  if (!keepError) javaDownloadState.error = "";
+  renderJavaDownloadModal();
+  let result;
+  try {
+    result = await call("java_custom_list");
+  } catch (error) {
+    result = { ok: false, error: String(error) };
+  }
+  javaDownloadState.loading = false;
+  if (!result || !result.ok) {
+    javaDownloadState.error = (result && result.error)
+      || "Could not load the Java list.";
+  } else {
+    javaDownloadState.data = result;
+  }
+  renderJavaDownloadModal();
+}
+
+function renderJavaDownloadModal() {
+  const modal = $("#java-download-modal");
+  const list = $("#java-version-list");
+  if (!modal || !list) return;
+  const status = $("#java-download-status");
+  if (status) {
+    status.textContent = javaDownloadState.error || javaDownloadState.status;
+    status.classList.toggle("error", Boolean(javaDownloadState.error));
+  }
+  list.replaceChildren();
+  const data = javaDownloadState.data;
+  if (javaDownloadState.loading && !data) {
+    list.appendChild(elem("div", "template-empty",
+      "Checking installed Java versions…"));
+    return;
+  }
+  if (!data) {
+    list.appendChild(elem("div", "template-empty",
+      "No Java versions available."));
+    return;
+  }
+  const installed = new Map((data.installed || [])
+    .map((item) => [String(item.feature), item]));
+  for (const item of data.available || []) {
+    const feature = String(item.feature || "");
+    const info = installed.get(feature);
+    const row = elem("div",
+      `java-version-row${info && info.active ? " active" : ""}`);
+    const icon = elem("span", "java-version-icon");
+    icon.innerHTML = '<svg class="icon"><use href="#i-download"/></svg>';
+    const body = elem("div", "java-version-info");
+    body.appendChild(elem("span", "java-version-name",
+      item.label || `Java ${feature}`));
+    body.appendChild(elem("span", "java-version-note",
+      info ? `${info.version || ""} · ${info.path || ""}` : (item.note || "")));
+    if (info && info.active) {
+      body.appendChild(elem("span", "java-version-badge", "In use"));
+    }
+    const actions = elem("div", "java-version-actions");
+    const busy = javaDownloadState.installing === feature;
+    if (info) {
+      if (!info.active) {
+        const useButton = templateIconButton("Use", "i-check", "btn ghost sm");
+        useButton.disabled = Boolean(javaDownloadState.installing);
+        useButton.addEventListener("click", () => useDownloadedJava(info.path));
+        actions.appendChild(useButton);
+      }
+      const removeButton = templateIconButton("Remove", "i-trash",
+        "btn ghost sm");
+      removeButton.disabled = Boolean(javaDownloadState.installing);
+      removeButton.addEventListener("click", () => removeDownloadedJava(feature));
+      actions.appendChild(removeButton);
+    } else {
+      const downloadButton = templateIconButton(
+        busy ? "Downloading…" : "Download",
+        busy ? "i-spinner" : "i-download", "btn primary sm");
+      downloadButton.disabled = Boolean(javaDownloadState.installing);
+      downloadButton.addEventListener("click", () => downloadCustomJava(feature));
+      actions.appendChild(downloadButton);
+    }
+    row.append(icon, body, actions);
+    list.appendChild(row);
+  }
+}
+
+async function downloadCustomJava(feature) {
+  if (javaDownloadState.installing) return;
+  javaDownloadState.installing = feature;
+  javaDownloadState.error = "";
+  javaDownloadState.status = `Downloading Java ${feature}… this can take a minute.`;
+  renderJavaDownloadModal();
+  let result;
+  try {
+    result = await call("java_custom_install", feature);
+  } catch (error) {
+    result = { ok: false, error: String(error) };
+  }
+  javaDownloadState.installing = "";
+  if (result && result.state) applyState(result.state);
+  if (!result || !result.ok) {
+    javaDownloadState.status = "";
+    javaDownloadState.error = (result && result.error) || "Java download failed.";
+    await refreshJavaCatalog(true);
+    return;
+  }
+  javaDownloadState.status = result.message || `Java ${feature} downloaded.`;
+  setStatus(javaDownloadState.status);
+  await refreshJavaCatalog();
+}
+
+async function useDownloadedJava(path) {
+  if (!path) return;
+  const result = await call("set_java", path);
+  if (result && result.state) applyState(result.state);
+  if (result && result.ok) {
+    javaDownloadState.status = result.state && result.state.java
+      ? `Java set: ${result.state.java}` : "Java selected.";
+    setStatus(javaDownloadState.status);
+    await refreshJavaCatalog();
+  } else {
+    javaDownloadState.status = "";
+    javaDownloadState.error = (result && result.error) || "Could not select Java.";
+    renderJavaDownloadModal();
+  }
+}
+
+async function removeDownloadedJava(feature) {
+  if (javaDownloadState.installing) return;
+  const result = await call("java_custom_remove", feature);
+  if (result && result.state) applyState(result.state);
+  if (!result || !result.ok) {
+    javaDownloadState.status = "";
+    javaDownloadState.error = (result && result.error) || "Could not remove Java.";
+    await refreshJavaCatalog(true);
+    return;
+  }
+  javaDownloadState.status = result.message || `Java ${feature} removed.`;
+  await refreshJavaCatalog();
+}
+
+function openJavaDownloadModal() {
+  const modal = $("#java-download-modal");
+  if (!modal) return;
+  javaDownloadState.open = true;
+  javaDownloadState.error = "";
+  javaDownloadState.status = "";
+  modal.classList.remove("hidden");
+  document.body.classList.add("version-picker-open");
+  refreshJavaCatalog();
+}
+
+function closeJavaDownloadModal() {
+  const modal = $("#java-download-modal");
+  if (!modal) return;
+  javaDownloadState.open = false;
+  modal.classList.add("hidden");
+  document.body.classList.remove("version-picker-open");
+}
+
 let playBusy = false;
 
 function runningSlugs() {
@@ -1311,24 +2499,20 @@ function syncPlay() {
   if (playIcon) setIconHref(playIcon, starting ? "i-stop" : "i-play");
   const stop = $("#btn-stop");
   const restart = $("#btn-restart");
-  const kill = $("#btn-kill");
-  stop.disabled = playBusy || !showRunning || stopping;
-  stop.title = stopping ? "Closing the game and saving the world" : "Stop the game";
+  // After Stop the same control becomes the forced Kill action: its label
+  // changes instead of adding a second button next to it.
+  stop.disabled = playBusy || !showRunning;
+  stop.classList.toggle("danger", stopping);
+  stop.classList.toggle("ghost", !stopping);
+  stop.title = stopping ? "Force kill the game" : "Stop the game";
   const stopLabel = $("#stop-label");
-  if (stopLabel) stopLabel.textContent = stopping ? "Stopping…" : "Stop";
+  if (stopLabel) stopLabel.textContent = stopping ? "Kill" : "Stop";
+  const stopIcon = $("#stop-icon");
+  if (stopIcon) setIconHref(stopIcon, stopping ? "i-x" : "i-stop");
   restart.classList.toggle("hidden", stopping);
   restart.disabled = playBusy || !showRunning || stopping;
-  kill.classList.toggle("hidden", !stopping);
-  kill.disabled = playBusy || !stopping;
-  const quick = $("#btn-quick-optimize");
-  if (quick) {
-    const optimized = Boolean(S.instance && S.instance.optimize
-      && S.instance.optimize.applied);
-    quick.classList.toggle("hidden", optimized);
-    gateControl(quick, showRunning
-      ? "Stop the game before optimizing." : "");
-  }
   if (typeof syncHome === "function") syncHome();
+  if (typeof renderLauncherActivity === "function") renderLauncherActivity();
 }
 
 async function cancelLaunch(slug) {
@@ -1424,13 +2608,77 @@ async function stopGame() {
   setStatus(result.message || "Closing the game and saving the world…");
 }
 
-async function killGame() {
-  if (playBusy || !S.instance) return;
-  const slug = S.instance.slug;
-  if (!isInstanceRunning(slug)) return;
+/* Forced termination skips Minecraft's save-on-close path, so Kill opens a
+   warning first and only the confirmation actually kills the process. */
+let killDialogSlug = "";
+
+function runningKillTarget() {
+  if (S.instance && isInstanceRunning(S.instance.slug)) return S.instance.slug;
+  const running = runningSlugs();
+  return running.length ? running[0] : "";
+}
+
+function openKillConfirm(slug) {
+  if (playBusy) return;
+  const target = slug || runningKillTarget();
+  const modal = $("#kill-modal");
+  if (!target || !isInstanceRunning(target) || !modal) return;
+  killDialogSlug = target;
+  modal.classList.remove("hidden");
+  if (typeof syncDialogOpen === "function") syncDialogOpen();
+  const cancel = $("#btn-kill-cancel");
+  if (cancel) cancel.focus();
+}
+
+function closeKillConfirm() {
+  const modal = $("#kill-modal");
+  if (!modal || modal.classList.contains("hidden")) return;
+  modal.classList.add("hidden");
+  killDialogSlug = "";
+  if (typeof syncDialogOpen === "function") syncDialogOpen();
+}
+
+function confirmKill() {
+  const target = killDialogSlug;
+  closeKillConfirm();
+  if (target) killGame(target);
+}
+
+function initKillDialog() {
+  const modal = $("#kill-modal");
+  if (!modal) return;
+  modal.addEventListener("click", (event) => {
+    if (event.target.closest("[data-kill-close]")) closeKillConfirm();
+  });
+  const cancel = $("#btn-kill-cancel");
+  if (cancel) cancel.addEventListener("click", closeKillConfirm);
+  const confirm = $("#btn-kill-confirm");
+  if (confirm) confirm.addEventListener("click", confirmKill);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !modal.classList.contains("hidden")) {
+      event.preventDefault();
+      closeKillConfirm();
+    }
+  });
+}
+
+async function killGame(slug) {
+  if (playBusy) return;
+  const target = slug || (S.instance ? S.instance.slug : "");
+  if (!target || !isInstanceRunning(target)) return;
   playBusy = true;
   syncPlay();
   setStatus("Killing the game…");
+  // The backend kills the selected profile, so make sure the target is the
+  // active one when Kill was pressed from Home for another build.
+  if (S.instance && S.instance.slug !== target) {
+    try {
+      await selectProfileSilently(target);
+    } catch (error) {
+      /* Fall through: the backend still answers with an error if it cannot
+         address the profile. */
+    }
+  }
   let result;
   try {
     result = await call("game_kill");
@@ -1443,13 +2691,15 @@ async function killGame() {
     setStatus((result && result.error) || "Could not kill the game.", true);
     return;
   }
-  clearRunning(slug);
-  clearStarting(slug);
-  if (typeof finishLaunchTask === "function") finishLaunchTask(slug);
+  clearRunning(target);
+  clearStarting(target);
+  if (typeof finishLaunchTask === "function") finishLaunchTask(target);
   syncPlay();
   setStatus(result.message || "Game killed.");
   if (typeof maybeReloadHome === "function") maybeReloadHome();
 }
+
+initKillDialog();
 
 async function restartGame() {
   if (playBusy || !S.instance) return;

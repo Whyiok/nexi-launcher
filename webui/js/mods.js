@@ -40,28 +40,87 @@ function contentFolder(kind = mods.kind) {
   return CONTENT_FOLDERS[kind] || "mods";
 }
 
+/* The Mods page normally works on the selected build. Opened from a template
+   editor, the same page works on that template's folder instead. */
+function modsTemplateTarget() {
+  return typeof modsTemplate !== "undefined" && modsTemplate
+    && modsTemplate.id ? modsTemplate : null;
+}
+
+function modsTargetSlug() {
+  const tpl = modsTemplateTarget();
+  if (tpl) return `tpl:${tpl.id}`;
+  return S.instance ? String(S.instance.slug || "") : "";
+}
+
+function modsTargetKey() {
+  const tpl = modsTemplateTarget();
+  if (tpl) return `tpl:${tpl.id}`;
+  return instanceKey();
+}
+
+function modsTargetName() {
+  const tpl = modsTemplateTarget();
+  if (tpl) return String(tpl.name || "Template");
+  return S.instance ? String(S.instance.name || S.instance.slug || "") : "";
+}
+
+function modsTargetPath() {
+  const tpl = modsTemplateTarget();
+  if (tpl) return String(tpl.path || "");
+  return S.instance && S.instance.path ? String(S.instance.path) : "";
+}
+
+function modsTargetGame() {
+  const tpl = modsTemplateTarget();
+  if (tpl) return String(tpl.base || "");
+  return S.instance ? String(S.instance.base || "") : "";
+}
+
+function modsTargetLoader() {
+  const tpl = modsTemplateTarget();
+  if (tpl) {
+    const loader = String(tpl.loader || "any").toLowerCase();
+    return MOD_LOADERS.includes(loader) ? loader : "any";
+  }
+  return S.instance ? String(S.instance.loader || "any") : "any";
+}
+
+function modsTargetExists() {
+  return Boolean(S.instance || modsTemplateTarget());
+}
+
+function modsTargetIsTemplate() {
+  return Boolean(modsTemplateTarget());
+}
+
 function installDestinationFor(context) {
   if (!context || context.kind === "modpack") {
     return { modpack: true, build: "", folder: "", relative: "", full: "" };
   }
   const folder = contentFolder(context.kind);
   const relative = `minecraft/${folder}`;
-  const inst = S.instance
+  const tpl = modsTemplateTarget();
+  const inst = !tpl && S.instance
     && String(S.instance.slug || "") === String(context.instanceSlug || "")
     ? S.instance : null;
   const build = context.instanceName
     || (inst ? String(inst.name || inst.slug || "") : "");
-  const root = inst && inst.path
-    ? String(inst.path).replace(/[\\/]+$/, "") : "";
+  const rawRoot = tpl ? String(tpl.path || "")
+    : (inst && inst.path ? String(inst.path) : "");
+  const root = rawRoot.replace(/[\\/]+$/, "");
   const sep = root.includes("\\") ? "\\" : "/";
   const full = root ? `${root}${sep}${folder}` : relative;
-  return { modpack: false, build, folder, relative, full };
+  return { modpack: false, build, folder, relative, full, template: Boolean(tpl) };
 }
 
 function installStartText(context, title) {
   const dest = installDestinationFor(context);
   if (dest.modpack) return `Preparing ${title} — this can take a while…`;
-  return `Installing ${title} into ${dest.build} → ${dest.relative}…`;
+  const where = dest.template
+    ? `template ${dest.build} → ${dest.relative}`
+    : `${dest.build} → ${dest.relative}`;
+  return `Installing ${title} into ${where}…`;
 }
 
 function installBatchStartText(context, count) {
@@ -107,10 +166,8 @@ function contentNoticeTitle(kind, action) {
 
 
 function captureInstallContext() {
-  const instance = S.instance;
-  const instanceSlug = instance ? String(instance.slug || "") : "";
-  const instanceName = instance
-    ? String(instance.name || instance.slug || "") : "";
+  const instanceSlug = modsTargetSlug();
+  const instanceName = modsTargetName();
   return {
     kind: mods.kind,
     loader: mods.loader,
@@ -118,11 +175,12 @@ function captureInstallContext() {
     source: mods.source,
     instanceSlug,
     instanceName,
-    instanceKey: instanceKey(),
+    template: modsTargetIsTemplate(),
+    instanceKey: modsTargetKey(),
     browserKey: browserKey(),
     viewSeq: mods.viewSeq,
     operationKey: JSON.stringify([
-      mods.kind, mods.source, instanceKey(), mods.loader, mods.game,
+      mods.kind, mods.source, modsTargetKey(), mods.loader, mods.game,
     ]),
   };
 }
@@ -158,9 +216,8 @@ function setInstallBusy(context, busy, hit) {
 
 function installContextIsCurrent(context) {
   return browserKey() === context.browserKey
-    && instanceKey() === context.instanceKey
-    && String(S.instance ? S.instance.slug || "" : "")
-      === context.instanceSlug
+    && modsTargetKey() === context.instanceKey
+    && modsTargetSlug() === context.instanceSlug
     && mods.kind === context.kind && mods.source === context.source
     && mods.loader === context.loader && mods.game === context.game
     && mods.viewSeq === context.viewSeq;
@@ -193,7 +250,8 @@ function browserEmptyText() {
       + "key in Settings → Network.";
   }
   const where = mods.kind === "modpack"
-    ? " — it installs as a new profile" : " for this profile";
+    ? " — it installs as a new profile"
+    : (modsTargetIsTemplate() ? " for this template" : " for this profile");
   return `Search ${browserSourceLabel()} to find ${meta.plural}${where}.`;
 }
 
@@ -311,7 +369,7 @@ function initMods(forceKind) {
     mods.kind = forceKind;
     mods.key = "";
   }
-  const profile = instanceKey();
+  const profile = modsTargetKey();
   if (mods.profile !== profile) {
     saveBrowserState();
     mods.profile = profile;
@@ -390,17 +448,17 @@ function setBrowserSource(source) {
   renderHits();
   showModInfo(null);
   syncMods();
-  if (S.instance || mods.kind === "modpack") searchMods();
+  if (modsTargetExists() || mods.kind === "modpack") searchMods();
 }
 
 function defaultModsLoader() {
-  return S.instance
-    && ["fabric", "forge", "neoforge"].includes(S.instance.loader)
-    ? S.instance.loader : "any";
+  const loader = modsTargetLoader();
+  return ["fabric", "forge", "neoforge", "quilt"].includes(loader)
+    ? loader : "any";
 }
 
 function defaultModsGame() {
-  return S.instance ? String(S.instance.base || "") : "";
+  return modsTargetGame();
 }
 
 /* The loader picker is a dropdown now. It is hidden for content kinds that
@@ -483,7 +541,7 @@ function setBrowserKind(kind) {
   updateScreenHeads();
   syncMods();
   const meta = CONTENT_KINDS[kind];
-  if (!S.instance && kind !== "modpack") {
+  if (!modsTargetExists() && kind !== "modpack") {
     setStatus(`Select a profile to browse ${meta.plural}.`);
     setScreen("profiles");
     return;
@@ -493,9 +551,11 @@ function setBrowserKind(kind) {
 
 function openBrowser(kind) {
   if (kind === "modpack") {
+    modsTemplate = null;
     setScreen("modpacks");
     return;
   }
+  modsTemplate = null;
   if (CONTENT_KINDS[kind]) {
     // Browse mods / resource packs / shaders in the profile pane always opens
     // on that profile's version and loader so the results are compatible with
@@ -523,7 +583,7 @@ function runPendingSearch() {
 }
 
 async function searchMods(more = false, keepChecked = false) {
-  if (!S.instance && mods.kind !== "modpack") return;
+  if (!modsTargetExists() && mods.kind !== "modpack") return;
   if (more) {
     if (mods.busy || mods.loadingMore || !mods.hits.length
         || mods.hits.length >= mods.total) {
@@ -562,7 +622,7 @@ async function searchMods(more = false, keepChecked = false) {
   syncMods();
   const result = await call("content_search", mods.kind, mods.query || "",
                             mods.loader, mods.offset, mods.game,
-                            mods.source);
+                            mods.source, modsTargetSlug());
   if (request !== mods.searchSeq) return;
   if (more) {
     mods.loadingMore = false;
@@ -663,8 +723,7 @@ function resetRowStatusState() {
 }
 
 function rowUpdatesKey(context) {
-  const loader = S.instance ? S.instance.loader || "any" : "any";
-  return `${context.instanceSlug}|${loader}`;
+  return `${context.instanceSlug}|${modsTargetLoader()}`;
 }
 
 function rowStatusFor(hit) {
@@ -684,8 +743,9 @@ async function fetchContentStatus(context, hit) {
 
 async function fetchModUpdates(context) {
   if (context.kind !== "mod" || !context.instanceSlug) return new Map();
+  if (context.template) return new Map();
   try {
-    const loader = S.instance ? S.instance.loader || "any" : "any";
+    const loader = modsTargetLoader();
     const result = await call("mods_check_updates", loader,
       context.instanceSlug);
     if (!result || !result.ok) return new Map();
@@ -703,7 +763,7 @@ async function fetchModUpdates(context) {
    whether a newer compatible version exists) so each card can show its own
    Install / Uninstall / Update action. */
 async function refreshRowStatuses(force = false) {
-  if (mods.kind === "modpack" || !S.instance) {
+  if (mods.kind === "modpack" || !modsTargetExists()) {
     updateRowActions();
     return;
   }
@@ -1019,7 +1079,7 @@ function bindInstallPicker() {
 }
 
 async function openInstallVersionPicker(hit) {
-  if (!hit || mods.kind !== "mod" || !S.instance) return;
+  if (!hit || mods.kind !== "mod" || !modsTargetExists()) return;
   const modal = $("#mod-install-version-modal");
   if (!modal) return;
   bindInstallPicker();
@@ -1058,9 +1118,9 @@ async function openInstallVersionPicker(hit) {
   let result = null;
   try {
     result = await call("mods_versions_available", hit.project_id,
-      S.instance.loader || "any",
+      modsTargetLoader(),
       hit.source || mods.source || "modrinth",
-      S.instance.slug || "", "", "1");
+      modsTargetSlug(), "", "1");
   } catch (error) {
     result = { ok: false, error: error && error.message
       ? error.message : String(error) };
@@ -1135,7 +1195,7 @@ function paintRowActions(row, hit) {
       installing ? "i-spinner" : "i-plus", () => installRowHit(hit));
     button.disabled = busy;
     if (installing) button.classList.add("installing");
-    const reason = mods.kind !== "modpack" && !S.instance
+    const reason = mods.kind !== "modpack" && !modsTargetExists()
       ? "Select a profile before installing."
       : (mods.kind === "mod" && !modsAllowed()
         ? "This profile is vanilla — install Fabric, Forge or NeoForge to use mods."
@@ -2300,7 +2360,7 @@ function syncFullPageActions() {
           ? `Install into ${dest.build} → ${dest.relative}`
           : "Select a build before installing."));
     if (installing) button.classList.add("installing");
-    const reason = mods.kind !== "modpack" && !S.instance
+    const reason = mods.kind !== "modpack" && !modsTargetExists()
       ? "Select a profile before installing."
       : (mods.kind === "mod" && !modsAllowed()
         ? "This profile is vanilla — install Fabric, Forge or NeoForge to use mods."
@@ -2683,7 +2743,7 @@ function syncMods() {
   // Browsing stays available while a download from another screen runs.
   const search = $("#btn-mod-search");
   search.disabled = false;
-  gateControl(search, needsProfile && !S.instance
+  gateControl(search, needsProfile && !modsTargetExists()
     ? "Select a profile before searching mods." : "");
   // Keep Install visible while boxes are ticked, even if the row whose
   // details are open happens to be installed already.

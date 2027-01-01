@@ -276,6 +276,12 @@ fn contents_mods(root: &Path) -> Vec<Value> {
 }
 
 fn instance_game(state: &Arc<AppState>, instance_slug: &str) -> (Option<Value>, String, String) {
+    if let Some(id) = instance_slug.trim().strip_prefix("tpl:") {
+        return match super::create::template_instance_info(id) {
+            Some((instance, game, detected)) => (Some(instance), game, detected),
+            None => (None, String::new(), "any".to_string()),
+        };
+    }
     let instance = {
         let core = state.core.lock().unwrap();
         if !instance_slug.is_empty() {
@@ -1482,6 +1488,12 @@ fn mods_update_value(
                 title
             }
         };
+        if util::truthy(entry.get("locked")) {
+            return Ok(json!({
+                "ok": false,
+                "error": format!("{name} is locked to its current version. Unlock it to update."),
+            }));
+        }
         if !catalogue_id(&project) {
             return Ok(json!({
                 "ok": false,
@@ -1799,6 +1811,7 @@ fn mods_update_all(state: &Arc<AppState>, args: &[Value]) -> Value {
         let mut updated: Vec<String> = Vec::new();
         let mut skipped: Vec<String> = Vec::new();
         let mut failed: Vec<String> = Vec::new();
+        let mut locked: Vec<String> = Vec::new();
         let total = tracked.len();
         vcs::auto_backup_quiet(
             &root,
@@ -1816,6 +1829,10 @@ fn mods_update_all(state: &Arc<AppState>, args: &[Value]) -> Value {
                     title
                 }
             };
+            if util::truthy(entry.get("locked")) {
+                locked.push(name);
+                continue;
+            }
             status(
                 state,
                 "mods",
@@ -1892,6 +1909,9 @@ fn mods_update_all(state: &Arc<AppState>, args: &[Value]) -> Value {
         if !skipped.is_empty() {
             parts.push(format!("{} already up to date", skipped.len()));
         }
+        if !locked.is_empty() {
+            parts.push(format!("{} locked", locked.len()));
+        }
         if !failed.is_empty() {
             parts.push(format!("{} failed", failed.len()));
         }
@@ -1906,11 +1926,57 @@ fn mods_update_all(state: &Arc<AppState>, args: &[Value]) -> Value {
             "message": message,
             "updated": updated.len(),
             "skipped": skipped.len(),
+            "locked": locked.len(),
             "failed": failed.len(),
         })
     })();
     busy_event(state, "mods", false);
     outcome
+}
+
+fn mods_set_locked(state: &Arc<AppState>, args: &[Value]) -> Value {
+    let project_id = arg_str(args, 0);
+    let slug = arg_str(args, 1);
+    let locked = util::truthy(args.get(2));
+    let instance_slug = arg_str(args, 3);
+    let (instance, game, detected) = instance_game(state, &instance_slug);
+    let Some(instance) = instance else {
+        return json!({"ok": false, "error": "No profile selected."});
+    };
+    let root = PathBuf::from(util::str_of(instance.get("_root")));
+    let loader = profile_loader("", &detected);
+    let Some(entry_value) = installed_mod_entry(&root, &project_id, &slug) else {
+        return json!({
+            "ok": false,
+            "error": "This mod is not linked to Modrinth yet, so its updates cannot be locked.",
+        });
+    };
+    let entry_map = json_object(&entry_value);
+    let (project, entry) = ensure_entry_project(&root, &project_id, &entry_map, &game, &loader, None);
+    let name = {
+        let title = truthy_str(entry.get("title"));
+        if title.is_empty() {
+            "This mod".to_string()
+        } else {
+            title
+        }
+    };
+    let mut updated = entry.clone();
+    if locked {
+        updated.insert("locked".into(), json!(true));
+    } else {
+        updated.remove("locked");
+    }
+    let mut entries = Map::new();
+    entries.insert(project.clone(), Value::Object(updated));
+    merge_mods_state(&root, entries);
+    let message = if locked {
+        format!("{name} is locked to its current version.")
+    } else {
+        format!("{name} can be updated again.")
+    };
+    status(state, "mods", &message, false);
+    json!({"ok": true, "locked": locked, "message": message})
 }
 
 fn mods_check_updates(state: &Arc<AppState>, args: &[Value]) -> Value {
@@ -3903,6 +3969,7 @@ pub fn dispatch(
         "mods_versions_available" => mods_versions_available(state, args),
         "mods_change_version" => mods_change_version(state, args),
         "mods_toggle" => mods_toggle(state, args),
+        "mods_set_locked" => mods_set_locked(state, args),
         "mods_conflicts" => mods_conflicts(state, args),
         "mods_ignore_conflict" => mods_ignore_conflict(state, args),
         "mods_fix_conflicts" => mods_fix_conflicts(state, args),

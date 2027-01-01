@@ -145,6 +145,7 @@ function runProfileMenuAction(action) {
     case "icon": setProfileIcon(); break;
     case "edit": openEditProfile(); break;
     case "duplicate": duplicateProfile(); break;
+    case "shortcut": createProfileShortcut(); break;
     case "backup": backupWorlds(); break;
     case "export": openExportModal(); break;
     case "verify": verifyFiles(); break;
@@ -359,9 +360,16 @@ function renderProfiles() {
   paintProfileSelection(S.selected);
 
   const has = !!S.instance;
+  if (typeof syncBuildSide === "function") syncBuildSide();
   $("#profile-empty").classList.toggle("hidden", has);
   $("#profile-detail").classList.toggle("hidden", !has);
   if (has) fillDetail(S.instance);
+}
+
+/* The right-side build card is only shown while a build exists. */
+function syncBuildSide() {
+  const aside = $("#build-side");
+  if (aside) aside.classList.toggle("empty", !S.instance);
 }
 
 function fillDetailBanner(inst) {
@@ -396,6 +404,24 @@ function fillDetailBanner(inst) {
 }
 
 function fillDetail(inst, options = {}) {
+  const headIcon = $("#detail-head-icon");
+  if (headIcon) {
+    headIcon.replaceChildren();
+    if (inst.icon) {
+      const img = new Image();
+      img.alt = "";
+      img.decoding = "async";
+      img.src = inst.icon;
+      img.addEventListener("error", () => {
+        if (headIcon.contains(img)) {
+          headIcon.replaceChildren(defaultBuildIcon());
+        }
+      });
+      headIcon.appendChild(img);
+    } else {
+      headIcon.appendChild(defaultBuildIcon());
+    }
+  }
   $("#detail-name").textContent = inst.name;
   const loader = inst.loader === "any"
     ? "vanilla" : (LOADER_LABELS[inst.loader] || inst.loader);
@@ -410,6 +436,7 @@ function fillDetail(inst, options = {}) {
 
   renderPaneAccount(inst);
   renderPaneJavaArgs(inst);
+  renderPanePreCommands(inst);
   $("#pane-ram-value").textContent = `${S.ram} GB`;
   $("#pane-java").textContent = S.java ? S.java.split(/[\\/]/).pop() : "Automatic";
   $("#pane-java").title = S.java || "Downloaded automatically for each version";
@@ -1234,8 +1261,6 @@ function initOptimizeModal() {
   $("#btn-optimize-cancel").addEventListener("click", closeOptimizeModal);
   $("#btn-optimize-apply").addEventListener("click", applyOptimizePlan);
   $("#btn-pane-optimize-off").addEventListener("click", openOptimizeDisable);
-  const quick = $("#btn-quick-optimize");
-  if (quick) quick.addEventListener("click", optimizeProfile);
   $("#optimize-modal").addEventListener("click", (event) => {
     if (event.target.hasAttribute("data-optimize-close")) closeOptimizeModal();
   });
@@ -1710,9 +1735,43 @@ async function savePaneJavaArgs() {
   else await refreshState();
 }
 
+function renderPanePreCommands(inst) {
+  const field = $("#pane-pre-commands");
+  if (!field) return;
+  const stored = Array.isArray(inst.pre_commands)
+    ? inst.pre_commands.join("\n") : "";
+  if (document.activeElement !== field) field.value = stored;
+  field.title = stored || "Commands run before the game starts.";
+}
+
 function initPaneJavaArgs() {
   const field = $("#pane-java-args");
   if (!field) return;
+  const preField = $("#pane-pre-commands");
+  if (preField) {
+    let preTimer = 0;
+    const savePre = async () => {
+      if (!S.instance) return;
+      clearTimeout(preTimer);
+      const slug = S.instance.slug || "";
+      const result = await call("instance_set_pre_commands", preField.value || "");
+      if (result && !result.ok && result.cancelled) return;
+      if (!S.instance || (S.instance.slug || "") !== slug) return;
+      if (!result || !result.ok) {
+        setStatus((result && result.error)
+          || "Could not save pre-load commands.", true);
+        return;
+      }
+      setStatus(result.message || "Pre-load commands saved.");
+      if (result.state) applyState(result.state);
+      else await refreshState();
+    };
+    preField.addEventListener("input", () => {
+      clearTimeout(preTimer);
+      preTimer = setTimeout(savePre, 900);
+    });
+    preField.addEventListener("blur", savePre);
+  }
   field.addEventListener("input", queuePaneJavaArgs);
   field.addEventListener("blur", () => {
     clearTimeout(paneJavaArgsTimer);
@@ -2484,7 +2543,7 @@ function modFileText(mod) {
 function modProjectSub(mod) {
   const loader = mod.loader
     ? (LOADER_LABELS[mod.loader] || mod.loader) : "";
-  return [loader, mod.tracked ? "" : "untracked",
+  return [loader, mod.tracked ? (mod.locked ? "locked" : "") : "untracked",
           fmtSize(mod.size)].filter(Boolean).join(" · ");
 }
 
@@ -2520,10 +2579,13 @@ function syncUpdateBadge() {
   const list = (detail.contents && detail.contents.mods) || [];
   const present = new Set(list.map((mod) =>
     String(mod.filename || "").replace(/\.disabled$/i, "")));
+  const locked = new Set(list.filter((mod) => mod.locked).map((mod) =>
+    String(mod.filename || "").replace(/\.disabled$/i, "")));
   let count = 0;
   for (const [filename, row] of Object.entries(paneUpdates.map || {})) {
     if (!row || !row.update_available) continue;
-    if (present.has(String(filename).replace(/\.disabled$/i, ""))) count += 1;
+    const name = String(filename).replace(/\.disabled$/i, "");
+    if (present.has(name) && !locked.has(name)) count += 1;
   }
   badge.textContent = count ? String(count) : "";
   badge.classList.toggle("hidden", !count);
@@ -2536,6 +2598,7 @@ function paintModRow(mod) {
   const off = mod.enabled === false;
   if (mod._row) {
     mod._row.classList.toggle("off", off);
+    mod._row.classList.toggle("locked", !!mod.locked);
     if (mod.filename) mod._row.dataset.modFile = mod.filename;
   }
   if (mod._switch) {
@@ -2616,6 +2679,7 @@ function modRowSignature(mod, update) {
       mod.icon_url ? 1 : 0,
       mod.icon ? 1 : 0,
       mod.tracked ? 1 : 0,
+      mod.locked ? 1 : 0,
       update && update.update_available ? 1 : 0,
       (update && update.latest_version) || "",
     ]).join("|");
@@ -2625,6 +2689,7 @@ function buildModRow(mod) {
   const row = elem("div", "pane-row mod-table-row");
   row.dataset.modFile = mod.filename;
   if (mod.enabled === false) row.classList.add("off");
+  if (mod.locked) row.classList.add("locked");
   const ticked = modSelection.names.has(mod.filename);
   if (ticked) row.classList.add("checked");
 
@@ -2658,7 +2723,17 @@ function buildModRow(mod) {
 
   const update = modUpdateFor(mod);
   const actions = elem("div", "pane-row-actions mod-table-actions");
-  if (update && update.update_available) {
+  if (mod.tracked) {
+    const lockTitle = mod.locked ? "Unlock updates" : "Lock updates";
+    const lockButton = paneRowActionButton("i-lock", lockTitle,
+      () => togglePaneModLock(mod));
+    lockButton.classList.add("pane-row-lock");
+    lockButton.classList.toggle("on", !!mod.locked);
+    lockButton.setAttribute("aria-pressed", mod.locked ? "true" : "false");
+    lockButton.disabled = !!mods.busy;
+    actions.appendChild(lockButton);
+  }
+  if (update && update.update_available && !mod.locked) {
     const updateTitle = update.latest_version
       ? `Update to ${update.latest_version}` : "Update this mod";
     const updateButton = paneRowActionButton("i-refresh", updateTitle,
@@ -3513,6 +3588,30 @@ async function refreshModUpdates(slug) {
       refreshModUpdates(slug);
     }
   }
+}
+
+async function togglePaneModLock(mod) {
+  if (!S.instance || mods.busy || mod._locking) return;
+  const slug = S.instance.slug || "";
+  const want = !mod.locked;
+  mod._locking = true;
+  setStatus(`${want ? "Locking" : "Unlocking"} ${mod.title || mod.filename}…`);
+  let result;
+  try {
+    result = await call("mods_set_locked", mod.project_id || "",
+                        mod.slug || "", want, slug);
+  } finally {
+    mod._locking = false;
+  }
+  if (!S.instance || (S.instance.slug || "") !== slug) return;
+  if (!result || !result.ok) {
+    setStatus((result && result.error)
+      || "Could not change the update lock.", true);
+    return;
+  }
+  mod.locked = !!result.locked;
+  setStatus(result.message || "Done.");
+  renderDetailPanes();
 }
 
 async function updatePaneMod(mod) {
