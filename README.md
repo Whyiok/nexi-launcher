@@ -1,8 +1,9 @@
 <p align="center">
-  <img src="assets/brand/nexi-logo.png" alt="NEXI" width="104" height="104">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/nexi-wordmark-dark.svg">
+    <img src="assets/brand/nexi-wordmark-light.svg" alt="NEXI" width="334" height="120">
+  </picture>
 </p>
-
-<h1 align="center">NEXI</h1>
 
 <p align="center">
   <b>Лёгкий лаунчер Minecraft: Java Edition для Windows</b><br>
@@ -10,10 +11,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXILauncher-Setup.exe"><img src="https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C_%D1%83%D1%81%D1%82%D0%B0%D0%BD%D0%BE%D0%B2%D1%89%D0%B8%D0%BA-6ee7b7?style=for-the-badge&logo=windows&logoColor=0a0a0a" alt="Скачать установщик"></a>
-  <a href="https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXI-Portable.exe"><img src="https://img.shields.io/badge/%D0%9F%D0%BE%D1%80%D1%82%D0%B0%D1%82%D0%B8%D0%B2%D0%BD%D0%B0%D1%8F_%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F-141414?style=for-the-badge&logo=windows&logoColor=6ee7b7" alt="Портативная версия"></a>
-  <a href="https://github.com/Whyiok/nexi-launcher/releases"><img src="https://img.shields.io/badge/%D0%92%D1%81%D0%B5_%D1%80%D0%B5%D0%BB%D0%B8%D0%B7%D1%8B-252525?style=for-the-badge&logo=github&logoColor=ffffff" alt="Все релизы"></a>
-  <a href="https://whyiok.github.io/nexi-launcher"><img src="https://img.shields.io/badge/%D0%A1%D0%B0%D0%B9%D1%82-6ee7b7?style=for-the-badge&logo=googlechrome&logoColor=0a0a0a" alt="Сайт"></a>
+  <a href="https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXILauncher-Setup.exe"><img src="assets/brand/buttons/download-setup-ru.svg" alt="Скачать установщик" height="34"></a>
+  <a href="https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXI-Portable.exe"><img src="assets/brand/buttons/download-portable-ru.svg" alt="Портативная версия" height="34"></a>
+  <a href="https://github.com/Whyiok/nexi-launcher/releases"><img src="assets/brand/buttons/all-releases-ru.svg" alt="Все релизы" height="34"></a>
+  <a href="https://whyiok.github.io/nexi-launcher"><img src="assets/brand/buttons/website-ru.svg" alt="Сайт" height="34"></a>
 </p>
 
 <p align="center">
@@ -348,6 +349,13 @@ started through `plugin_host.py`.
   editor and much more — all in one place.
 
 ### Download
+
+<p>
+  <a href="https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXILauncher-Setup.exe"><img src="assets/brand/buttons/download-setup-en.svg" alt="Download installer" height="34"></a>
+  <a href="https://github.com/Whyiok/nexi-launcher/releases/latest/download/NEXI-Portable.exe"><img src="assets/brand/buttons/download-portable-en.svg" alt="Portable version" height="34"></a>
+  <a href="https://github.com/Whyiok/nexi-launcher/releases"><img src="assets/brand/buttons/all-releases-en.svg" alt="All releases" height="34"></a>
+  <a href="https://whyiok.github.io/nexi-launcher"><img src="assets/brand/buttons/website-en.svg" alt="Website" height="34"></a>
+</p>
 
 Get `NEXI-Portable.exe` from the Releases page and run it — no Python
 installation is needed.
