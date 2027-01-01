@@ -1,6 +1,8 @@
 <p align="center">
-  <img src="assets/brand/nexi-lockup.png" alt="NEXI" width="430">
+  <img src="assets/brand/nexi-logo.png" alt="NEXI" width="104" height="104">
 </p>
+
+<h1 align="center">NEXI</h1>
 
 <p align="center">
   <b>Лёгкий лаунчер Minecraft: Java Edition для Windows</b><br>
